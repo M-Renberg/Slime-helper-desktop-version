@@ -1672,6 +1672,88 @@ namespace SlimeHelper.Checks
                   w2 == "1h 30m" && m2 == "Call BAM" &&
                   w3 == "imorgon kl 09.30" && m3 == "Standup",
                   "SlimeBrainManager.SplitReminderCommand extracts multi-word relative durations and weekday/time prefixes without '|'");
+
+            // 13. Slime 4.0 Executive Assistant & Secretary Features
+            // 13a. SSRF guard & HTML-to-readable-text converter + search_web & fetch_url tools
+            Check(SlimeToolManager.IsSafePublicHttpUrl("https://learn.microsoft.com/en-us/dotnet/", out var okUri, out _) && okUri != null,
+                  "IsSafePublicHttpUrl accepts public HTTPS documentation URLs");
+            Check(!SlimeToolManager.IsSafePublicHttpUrl("http://localhost:8080/admin", out _, out _) &&
+                  !SlimeToolManager.IsSafePublicHttpUrl("http://127.0.0.1/secret", out _, out _) &&
+                  !SlimeToolManager.IsSafePublicHttpUrl("http://[::ffff:127.0.0.1]/secret", out _, out _) &&
+                  !SlimeToolManager.IsSafePublicHttpUrl("http://[fe80::1]/secret", out _, out _) &&
+                  !SlimeToolManager.IsSafePublicHttpUrl("http://[fd00::1]/secret", out _, out _) &&
+                  !SlimeToolManager.IsSafePublicHttpUrl("http://169.254.169.254/latest/meta-data", out _, out _) &&
+                  !SlimeToolManager.IsSafePublicHttpUrl("http://192.168.1.10/config", out _, out _) &&
+                  !SlimeToolManager.IsSafePublicHttpUrl("file:///C:/Windows/win.ini", out _, out _),
+                  "IsSafePublicHttpUrl blocks localhost, loopback, IPv6 local/mapped, link-local metadata, private LAN IPs, and file:// URLs");
+
+            string sampleHtml = "<html><head><title>Ignored</title><script>alert(1)</script><style>body{}</style></head>" +
+                                "<body><h1>Release Plan</h1><p>Welcome &amp; overview.</p><ul><li>Ship feature A</li><li>Verify tests</li></ul></body></html>";
+            string readable = SlimeToolManager.ConvertHtmlToReadableText(sampleHtml);
+            Check(readable.Contains("## Release Plan") && readable.Contains("Welcome & overview.") && readable.Contains("- Ship feature A") && !readable.Contains("alert(1)"),
+                  "ConvertHtmlToReadableText strips scripts/styles and preserves headings and list items", readable);
+
+            SlimeToolManager.WebSearchProvider = q => $"1. Official Docs for {q}\n   URL: https://example.com/{q}";
+            SlimeToolManager.WebFetchProvider = u => $"## Documentation from {u}\nKey points here.";
+            string webTags = SlimeToolManager.ConvertNativeToolCallsToTags(
+            [
+                new AiToolCall("w_1", "search_web", new Dictionary<string, string> { ["query"] = "vitest retry" }),
+                new AiToolCall("w_2", "fetch_url", new Dictionary<string, string> { ["url"] = "https://example.com/docs" })
+            ]);
+            SlimeToolManager.ProcessResponse(webTags, "General", "", brain, out string webFollow, out _);
+            SlimeToolManager.WebSearchProvider = null;
+            SlimeToolManager.WebFetchProvider = null;
+            Check(webFollow.Contains("Official Docs for vitest retry") && webFollow.Contains("Documentation from https://example.com/docs"),
+                  "search_web and fetch_url native tools execute and return web search results and page content", webFollow);
+
+            // 13b. Automatic Project Rules Loading (AGENTS.md / CLAUDE.md / SLIME.md / .cursorrules)
+            string rulesRepo = NewRepo(work, brain, "rulesrepo", out _);
+            File.WriteAllText(Path.Combine(rulesRepo, "AGENTS.md"), "# Team Rules\n- Always run unit tests before PR.\n- Use Swedish in UI labels.");
+            string rulesCtx = ContextManager.LoadProjectRulesContext(rulesRepo);
+            string compactWithRules = ContextManager.BuildCompactContext(settings, "Check status", "", null, rulesRepo);
+            Check(rulesCtx.Contains("[Project Guidelines (AGENTS.md)]") && compactWithRules.Contains("Always run unit tests before PR"),
+                  "ContextManager automatically loads AGENTS.md / CLAUDE.md / SLIME.md into compact context", rulesCtx);
+
+            // 13c. Waiting-On Tracker & Pre-Meeting Cheat Sheet (add_waiting_on, list_waiting_on, resolve_waiting_on, get_meeting_prep)
+            string waitTags = SlimeToolManager.ConvertNativeToolCallsToTags(
+            [
+                new AiToolCall("wo_1", "add_waiting_on", new Dictionary<string, string>
+                {
+                    ["who_or_project"] = "BAM",
+                    ["description"] = "Final API spec for billing service"
+                })
+            ]);
+            string waitUi = SlimeToolManager.ProcessResponse(waitTags, "General", "", brain, out _, out _);
+            var activeWaiting = brain.GetActiveWaitingOn();
+            Check(activeWaiting.Count == 1 && activeWaiting[0].WhoOrProject == "BAM" && waitUi.Contains("Waiting-On"),
+                  "add_waiting_on / [ADD_WAITING] persists WaitingOnItem to waiting_on.json", waitUi);
+
+            string prepTags = SlimeToolManager.ConvertNativeToolCallsToTags(
+            [
+                new AiToolCall("mp_1", "get_meeting_prep", new Dictionary<string, string> { ["topic"] = "BAM" })
+            ]);
+            SlimeToolManager.ProcessResponse(prepTags, "General", "", brain, out string prepFollow, out _);
+            Check(prepFollow.Contains("Pre-Meeting Cheat Sheet for \"BAM\"") && prepFollow.Contains("Final API spec for billing service"),
+                  "get_meeting_prep / [MEETING_PREP] aggregates Waiting-On items, memories, and notes for a meeting participant", prepFollow);
+
+            string resolveTags = SlimeToolManager.ConvertNativeToolCallsToTags(
+            [
+                new AiToolCall("wo_2", "resolve_waiting_on", new Dictionary<string, string> { ["target"] = "BAM" })
+            ]);
+            SlimeToolManager.ProcessResponse(resolveTags, "General", "", brain, out _, out _);
+            Check(brain.GetActiveWaitingOn().Count == 0,
+                  "resolve_waiting_on / [RESOLVE_WAITING] marks matching Waiting-On item resolved");
+
+            // 13d. Completed To-Do scanning for End-of-Day & Standup reports
+            string eodFolder = Path.Combine(work, "EodNotes_" + Id());
+            Directory.CreateDirectory(eodFolder);
+            NotesManager.AddTodo(eodFolder, "Prepare sprint review slides");
+            NotesManager.AddTodo(eodFolder, "Send invoice to client");
+            NotesManager.CompleteTodo(1, eodFolder);
+            var doneList = NotesManager.ListCompletedTodos(eodFolder);
+            var openList = NotesManager.ListUnfinishedTodos(eodFolder);
+            Check(doneList.Count == 1 && doneList[0].Text == "Prepare sprint review slides" && openList.Count == 1 && openList[0].Text == "Send invoice to client",
+                  "NotesManager.ListCompletedTodos returns completed '- [x]' items for EOD & Standup reports");
         }
 
         static string? FindRepoRoot()

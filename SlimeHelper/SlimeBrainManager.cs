@@ -19,6 +19,16 @@ namespace SlimeHelper
         public bool Fired { get; set; } = false;
     }
 
+    public class WaitingOnItem
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N")[..6];
+        public string WhoOrProject { get; set; } = "";
+        public string Description { get; set; } = "";
+        public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
+        public string ThreadId { get; set; } = "General";
+        public bool Resolved { get; set; } = false;
+    }
+
     public class SlimeBrainManager
     {
         private string _brainRootPath = "";
@@ -31,6 +41,7 @@ namespace SlimeHelper
         private string _threadSummariesPath = "";
         private string _memoryBankPath = "";
         private string _remindersPath = "";
+        private string _waitingOnPath = "";
 
         public const int MaxHistoryMessagesPerThread = 24;
 
@@ -85,6 +96,7 @@ namespace SlimeHelper
             var oldMap = LoadRepoMap();
             var oldMemory = LoadMemory();
             var oldReminders = LoadReminders();
+            var oldWaiting = LoadWaitingOnItems();
 
             SetupPaths(vaultPath);
             InitializeBrain();
@@ -137,6 +149,19 @@ namespace SlimeHelper
                 SaveReminders(newReminders);
             }
 
+            if (oldWaiting.Count > 0)
+            {
+                var newWaiting = LoadWaitingOnItems();
+                foreach (var w in oldWaiting.Where(x => !x.Resolved))
+                {
+                    if (!newWaiting.Any(x => x.Id == w.Id))
+                    {
+                        newWaiting.Add(w);
+                    }
+                }
+                SaveWaitingOnItems(newWaiting);
+            }
+
             LoadHistory();
         }
 
@@ -166,6 +191,7 @@ namespace SlimeHelper
             _threadSummariesPath = Path.Combine(_memoryFolder, "thread_summaries.json");
             _memoryBankPath = Path.Combine(_memoryFolder, "memory_bank.json");
             _remindersPath = Path.Combine(_memoryFolder, "reminders.json");
+            _waitingOnPath = Path.Combine(_memoryFolder, "waiting_on.json");
         }
 
         private void InitializeBrain()
@@ -1263,6 +1289,187 @@ namespace SlimeHelper
             }
 
             return extracted;
+        }
+
+        // --- PROJECT & "WAITING ON" TRACKER + MEETING PREP ---
+
+        public List<WaitingOnItem> LoadWaitingOnItems()
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(_waitingOnPath) && File.Exists(_waitingOnPath))
+                {
+                    string json = File.ReadAllText(_waitingOnPath);
+                    return JsonSerializer.Deserialize<List<WaitingOnItem>>(json, ReadOptions) ?? new List<WaitingOnItem>();
+                }
+            }
+            catch { }
+            return new List<WaitingOnItem>();
+        }
+
+        public void SaveWaitingOnItems(List<WaitingOnItem> items)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(_waitingOnPath))
+                {
+                    File.WriteAllText(_waitingOnPath, JsonSerializer.Serialize(items, JsonOptions));
+                }
+            }
+            catch { }
+        }
+
+        public (bool Success, string Message, WaitingOnItem? Item) AddWaitingOn(
+            string whoOrProject,
+            string description,
+            string threadId = "General",
+            DateTimeOffset? nowOverride = null)
+        {
+            if (string.IsNullOrWhiteSpace(whoOrProject) || string.IsNullOrWhiteSpace(description))
+                return (false, "Both who/project and description are required.", null);
+
+            var list = LoadWaitingOnItems().Where(w => !w.Resolved).ToList();
+            var item = new WaitingOnItem
+            {
+                Id = Guid.NewGuid().ToString("N")[..6],
+                WhoOrProject = whoOrProject.Trim(),
+                Description = description.Trim(),
+                CreatedAt = nowOverride ?? DateTimeOffset.Now,
+                ThreadId = string.IsNullOrWhiteSpace(threadId) ? "General" : threadId,
+                Resolved = false
+            };
+
+            list.Add(item);
+            SaveWaitingOnItems(list);
+            return (true, $"Tracking Waiting-On #{item.Id} ({item.WhoOrProject}): \"{item.Description}\"", item);
+        }
+
+        public List<WaitingOnItem> GetActiveWaitingOn()
+        {
+            return LoadWaitingOnItems()
+                .Where(w => !w.Resolved)
+                .OrderBy(w => w.CreatedAt)
+                .ToList();
+        }
+
+        public (bool Success, string Message) ResolveWaitingOn(string idOrKeyword)
+        {
+            if (string.IsNullOrWhiteSpace(idOrKeyword))
+                return (false, "Provide a Waiting-On ID or keyword to resolve.");
+
+            string needle = idOrKeyword.Trim().TrimStart('#');
+            var all = LoadWaitingOnItems();
+            var match = all.FirstOrDefault(w => !w.Resolved && string.Equals(w.Id, needle, StringComparison.OrdinalIgnoreCase))
+                        ?? all.FirstOrDefault(w => !w.Resolved &&
+                            (w.WhoOrProject.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                             w.Description.Contains(needle, StringComparison.OrdinalIgnoreCase)));
+
+            if (match == null)
+                return (false, $"No active Waiting-On item matching '{idOrKeyword}' was found.");
+
+            match.Resolved = true;
+            SaveWaitingOnItems(all.Where(w => !w.Resolved).ToList());
+            return (true, $"Resolved Waiting-On #{match.Id} ({match.WhoOrProject}): \"{match.Description}\"");
+        }
+
+        /// <summary>
+        /// Compiles a pre-meeting cheat sheet for a given meeting title or participant (e.g. "BAM")
+        /// by searching Obsidian notes, SlimeBrain notes, memory bank nodes, open To-Dos, and active Waiting-On items.
+        /// </summary>
+        public string BuildMeetingPrepSummary(string meetingTopic, string? obsidianVaultPath = null, string activeThread = "General")
+        {
+            if (string.IsNullOrWhiteSpace(meetingTopic))
+                return "Meeting topic cannot be empty.";
+
+            string topic = meetingTopic.Trim();
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"📋 Pre-Meeting Cheat Sheet for \"{topic}\":");
+
+            bool foundAnything = false;
+
+            // 1. Waiting-On items mentioning this topic/person
+            var waiting = GetActiveWaitingOn()
+                .Where(w => w.WhoOrProject.Contains(topic, StringComparison.OrdinalIgnoreCase) ||
+                            w.Description.Contains(topic, StringComparison.OrdinalIgnoreCase) ||
+                            topic.Contains(w.WhoOrProject, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (waiting.Count > 0)
+            {
+                foundAnything = true;
+                sb.AppendLine("\n⏳ Waiting On / Follow-Ups:");
+                foreach (var w in waiting)
+                {
+                    int days = Math.Max(0, (int)(DateTimeOffset.Now - w.CreatedAt).TotalDays);
+                    string age = days == 0 ? "today" : $"{days}d ago";
+                    sb.AppendLine($"- [#{w.Id}] {w.WhoOrProject}: {w.Description} ({age})");
+                }
+            }
+
+            // 2. Open To-Dos mentioning this topic/person
+            string[] todoFolders = GetTodoScanFolders(activeThread, obsidianVaultPath ?? "");
+            var todos = NotesManager.ListUnfinishedTodos(todoFolders)
+                .Where(t => t.Text.Contains(topic, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (todos.Count > 0)
+            {
+                foundAnything = true;
+                sb.AppendLine("\n📝 Related Open To-Dos:");
+                foreach (var t in todos.Take(6))
+                {
+                    sb.AppendLine($"- #{t.Index} [ ] {t.Text}");
+                }
+            }
+
+            // 3. Memory Bank nodes mentioning this topic/person
+            var memories = FindMemories(topic, activeThread.StartsWith("#") ? activeThread : null, limit: 5);
+            if (memories.Count > 0)
+            {
+                foundAnything = true;
+                sb.AppendLine("\n🧠 Memory Bank Facts & Decisions:");
+                foreach (var m in memories)
+                {
+                    sb.AppendLine($"- [{m.Category}] {m.Key}: {m.Content}");
+                }
+            }
+
+            // 4. Obsidian & SlimeBrain notes mentioning this topic
+            var notes = new List<string>();
+            if (!string.IsNullOrWhiteSpace(obsidianVaultPath) && Directory.Exists(obsidianVaultPath))
+            {
+                notes.AddRange(ObsidianService.SearchVaultContent(obsidianVaultPath, topic, 3));
+            }
+            string generalNotes = GetGeneralNotesFolder();
+            if (Directory.Exists(generalNotes))
+            {
+                foreach (var hit in ObsidianService.SearchVaultContent(generalNotes, topic, 3))
+                {
+                    if (!notes.Contains(hit)) notes.Add(hit);
+                }
+            }
+            if (Directory.Exists(_subjectsFolder))
+            {
+                foreach (var hit in ObsidianService.SearchVaultContent(_subjectsFolder, topic, 3))
+                {
+                    if (!notes.Contains(hit)) notes.Add(hit);
+                }
+            }
+
+            if (notes.Count > 0)
+            {
+                foundAnything = true;
+                sb.AppendLine("\n📖 Related Notes:");
+                foreach (var n in notes.Take(5))
+                {
+                    sb.AppendLine($"- {n}");
+                }
+            }
+
+            if (!foundAnything)
+            {
+                sb.AppendLine($"\nNo prior notes, open To-Dos, or Waiting-On items found for \"{topic}\".");
+            }
+
+            return sb.ToString().TrimEnd();
         }
     }
 }

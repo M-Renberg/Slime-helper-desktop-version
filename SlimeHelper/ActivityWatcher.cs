@@ -23,6 +23,10 @@ namespace SlimeHelper
         private int _highCpuConsecutiveChecks = 0;
         private DateTime _lastHighCpuReactionAt = DateTime.MinValue;
 
+        public IntPtr LastExternalWindowHandle { get; private set; } = IntPtr.Zero;
+        public string LastExternalWindowTitle { get; private set; } = "";
+        public string LastExternalProcessName { get; private set; } = "";
+
         public event Action<string, string>? OnReaction;
 
         /// <summary>
@@ -214,6 +218,16 @@ namespace SlimeHelper
                         processName = proc.ProcessName;
                     }
                     catch { }
+                }
+
+                // Track the most recent active external window (excluding SlimeHelper itself) for 1-click Window Snap
+                if (!string.IsNullOrWhiteSpace(processName) &&
+                    !processName.Equals("SlimeHelper", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(windowTitle))
+                {
+                    LastExternalWindowHandle = hwnd;
+                    LastExternalWindowTitle = windowTitle;
+                    LastExternalProcessName = processName;
                 }
 
                 string? category = SlimeResponses.ClassifyActiveWindow(processName, windowTitle);
@@ -430,5 +444,136 @@ namespace SlimeHelper
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetSystemTimes(out ulong lpIdleTime, out ulong lpKernelTime, out ulong lpUserTime);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Win32Rect
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetWindowRect(IntPtr hWnd, out Win32Rect lpRect);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int nIndex);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int nWidth, int nHeight);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+
+        [DllImport("gdi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool BitBlt(IntPtr hdcDest, int nXDest, int nYDest, int nWidth, int nHeight, IntPtr hdcSrc, int nXSrc, int nYSrc, int dwRop);
+
+        [DllImport("gdi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DeleteObject(IntPtr hObject);
+
+        [DllImport("gdi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DeleteDC(IntPtr hdc);
+
+        private const int SRCCOPY = 0x00CC0020;
+        private const int SM_CXSCREEN = 0;
+        private const int SM_CYSCREEN = 1;
+
+        /// <summary>
+        /// Refreshes the foreground window check right before capturing, then captures the last active
+        /// external window (or the primary screen in physical pixels if no external window bounds are available) as PNG bytes.
+        /// </summary>
+        public (byte[]? PngBytes, int Width, int Height, string WindowLabel) CaptureLastActiveWindowPng()
+        {
+            CheckForegroundWindowContext();
+
+            int left = 0;
+            int top = 0;
+            int physScreenW = GetSystemMetrics(SM_CXSCREEN);
+            int physScreenH = GetSystemMetrics(SM_CYSCREEN);
+            int width = physScreenW > 0 ? physScreenW : (int)System.Windows.SystemParameters.PrimaryScreenWidth;
+            int height = physScreenH > 0 ? physScreenH : (int)System.Windows.SystemParameters.PrimaryScreenHeight;
+            string label = "Desktop Screen";
+
+            if (LastExternalWindowHandle != IntPtr.Zero &&
+                !IsIconic(LastExternalWindowHandle) &&
+                GetWindowRect(LastExternalWindowHandle, out var rect))
+            {
+                int w = rect.Right - rect.Left;
+                int h = rect.Bottom - rect.Top;
+                if (w >= 120 && h >= 80 && w <= 8000 && h <= 8000)
+                {
+                    left = rect.Left;
+                    top = rect.Top;
+                    width = w;
+                    height = h;
+                    label = !string.IsNullOrWhiteSpace(LastExternalWindowTitle)
+                        ? LastExternalWindowTitle
+                        : LastExternalProcessName;
+                }
+            }
+
+            if (width <= 0 || height <= 0)
+            {
+                width = 1920;
+                height = 1080;
+            }
+
+            IntPtr screenDc = IntPtr.Zero;
+            IntPtr memDc = IntPtr.Zero;
+            IntPtr hBitmap = IntPtr.Zero;
+            IntPtr oldObj = IntPtr.Zero;
+
+            try
+            {
+                screenDc = GetDC(IntPtr.Zero);
+                memDc = CreateCompatibleDC(screenDc);
+                hBitmap = CreateCompatibleBitmap(screenDc, width, height);
+                oldObj = SelectObject(memDc, hBitmap);
+
+                BitBlt(memDc, 0, 0, width, height, screenDc, left, top, SRCCOPY);
+
+                var bmpSource = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(
+                    hBitmap,
+                    IntPtr.Zero,
+                    System.Windows.Int32Rect.Empty,
+                    System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+                bmpSource.Freeze();
+
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmpSource));
+                using var ms = new MemoryStream();
+                encoder.Save(ms);
+                return (ms.ToArray(), width, height, label);
+            }
+            catch
+            {
+                return (null, 0, 0, label);
+            }
+            finally
+            {
+                if (oldObj != IntPtr.Zero && memDc != IntPtr.Zero) SelectObject(memDc, oldObj);
+                if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+                if (memDc != IntPtr.Zero) DeleteDC(memDc);
+                if (screenDc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
     }
 }

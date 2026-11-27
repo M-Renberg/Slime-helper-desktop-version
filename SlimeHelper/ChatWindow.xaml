@@ -342,6 +342,11 @@
                     <StackPanel Orientation="Horizontal">
                         <Button Content="❓ /help" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/help"/>
                         <Button Content="☀️ /brief" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/brief"/>
+                        <Button Content="🗓️ /plan" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/plan"/>
+                        <Button Content="📋 /meeting" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/meeting "/>
+                        <Button Content="⏳ /waiting" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/waiting"/>
+                        <Button Content="🏁 /eod" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/eod"/>
+                        <Button Content="📆 /week" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/week"/>
                         <Button Content="↩️ /undo" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/undo"/>
                         <Button Content="✅ /commit" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/commit"/>
                         <Button Content="⏰ /remind" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/remind "/>
@@ -405,6 +410,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
                         <!-- Text input -->
@@ -439,9 +445,22 @@
                             </Grid>
                         </Border>
 
+                        <!-- 1-Click Snap Active Window Button -->
+                        <Button x:Name="SnapWindowButton"
+                                Grid.Column="1"
+                                Width="38"
+                                Height="38"
+                                Margin="6,0,0,0"
+                                Style="{StaticResource WindowBtnStyle}"
+                                Background="#262A3E"
+                                Content="🖥️"
+                                FontSize="14"
+                                Click="SnapWindowButton_Click"
+                                ToolTip="1-Click Snap: capture your last active window (/snap)"/>
+
                         <!-- Attach Clipboard / File Image Button -->
                         <Button x:Name="AttachImageButton"
-                                Grid.Column="1"
+                                Grid.Column="2"
                                 Width="38"
                                 Height="38"
                                 Margin="6,0,0,0"
@@ -454,7 +473,7 @@
 
                         <!-- Send Button -->
                         <Button x:Name="SendButton"
-                                Grid.Column="2"
+                                Grid.Column="3"
                                 Width="44"
                                 Height="38"
                                 Margin="6,0,0,0"

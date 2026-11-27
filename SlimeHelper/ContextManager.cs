@@ -160,6 +160,49 @@ namespace SlimeHelper
             return sb.ToString().TrimEnd();
         }
 
+        private static readonly string[] ProjectRuleFileNames =
+        [
+            "SLIME.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            ".cursorrules"
+        ];
+
+        /// <summary>
+        /// Automatically loads project guidelines/architecture rules (SLIME.md, AGENTS.md, CLAUDE.md, or .cursorrules)
+        /// from the bound repository root so Slime immediately knows the project's conventions without being told.
+        /// </summary>
+        public static string LoadProjectRulesContext(string? repoPath, int maxChars = 2500)
+        {
+            if (string.IsNullOrWhiteSpace(repoPath) || !Directory.Exists(repoPath))
+                return "";
+
+            var sb = new StringBuilder();
+            foreach (var fileName in ProjectRuleFileNames)
+            {
+                try
+                {
+                    string fullPath = Path.Combine(repoPath, fileName);
+                    if (!File.Exists(fullPath)) continue;
+
+                    string content = File.ReadAllText(fullPath).Trim();
+                    if (string.IsNullOrWhiteSpace(content)) continue;
+
+                    if (content.Length > maxChars)
+                    {
+                        content = content.Substring(0, maxChars) + "\n... [truncated]";
+                    }
+
+                    sb.AppendLine($"[Project Guidelines ({fileName})]");
+                    sb.AppendLine(content);
+                    break; // Prefer the highest-priority rule file present
+                }
+                catch { }
+            }
+
+            return sb.ToString().TrimEnd();
+        }
+
         public static string BuildLanguageRule(SlimeSettings? settings = null, string? userPrompt = null)
         {
             string mode = settings?.ResponseLanguage?.Trim() ?? "English";
@@ -263,7 +306,17 @@ namespace SlimeHelper
                 sb.AppendLine($"[Context Summary: {string.Join(" | ", summaryItems)}]");
             }
 
-            // 5. Editor status
+            // 5. Project Rule Files (SLIME.md / AGENTS.md / CLAUDE.md / .cursorrules)
+            if (!string.IsNullOrWhiteSpace(activeRepoPath))
+            {
+                string projectRules = LoadProjectRulesContext(activeRepoPath);
+                if (!string.IsNullOrEmpty(projectRules))
+                {
+                    sb.AppendLine(projectRules);
+                }
+            }
+
+            // 6. Editor status
             if (!string.IsNullOrEmpty(currentVsCodeStatus))
             {
                 sb.AppendLine($"[Editor Status: {currentVsCodeStatus}]");

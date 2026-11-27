@@ -1440,11 +1440,207 @@ namespace SlimeHelper
                 ? $"\n📂 Uncommitted Changes: {string.Join(", ", dirtyRepos)}"
                 : "\n📂 Git Status: All tracked repositories are clean.");
 
-            // 4. Latest CI Failure alert
+            // 4. Active Waiting-On Items
+            var waitingOn = _brainManager.GetActiveWaitingOn();
+            if (waitingOn.Count > 0)
+            {
+                sb.AppendLine($"\n⏳ Waiting On ({waitingOn.Count}):");
+                foreach (var w in waitingOn.Take(6))
+                {
+                    int days = Math.Max(0, (int)(DateTimeOffset.Now - w.CreatedAt).TotalDays);
+                    string age = days == 0 ? "today" : $"{days}d ago";
+                    sb.AppendLine($"- [#{w.Id}] {w.WhoOrProject}: {w.Description} ({age})");
+                }
+            }
+
+            // 5. Latest CI Failure alert
             if (_lastFailedRun != null)
             {
                 string? repoName = GitHubService.TryGetRepoNameFromUrl(_lastFailedRun.HtmlUrl);
                 sb.AppendLine($"\n🚨 Latest CI Alert: {_lastFailedRun.Name} failed on '{_lastFailedRun.HeadBranch}'{(repoName != null ? $" ({repoName})" : "")}. Type `/gh fix` to diagnose!");
+            }
+
+            return sb.ToString().TrimEnd();
+        }
+
+        public (byte[]? PngBytes, int Width, int Height, string WindowLabel) CaptureLastActiveWindowPng() =>
+            _activityWatcher.CaptureLastActiveWindowPng();
+
+        public async Task<string> BuildEndOfDayAndStandupReportAsync(string? activeThread = null)
+        {
+            var settings = LoadFullSettings();
+            string thread = string.IsNullOrWhiteSpace(activeThread) ? "General" : activeThread;
+            var now = DateTime.Now;
+
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"🏁 End-of-Day Wrap-Up & Standup — {now:yyyy-MM-dd (dddd)}");
+
+            // 1. Completed To-Dos (- [x]) from files modified today
+            string[] scanFolders = _brainManager.GetTodoScanFolders(thread, settings.ObsidianVaultPath);
+            var completedTodos = NotesManager.ListCompletedTodos(onlyModifiedToday: true, scanFolders);
+            sb.AppendLine($"\n✅ Completed Tasks Today ({completedTodos.Count}):");
+            if (completedTodos.Count == 0)
+            {
+                sb.AppendLine("- (No '- [x]' items recorded today yet)");
+            }
+            else
+            {
+                foreach (var item in completedTodos.TakeLast(10))
+                {
+                    sb.AppendLine($"- [x] {item.Text}");
+                }
+            }
+
+            // 2. Today's Git commits across bound repos
+            var todayCommits = new List<string>();
+            foreach (var kv in _brainManager.GetBoundRepos())
+            {
+                if (string.IsNullOrWhiteSpace(kv.Value) || !Directory.Exists(Path.Combine(kv.Value, ".git")))
+                    continue;
+
+                try
+                {
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = "git",
+                        Arguments = "log --since=\"00:00\" --oneline -n 8",
+                        WorkingDirectory = kv.Value,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    using var proc = Process.Start(psi);
+                    if (proc != null)
+                    {
+                        string outText = await proc.StandardOutput.ReadToEndAsync();
+                        proc.WaitForExit(2500);
+                        if (!string.IsNullOrWhiteSpace(outText))
+                        {
+                            foreach (var line in outText.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                todayCommits.Add($"[{kv.Key}] {line.Trim()}");
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            if (todayCommits.Count > 0)
+            {
+                sb.AppendLine($"\n💻 Today's Git Commits ({todayCommits.Count}):");
+                foreach (var c in todayCommits.Take(10))
+                {
+                    sb.AppendLine($"- {c}");
+                }
+            }
+
+            // 3. Open To-Dos for Next / Tomorrow
+            var openTodos = NotesManager.ListUnfinishedTodos(scanFolders);
+            sb.AppendLine($"\n🎯 Next Up / Open Tasks ({openTodos.Count}):");
+            if (openTodos.Count == 0)
+            {
+                sb.AppendLine("- All tasks cleared!");
+            }
+            else
+            {
+                foreach (var item in openTodos.Take(6))
+                {
+                    sb.AppendLine($"- #{item.Index} [ ] {item.Text}");
+                }
+            }
+
+            // 4. Waiting On / Blockers
+            var waitingOn = _brainManager.GetActiveWaitingOn();
+            sb.AppendLine($"\n⏳ Waiting On / Blockers ({waitingOn.Count}):");
+            if (waitingOn.Count == 0)
+            {
+                sb.AppendLine("- No active blockers or Waiting-On items.");
+            }
+            else
+            {
+                foreach (var w in waitingOn)
+                {
+                    int days = Math.Max(0, (int)(DateTimeOffset.Now - w.CreatedAt).TotalDays);
+                    sb.AppendLine($"- [#{w.Id}] {w.WhoOrProject}: {w.Description} ({days}d)");
+                }
+            }
+
+            // 5. Copy-Paste Ready Standup Snippet
+            string doneSummary = completedTodos.Count > 0
+                ? string.Join("; ", completedTodos.Take(3).Select(t => t.Text))
+                : (todayCommits.Count > 0 ? string.Join("; ", todayCommits.Take(3)) : "Progressed ongoing tasks & meetings");
+            string nextSummary = openTodos.Count > 0
+                ? string.Join("; ", openTodos.Take(3).Select(t => t.Text))
+                : "Continue planned sprint items";
+            string blockerSummary = waitingOn.Count > 0
+                ? string.Join("; ", waitingOn.Take(3).Select(w => $"{w.WhoOrProject}: {w.Description}"))
+                : "None";
+
+            sb.AppendLine("\n📋 Copy-Paste Daily Standup:");
+            sb.AppendLine("```");
+            sb.AppendLine($"• Done: {doneSummary}");
+            sb.AppendLine($"• Next: {nextSummary}");
+            sb.AppendLine($"• Waiting On / Blockers: {blockerSummary}");
+            sb.AppendLine("```");
+
+            return sb.ToString().TrimEnd();
+        }
+
+        public async Task<string> BuildWeekOverviewAsync(string? activeThread = null)
+        {
+            var settings = LoadFullSettings();
+            string thread = string.IsNullOrWhiteSpace(activeThread) ? "General" : activeThread;
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"📆 7-Day Executive Week Overview — from {DateTime.Now:yyyy-MM-dd (dddd)}");
+
+            if (CalendarWatcher.HasCredentialsFile())
+            {
+                try
+                {
+                    var calTask = _calendarWatcher.GetUpcomingEventsSummaryAsync(7, 30);
+                    if (await Task.WhenAny(calTask, Task.Delay(3500)) == calTask)
+                    {
+                        string? calSummary = await calTask;
+                        sb.AppendLine("\n📅 Next 7 Days in Google Calendar:");
+                        sb.AppendLine(string.IsNullOrWhiteSpace(calSummary) ? "- No calendar events scheduled." : calSummary);
+                    }
+                }
+                catch { }
+            }
+            else
+            {
+                sb.AppendLine("\n📅 Google Calendar: Not connected (place credentials.json to enable live schedule).");
+            }
+
+            string[] scanFolders = _brainManager.GetTodoScanFolders(thread, settings.ObsidianVaultPath);
+            var openTodos = NotesManager.ListUnfinishedTodos(scanFolders);
+            sb.AppendLine($"\n📝 Open Priorities ({openTodos.Count}):");
+            foreach (var t in openTodos.Take(8))
+            {
+                sb.AppendLine($"- #{t.Index} [ ] {t.Text}");
+            }
+
+            var waitingOn = _brainManager.GetActiveWaitingOn();
+            if (waitingOn.Count > 0)
+            {
+                sb.AppendLine($"\n⏳ Waiting On ({waitingOn.Count}):");
+                foreach (var w in waitingOn)
+                {
+                    int days = Math.Max(0, (int)(DateTimeOffset.Now - w.CreatedAt).TotalDays);
+                    sb.AppendLine($"- [#{w.Id}] {w.WhoOrProject}: {w.Description} ({days}d)");
+                }
+            }
+
+            var reminders = _brainManager.GetActiveReminders();
+            if (reminders.Count > 0)
+            {
+                sb.AppendLine($"\n⏰ Scheduled Reminders ({reminders.Count}):");
+                foreach (var r in reminders)
+                {
+                    sb.AppendLine($"- [{r.DueAt:yyyy-MM-dd HH:mm}] {r.Message}");
+                }
             }
 
             return sb.ToString().TrimEnd();
@@ -2171,7 +2367,21 @@ namespace SlimeHelper
                 if (!string.IsNullOrEmpty(nextEvent))
                 {
                     string message = $"Upcoming: {nextEvent}";
-                    ShowTempMessage(message, "NOTES", 5);
+                    // Extract meeting title before " at HH:mm" or date to check for relevant Waiting-On items
+                    int atIdx = nextEvent.LastIndexOf(" at ", StringComparison.OrdinalIgnoreCase);
+                    string rawTitle = atIdx > 0 ? nextEvent[..atIdx].Trim() : nextEvent.Trim();
+                    if (!string.IsNullOrWhiteSpace(rawTitle))
+                    {
+                        var waiting = _brainManager.GetActiveWaitingOn()
+                            .FirstOrDefault(w => rawTitle.Contains(w.WhoOrProject, StringComparison.OrdinalIgnoreCase) ||
+                                                 w.WhoOrProject.Contains(rawTitle, StringComparison.OrdinalIgnoreCase));
+                        if (waiting != null)
+                        {
+                            message += $"\n⏳ Follow-up: {waiting.Description}";
+                        }
+                    }
+
+                    ShowTempMessage(message, "NOTES", 6);
                 }
             }
             catch (Exception ex)

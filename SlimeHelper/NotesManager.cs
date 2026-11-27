@@ -197,5 +197,81 @@ namespace SlimeHelper
                 return (false, "", ex.Message);
             }
         }
+
+        /// <summary>
+        /// Scans markdown files across the provided folders for completed "- [x] " items (used by End-of-Day & Standup reports).
+        /// When onlyModifiedToday is true, only files modified today (plus slime_notes.md) are scanned so old vault archives don't pollute today's EOD report.
+        /// </summary>
+        public static List<TodoEntry> ListCompletedTodos(params string?[] foldersToScan) =>
+            ListCompletedTodos(onlyModifiedToday: false, foldersToScan);
+
+        public static List<TodoEntry> ListCompletedTodos(bool onlyModifiedToday, params string?[] foldersToScan)
+        {
+            var results = new List<TodoEntry>();
+            var visitedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int nextIndex = 1;
+            DateTime today = DateTime.Now.Date;
+
+            void ScanFile(string filePath)
+            {
+                try
+                {
+                    string full = Path.GetFullPath(filePath);
+                    if (!File.Exists(full) || !visitedFiles.Add(full)) return;
+                    var info = new FileInfo(full);
+                    if (info.Length > 1_000_000) return;
+
+                    if (onlyModifiedToday && info.LastWriteTime.Date < today)
+                    {
+                        return;
+                    }
+
+                    string[] lines = File.ReadAllLines(full);
+                    for (int i = 0; i < lines.Length; i++)
+                    {
+                        string trimmed = lines[i].TrimStart();
+                        if (trimmed.StartsWith("- [x]", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string itemText = trimmed[5..].Trim();
+                            if (!string.IsNullOrWhiteSpace(itemText) && !IgnoredPlaceholderTodos.Contains(itemText))
+                            {
+                                results.Add(new TodoEntry(nextIndex++, itemText, full, i));
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            foreach (var folder in foldersToScan)
+            {
+                if (string.IsNullOrWhiteSpace(folder)) continue;
+
+                try
+                {
+                    if (File.Exists(folder) && folder.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ScanFile(folder);
+                        continue;
+                    }
+
+                    if (!Directory.Exists(folder)) continue;
+
+                    string directNotes = Path.Combine(folder, "slime_notes.md");
+                    if (File.Exists(directNotes))
+                    {
+                        ScanFile(directNotes);
+                    }
+
+                    foreach (var mdFile in ObsidianService.GetMarkdownFiles(folder))
+                    {
+                        ScanFile(mdFile);
+                    }
+                }
+                catch { }
+            }
+
+            return results;
+        }
     }
 }

@@ -227,7 +227,14 @@ namespace SlimeHelper
                 AddSystemMessage(
                     "💡 Slime Assistant Commands:\n\n" +
                     "• /help — Show this help text\n" +
-                    "• /brief — Show daily briefing (Calendar, To-Dos, Dirty Repos, CI & Mood)\n" +
+                    "• /brief — Show daily briefing (Calendar, To-Dos, Waiting-On, Dirty Repos, CI & Mood)\n" +
+                    "• /plan — Let Slime timebox & plan your day around your meetings and open To-Dos\n" +
+                    "• /week — 7-day executive overview of meetings, priorities, reminders & Waiting-On\n" +
+                    "• /prep <topic> — Build a pre-meeting cheat sheet (notes, memories, To-Dos & Waiting-On)\n" +
+                    "• /meeting <notes> — Turn raw meeting notes into an Obsidian note, To-Dos & follow-ups\n" +
+                    "• /waiting [Who | What] — List or add 'Waiting On' items (or `/waiting done <id>`)\n" +
+                    "• /eod (or /standup) — End-of-Day summary & copy-paste daily standup report\n" +
+                    "• /snap — 1-click capture of your last active external window (or click 🖥️)\n" +
                     "• /undo — Restore the most recently modified file from Slime's backup\n" +
                     "• /commit [optional message] — Inspect changes & create a local Git commit (with confirmation)\n" +
                     "• /remind <when> | <message> — Set a persistent reminder (e.g. /remind 20m | Check PR 874)\n" +
@@ -258,6 +265,140 @@ namespace SlimeHelper
                 AddSystemMessage("☀️ Compiling your daily briefing...");
                 string briefing = await _mainWindow.BuildDailyBriefingAsync(CurrentThread);
                 AddSystemMessage(briefing);
+                return;
+            }
+
+            if (lower == "/eod" || lower == "/standup")
+            {
+                AddSystemMessage("🏁 Compiling your End-of-Day wrap-up & standup...");
+                string eod = await _mainWindow.BuildEndOfDayAndStandupReportAsync(CurrentThread);
+                AddSystemMessage(eod);
+                return;
+            }
+
+            if (lower == "/week")
+            {
+                AddSystemMessage("📆 Compiling your 7-day executive week overview...");
+                string week = await _mainWindow.BuildWeekOverviewAsync(CurrentThread);
+                AddSystemMessage(week);
+                return;
+            }
+
+            if (lower == "/plan" || lower.StartsWith("/plan "))
+            {
+                string extra = cmd.Length > 5 ? cmd[5..].Trim() : "";
+                string briefing = await _mainWindow.BuildDailyBriefingAsync(CurrentThread);
+                string planPrompt =
+                    "Act as my executive assistant and project manager. Here is my current schedule, open To-Dos, and Waiting-On items for today:\n\n" +
+                    briefing + "\n\n" +
+                    (string.IsNullOrWhiteSpace(extra)
+                        ? "Please propose a clear, realistic timeboxed schedule for the rest of today around my meetings, prioritizing the most important tasks and suggesting when to take focus blocks or follow up on Waiting-On items."
+                        : $"Additional instructions from me: {extra}\nPlease propose a clear, realistic timeboxed schedule for today.");
+                InputTextBox.Text = planPrompt;
+                SendMessage();
+                return;
+            }
+
+            if (lower.StartsWith("/prep"))
+            {
+                string topic = cmd.Length > 5 ? cmd[5..].Trim() : "";
+                if (string.IsNullOrWhiteSpace(topic))
+                {
+                    AddSystemMessage("Usage: `/prep <meeting title or person>` (e.g. `/prep BAM`)");
+                    return;
+                }
+                var settings = _mainWindow.LoadFullSettings();
+                string prep = _brainManager.BuildMeetingPrepSummary(topic, settings.ObsidianVaultPath, CurrentThread);
+                AddSystemMessage(prep);
+                return;
+            }
+
+            if (lower.StartsWith("/meeting"))
+            {
+                string rawNotes = cmd.Length > 8 ? cmd[8..].Trim() : "";
+                if (string.IsNullOrWhiteSpace(rawNotes))
+                {
+                    AddSystemMessage("Usage: `/meeting <raw meeting notes>`\nExample: `/meeting BAM: release moved to Friday, I need to check API key before Wednesday, waiting on Anna for design spec`");
+                    return;
+                }
+
+                string meetingPrompt =
+                    $"Act as my executive meeting secretary. Here are my raw notes from a meeting:\n\"{rawNotes}\"\n\n" +
+                    "Please do all of the following using your tools:\n" +
+                    $"1. Save a well-structured Markdown meeting note in `Meetings/{DateTime.Now:yyyy-MM-dd}_meeting.md` (use a descriptive filename based on the meeting topic) via `save_note` / `[SAVE_NOTE]` with sections for Summary, Key Decisions, and Action Items.\n" +
+                    "2. If there are any items I am waiting on from someone else, track them with `add_waiting_on` / `[ADD_WAITING]`.\n" +
+                    "3. If a follow-up meeting time or reminder was mentioned, schedule or set it.\n" +
+                    "4. Reply with a clean summary of what you saved and organized.";
+
+                InputTextBox.Text = meetingPrompt;
+                SendMessage();
+                return;
+            }
+
+            if (lower == "/waiting" || lower.StartsWith("/waiting "))
+            {
+                string arg = cmd.Length > 8 ? cmd[8..].Trim() : "";
+                if (string.IsNullOrWhiteSpace(arg) || arg.Equals("list", StringComparison.OrdinalIgnoreCase))
+                {
+                    var items = _brainManager.GetActiveWaitingOn();
+                    if (items.Count == 0)
+                    {
+                        AddSystemMessage("⏳ No active 'Waiting On' items! Add one with `/waiting <Who/Project> | <What you are waiting for>`.");
+                    }
+                    else
+                    {
+                        var sb = new System.Text.StringBuilder();
+                        sb.AppendLine($"⏳ Active 'Waiting On' Items ({items.Count}):\n");
+                        foreach (var w in items)
+                        {
+                            int days = Math.Max(0, (int)(DateTimeOffset.Now - w.CreatedAt).TotalDays);
+                            string age = days == 0 ? "today" : $"{days}d ago";
+                            sb.AppendLine($"• [#{w.Id}] {w.WhoOrProject}: {w.Description} (added {w.CreatedAt:yyyy-MM-dd}, {age})");
+                        }
+                        sb.AppendLine("\nTip: Mark an item resolved with `/waiting done <id or keyword>`.");
+                        AddSystemMessage(sb.ToString().TrimEnd());
+                    }
+                    return;
+                }
+
+                if (arg.StartsWith("done ", StringComparison.OrdinalIgnoreCase) ||
+                    arg.StartsWith("resolve ", StringComparison.OrdinalIgnoreCase))
+                {
+                    string target = arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).Skip(1).FirstOrDefault() ?? "";
+                    var (ok, resMsg) = _brainManager.ResolveWaitingOn(target);
+                    AddSystemMessage(ok ? $"✅ {resMsg}" : $"❌ {resMsg}");
+                    return;
+                }
+
+                string who;
+                string desc;
+                if (arg.Contains('|'))
+                {
+                    var split = arg.Split('|', 2, StringSplitOptions.TrimEntries);
+                    who = split[0];
+                    desc = split.Length > 1 ? split[1] : "";
+                }
+                else if (arg.Contains(':'))
+                {
+                    var split = arg.Split(':', 2, StringSplitOptions.TrimEntries);
+                    who = split[0];
+                    desc = split.Length > 1 ? split[1] : "";
+                }
+                else
+                {
+                    var split = arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+                    who = split[0];
+                    desc = split.Length > 1 ? split[1].Trim() : "";
+                }
+
+                var (added, addMsg, _) = _brainManager.AddWaitingOn(who, desc, CurrentThread);
+                AddSystemMessage(added ? $"⏳ {addMsg}" : $"❌ {addMsg}\nUsage: `/waiting <Who/Project> | <Description>`");
+                return;
+            }
+
+            if (lower == "/snap")
+            {
+                SnapActiveWindowToAttachment();
                 return;
             }
 
@@ -1234,6 +1375,43 @@ namespace SlimeHelper
                 {
                     AddSystemMessage($"⚠️ Could not attach image: {ex.Message}");
                 }
+            }
+        }
+
+        private void SnapWindowButton_Click(object sender, RoutedEventArgs e)
+        {
+            SnapActiveWindowToAttachment();
+        }
+
+        private void SnapActiveWindowToAttachment()
+        {
+            try
+            {
+                var (pngBytes, width, height, label) = _mainWindow.CaptureLastActiveWindowPng();
+                if (pngBytes == null || pngBytes.Length == 0)
+                {
+                    AddSystemMessage("⚠️ Could not capture the active window.");
+                    return;
+                }
+
+                using var ms = new MemoryStream(pngBytes);
+                var preview = new BitmapImage();
+                preview.BeginInit();
+                preview.CacheOption = BitmapCacheOption.OnLoad;
+                preview.StreamSource = ms;
+                preview.EndInit();
+                preview.Freeze();
+
+                string shortLabel = label.Length > 45 ? label[..42] + "..." : label;
+                _pendingAttachment = new AiImageAttachment("image/png", Convert.ToBase64String(pngBytes), $"Window Snap: {shortLabel} ({width}x{height})");
+                _pendingPreviewImage = preview;
+                PendingImageLabel.Text = $"🖥️ Snapped: {shortLabel} ({width}×{height})";
+                PendingImageBanner.Visibility = Visibility.Visible;
+                InputTextBox.Focus();
+            }
+            catch (Exception ex)
+            {
+                AddSystemMessage($"⚠️ Window snap failed: {ex.Message}");
             }
         }
 

@@ -73,7 +73,7 @@ namespace SlimeHelper
 
         // Modellen härmar historikformatet ("System: ...", "Slime: ...") och hittar på egna turer.
         private static readonly Regex AppStatusLineRegex =
-            new(@"^[ \t]*\*\((?:utfört:|Jag |Bygger|⚠ Nothing was|(?:Scheduling|Moving|Cancelling) ""[^""]+"" in Google Calendar|(?=[^\r\n]*(?:📝|💻|🧠|🔒|❌|✏|📖|🔍|📂|🔨|🛠|📅|⏰|🐙|✅|this time))I(?: (?:saved|created|wrote|edited|tried|couldn't|linked|recalled|forgot|searched|found|set|committed)|'m (?:reading|searching|looking|running|not allowed|fetching)))[^\r\n]*\)\*[ \t]*\r?$\n?", RegexOptions.Multiline);
+            new(@"^[ \t]*\*\((?:utfört:|Jag |Bygger|⚠ Nothing was|(?:Scheduling|Moving|Cancelling) ""[^""]+"" in Google Calendar|(?=[^\r\n]*(?:📝|💻|🧠|🔒|❌|✏|📖|🔍|📂|🔨|🛠|📅|⏰|🐙|✅|🌐|⏳|📋|this time))I(?: (?:saved|created|wrote|edited|tried|couldn't|linked|recalled|forgot|searched|found|set|committed|added|resolved)|'m (?:reading|searching|looking|running|not allowed|fetching|preparing)))[^\r\n]*\)\*[ \t]*\r?$\n?", RegexOptions.Multiline);
 
         /// <summary>
         /// Tar bort appens statusrader ("*(I edited X ✏️)*" och de gamla svenska varianterna) ur en text.
@@ -115,6 +115,298 @@ namespace SlimeHelper
         public static Func<int, string?>? CalendarSummaryProvider { get; set; }
         public static Func<long?, string?>? GitHubFailureProvider { get; set; }
         public static Func<string?>? GitHubOpenPrsProvider { get; set; }
+        public static Func<string, string?>? WebFetchProvider { get; set; }
+        public static Func<string, string?>? WebSearchProvider { get; set; }
+
+        private static readonly System.Net.Http.HttpClient WebHttpClient = CreateWebHttpClient();
+
+        private static System.Net.Http.HttpClient CreateWebHttpClient()
+        {
+            var handler = new System.Net.Http.SocketsHttpHandler
+            {
+                AutomaticDecompression = System.Net.DecompressionMethods.All,
+                AllowAutoRedirect = false, // Validate every redirect hop against SSRF rules
+                PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+            };
+            var client = new System.Net.Http.HttpClient(handler)
+            {
+                Timeout = TimeSpan.FromSeconds(10),
+                MaxResponseContentBufferSize = 2 * 1024 * 1024 // Cap response buffer at 2 MB
+            };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) SlimeHelper/4.0");
+            return client;
+        }
+
+        /// <summary>
+        /// Validates that a URL is an external public http/https URL (rejects file://, localhost, loopback, IPv6 local, and private/link-local IPs).
+        /// </summary>
+        public static bool IsSafePublicHttpUrl(string? rawUrl, out Uri? validUri, out string error)
+        {
+            validUri = null;
+            error = "";
+            if (string.IsNullOrWhiteSpace(rawUrl))
+            {
+                error = "URL cannot be empty.";
+                return false;
+            }
+
+            string candidate = rawUrl.Trim();
+            if (candidate.Contains("://", StringComparison.Ordinal))
+            {
+                if (!candidate.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                    !candidate.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    error = "Only http:// and https:// URLs are allowed.";
+                    return false;
+                }
+            }
+            else
+            {
+                candidate = "https://" + candidate;
+            }
+
+            if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                error = "Only http:// and https:// URLs are allowed.";
+                return false;
+            }
+
+            string host = uri.Host.ToLowerInvariant().Trim('[', ']');
+            if (host is "localhost" or "127.0.0.1" or "::1" or "0.0.0.0" or "::" ||
+                host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+                host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Localhost and internal network addresses are blocked for security.";
+                return false;
+            }
+
+            if (System.Net.IPAddress.TryParse(host, out var ip))
+            {
+                if (ip.IsIPv4MappedToIPv6)
+                {
+                    ip = ip.MapToIPv4();
+                }
+
+                if (System.Net.IPAddress.IsLoopback(ip) ||
+                    ip.Equals(System.Net.IPAddress.Any) ||
+                    ip.Equals(System.Net.IPAddress.IPv6Any) ||
+                    ip.IsIPv6LinkLocal ||
+                    ip.IsIPv6SiteLocal)
+                {
+                    error = "Loopback and local IP addresses are blocked.";
+                    return false;
+                }
+
+                byte[] bytes = ip.GetAddressBytes();
+                if (bytes.Length == 4)
+                {
+                    // Block 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16
+                    if (bytes[0] == 0 ||
+                        bytes[0] == 10 ||
+                        bytes[0] == 127 ||
+                        (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) ||
+                        (bytes[0] == 192 && bytes[1] == 168) ||
+                        (bytes[0] == 169 && bytes[1] == 254))
+                    {
+                        error = "Private and link-local IP addresses are blocked.";
+                        return false;
+                    }
+                }
+                else if (bytes.Length == 16)
+                {
+                    // Block IPv6 Unique Local Addresses (fc00::/7 -> 0xFC or 0xFD)
+                    if ((bytes[0] & 0xFE) == 0xFC)
+                    {
+                        error = "Private IPv6 unique local addresses are blocked.";
+                        return false;
+                    }
+                }
+            }
+
+            validUri = uri;
+            return true;
+        }
+
+        /// <summary>
+        /// Converts raw HTML into clean, readable Markdown-like text for LLM consumption.
+        /// </summary>
+        public static string ConvertHtmlToReadableText(string? html, int maxChars = 10000)
+        {
+            if (string.IsNullOrWhiteSpace(html)) return "";
+
+            string text = html;
+            // Remove script, style, svg, noscript, nav, footer blocks
+            text = Regex.Replace(text, @"<(?:script|style|svg|noscript|head|iframe)[^>]*>[\s\S]*?</(?:script|style|svg|noscript|head|iframe)>", " ", RegexOptions.IgnoreCase);
+            text = Regex.Replace(text, @"<!--[\s\S]*?-->", " ");
+
+            // Convert headings, list items, paragraphs, and line breaks into readable structure
+            text = Regex.Replace(text, @"<h[1-6][^>]*>([\s\S]*?)</h[1-6]>", "\n\n## $1\n", RegexOptions.IgnoreCase);
+            text = Regex.Replace(text, @"<li[^>]*>([\s\S]*?)</li>", "\n- $1", RegexOptions.IgnoreCase);
+            text = Regex.Replace(text, @"<(?:p|div|section|article|tr|br|hr)[^>]*>", "\n", RegexOptions.IgnoreCase);
+            text = Regex.Replace(text, @"<[^>]+>", " ");
+
+            text = System.Net.WebUtility.HtmlDecode(text);
+            // Collapse horizontal whitespace
+            text = Regex.Replace(text, @"[ \t]+", " ");
+            text = Regex.Replace(text, @"(\r?\n\s*){3,}", "\n\n");
+            text = text.Trim();
+
+            if (text.Length > maxChars)
+            {
+                text = text.Substring(0, maxChars) + "\n... [Content truncated]";
+            }
+
+            return text;
+        }
+
+        private static string ReadBoundedResponseString(System.Net.Http.HttpResponseMessage resp, int maxBytes = 512 * 1024)
+        {
+            using var stream = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
+            using var reader = new StreamReader(stream, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            char[] buffer = new char[Math.Min(maxBytes, 256 * 1024)];
+            int totalRead = 0;
+            var sb = new System.Text.StringBuilder();
+            while (totalRead < maxBytes)
+            {
+                int toRead = Math.Min(buffer.Length, maxBytes - totalRead);
+                int read = reader.Read(buffer, 0, toRead);
+                if (read <= 0) break;
+                sb.Append(buffer, 0, read);
+                totalRead += read;
+            }
+            return sb.ToString();
+        }
+
+        public static string FetchUrlContentSync(string rawUrl, int maxChars = 10000)
+        {
+            if (WebFetchProvider != null)
+            {
+                return WebFetchProvider(rawUrl) ?? "";
+            }
+
+            if (!IsSafePublicHttpUrl(rawUrl, out var currentUri, out string err) || currentUri == null)
+            {
+                return $"Blocked URL '{rawUrl}': {err}";
+            }
+
+            try
+            {
+                const int maxRedirects = 5;
+                for (int hop = 0; hop <= maxRedirects; hop++)
+                {
+                    using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, currentUri);
+                    using var resp = WebHttpClient.SendAsync(req, System.Net.Http.HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+
+                    int code = (int)resp.StatusCode;
+                    if (code is 301 or 302 or 303 or 307 or 308 && resp.Headers.Location != null)
+                    {
+                        if (hop == maxRedirects)
+                        {
+                            return $"Too many redirects when fetching {rawUrl}.";
+                        }
+
+                        Uri nextUri = resp.Headers.Location.IsAbsoluteUri
+                            ? resp.Headers.Location
+                            : new Uri(currentUri, resp.Headers.Location);
+
+                        if (!IsSafePublicHttpUrl(nextUri.ToString(), out var safeNext, out string redirErr) || safeNext == null)
+                        {
+                            return $"Blocked redirect from '{currentUri}' to '{nextUri}': {redirErr}";
+                        }
+
+                        currentUri = safeNext;
+                        continue;
+                    }
+
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        return $"HTTP {code} ({resp.ReasonPhrase}) when fetching {currentUri}";
+                    }
+
+                    string raw = ReadBoundedResponseString(resp);
+                    string contentType = resp.Content.Headers.ContentType?.MediaType ?? "";
+                    if (contentType.Contains("json", StringComparison.OrdinalIgnoreCase) ||
+                        contentType.Contains("plain", StringComparison.OrdinalIgnoreCase) ||
+                        contentType.Contains("markdown", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return raw.Length > maxChars ? raw.Substring(0, maxChars) + "\n... [Content truncated]" : raw;
+                    }
+
+                    return ConvertHtmlToReadableText(raw, maxChars);
+                }
+
+                return $"Could not fetch '{rawUrl}'.";
+            }
+            catch (Exception ex)
+            {
+                return $"Error fetching '{currentUri}': {ex.Message}";
+            }
+        }
+
+        public static string SearchWebSync(string query, int maxResults = 6)
+        {
+            if (WebSearchProvider != null)
+            {
+                return WebSearchProvider(query) ?? "";
+            }
+
+            if (string.IsNullOrWhiteSpace(query))
+                return "Search query cannot be empty.";
+
+            try
+            {
+                string url = $"https://html.duckduckgo.com/html/?q={Uri.EscapeDataString(query.Trim())}";
+                using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, url);
+                using var resp = WebHttpClient.SendAsync(req, System.Net.Http.HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+                if (!resp.IsSuccessStatusCode)
+                {
+                    return $"Web search returned HTTP {(int)resp.StatusCode}.";
+                }
+
+                string html = ReadBoundedResponseString(resp);
+                var matches = Regex.Matches(
+                    html,
+                    @"<a[^>]*class=""result__a""[^>]*href=""(?<href>[^""]+)""[^>]*>(?<title>[\s\S]*?)</a>[\s\S]*?(?:<a[^>]*class=""result__snippet""[^>]*>(?<snippet>[\s\S]*?)</a>|<div[^>]*class=""result__snippet""[^>]*>(?<snippet>[\s\S]*?)</div>)",
+                    RegexOptions.IgnoreCase);
+
+                var sb = new System.Text.StringBuilder();
+                int count = 0;
+                foreach (Match m in matches)
+                {
+                    if (count >= maxResults) break;
+                    string title = ConvertHtmlToReadableText(m.Groups["title"].Value, 200).Replace("\n", " ").Trim();
+                    string snippet = ConvertHtmlToReadableText(m.Groups["snippet"].Value, 350).Replace("\n", " ").Trim();
+                    string href = System.Net.WebUtility.HtmlDecode(m.Groups["href"].Value);
+
+                    var uddgMatch = Regex.Match(href, @"[?&]uddg=([^&]+)");
+                    if (uddgMatch.Success)
+                    {
+                        href = Uri.UnescapeDataString(uddgMatch.Groups[1].Value);
+                    }
+
+                    if (string.IsNullOrWhiteSpace(title)) continue;
+                    count++;
+                    sb.AppendLine($"{count}. {title}");
+                    if (!string.IsNullOrWhiteSpace(href)) sb.AppendLine($"   URL: {href}");
+                    if (!string.IsNullOrWhiteSpace(snippet)) sb.AppendLine($"   Snippet: {snippet}");
+                }
+
+                if (count == 0)
+                {
+                    string fallbackText = ConvertHtmlToReadableText(html, 2500);
+                    return string.IsNullOrWhiteSpace(fallbackText)
+                        ? $"No web search results found for '{query}'."
+                        : fallbackText;
+                }
+
+                return sb.ToString().TrimEnd();
+            }
+            catch (Exception ex)
+            {
+                return $"Web search error: {ex.Message}";
+            }
+        }
 
         public static List<CalendarEventRequest> TakePendingCalendarEvents()
         {
@@ -618,6 +910,12 @@ namespace SlimeHelper
             sb.AppendLine("To list active reminders: [LIST_REMINDERS]");
             sb.AppendLine("To inspect the latest failed GitHub Actions CI run and its failure log: [GET_GH_FAILURE]");
             sb.AppendLine("To list open GitHub Pull Requests: [GET_OPEN_PRS]");
+            sb.AppendLine("To search the web for current information, docs, or answers: [SEARCH_WEB: search query]");
+            sb.AppendLine("To read the content of a specific web URL or documentation page: [FETCH_URL: https://example.com/docs]");
+            sb.AppendLine("To track something the user is waiting on from a person or project: [ADD_WAITING: Who or Project | What is being waited for]");
+            sb.AppendLine("To list all active 'Waiting On' items: [LIST_WAITING]");
+            sb.AppendLine("To mark a 'Waiting On' item as resolved: [RESOLVE_WAITING: id or keyword]");
+            sb.AppendLine("To prepare a pre-meeting cheat sheet (notes, memories, open todos, waiting-on) for a person/meeting: [MEETING_PREP: Meeting or Person Name]");
             sb.AppendLine("To view open To-Do items: [GET_TODOS]");
             sb.AppendLine("To read today's Obsidian daily note: [GET_DAILY_NOTE]");
             sb.AppendLine("To search Obsidian & SlimeBrain notes: [SEARCH_NOTES: query]");
@@ -659,6 +957,12 @@ namespace SlimeHelper
             sb.AppendLine("To list active reminders: [LIST_REMINDERS]");
             sb.AppendLine("To fetch the latest failed GitHub Actions CI run and its failure log tail: [GET_GH_FAILURE]");
             sb.AppendLine("To list open GitHub Pull Requests: [GET_OPEN_PRS]");
+            sb.AppendLine("To search the web for current information, docs, or answers: [SEARCH_WEB: search query]");
+            sb.AppendLine("To read the content of a specific web URL or documentation page: [FETCH_URL: https://example.com/docs]");
+            sb.AppendLine("To track something the user is waiting on from a person or project: [ADD_WAITING: Who or Project | What is being waited for]");
+            sb.AppendLine("To list all active 'Waiting On' items: [LIST_WAITING]");
+            sb.AppendLine("To mark a 'Waiting On' item as resolved: [RESOLVE_WAITING: id or keyword]");
+            sb.AppendLine("To prepare a pre-meeting cheat sheet for a person/meeting: [MEETING_PREP: Meeting or Person Name]");
             sb.AppendLine("To fetch open To-Do items on demand: [GET_TODOS]");
             sb.AppendLine("To read today's Obsidian daily note on demand: [GET_DAILY_NOTE]");
             sb.AppendLine("To search Obsidian & SlimeBrain notes on demand: [SEARCH_NOTES: query]");
@@ -976,6 +1280,113 @@ namespace SlimeHelper
                         lock (PendingGitHubQueries) { PendingGitHubQueries.Add(new GitHubQueryRequest("prs")); }
                     }
                     return "\n*(I'm checking open GitHub Pull Requests... 🐙)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Web Search Tool: SEARCH_WEB
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[SEARCH_WEB:\s*([^\]]+)\]",
+                m =>
+                {
+                    string q = m.Groups[1].Value.Trim();
+                    string res = SearchWebSync(q);
+                    localFollowUp += $"\n[WEB SEARCH RESULTS FOR \"{q}\"]\n{res}\n";
+                    return $"\n*(I searched the web for \"{q}\"... 🌐)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Web URL Reader Tool: FETCH_URL
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[FETCH_URL:\s*([^\]]+)\]",
+                m =>
+                {
+                    string url = m.Groups[1].Value.Trim();
+                    string content = FetchUrlContentSync(url);
+                    localFollowUp += $"\n[FETCHED URL CONTENT ({url})]\n{content}\n";
+                    return $"\n*(I'm reading the web page {url}... 🌐)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Project & Waiting-On Tracker Tool: ADD_WAITING
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[ADD_WAITING:\s*([^\]]+)\]",
+                m =>
+                {
+                    var parts = m.Groups[1].Value.Split('|', 2, StringSplitOptions.TrimEntries);
+                    if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1]))
+                    {
+                        return "\n*(I couldn't save that Waiting-On item: use [ADD_WAITING: Who/Project | Description] ❌)*\n";
+                    }
+                    var (ok, msg, item) = brainManager.AddWaitingOn(parts[0], parts[1], activeThread);
+                    if (ok && item != null)
+                    {
+                        ModificationCount++;
+                        string line = $"*(I added Waiting-On #{item.Id} ({item.WhoOrProject}): \"{item.Description}\" ⏳)*";
+                        AddActivity(line);
+                        return $"\n{line}\n";
+                    }
+                    return $"\n*(I couldn't save that Waiting-On item: {msg} ❌)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // List Active Waiting-On Items Tool: LIST_WAITING
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[LIST_WAITING(?::\s*[^\]]*)?\]",
+                _ =>
+                {
+                    var items = brainManager.GetActiveWaitingOn();
+                    if (items.Count == 0)
+                    {
+                        localFollowUp += "\n[ACTIVE WAITING-ON ITEMS]\nNo active Waiting-On items.\n";
+                    }
+                    else
+                    {
+                        var sbW = new System.Text.StringBuilder();
+                        sbW.AppendLine($"\n[ACTIVE WAITING-ON ITEMS ({items.Count})]");
+                        foreach (var w in items)
+                        {
+                            int days = Math.Max(0, (int)(DateTimeOffset.Now - w.CreatedAt).TotalDays);
+                            sbW.AppendLine($"- [#{w.Id}] {w.WhoOrProject}: {w.Description} (since {w.CreatedAt:yyyy-MM-dd}, {days}d ago)");
+                        }
+                        localFollowUp += sbW.ToString();
+                    }
+                    return "\n*(I'm checking your Waiting-On tracker... ⏳)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Resolve Waiting-On Item Tool: RESOLVE_WAITING
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[RESOLVE_WAITING:\s*([^\]]+)\]",
+                m =>
+                {
+                    string target = m.Groups[1].Value.Trim();
+                    var (ok, msg) = brainManager.ResolveWaitingOn(target);
+                    if (ok)
+                    {
+                        ModificationCount++;
+                        string line = $"*(I resolved Waiting-On item: {msg} ✅)*";
+                        AddActivity(line);
+                        return $"\n{line}\n";
+                    }
+                    return $"\n*(I couldn't resolve Waiting-On '{target}': {msg} ❌)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Meeting Secretary Pre-Meeting Cheat Sheet Tool: MEETING_PREP
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[MEETING_PREP:\s*([^\]]+)\]",
+                m =>
+                {
+                    string topic = m.Groups[1].Value.Trim();
+                    string prep = brainManager.BuildMeetingPrepSummary(topic, CurrentObsidianVaultPath, activeThread);
+                    localFollowUp += $"\n[MEETING PREP SUMMARY]\n{prep}\n";
+                    return $"\n*(I'm preparing your meeting brief for \"{topic}\"... 📋)*\n";
                 },
                 RegexOptions.IgnoreCase);
 
@@ -3428,7 +3839,7 @@ namespace SlimeHelper
         // --- Native Function Calling (Tool Declarations, Conversion & Execution) ---
 
         private static readonly Regex StreamingTagStripRegex = new(
-            @"\[(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|GET_GH_FAILURE|GET_OPEN_PRS|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
+            @"\[(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|GET_GH_FAILURE|GET_OPEN_PRS|SEARCH_WEB|FETCH_URL|ADD_WAITING|LIST_WAITING|RESOLVE_WAITING|MEETING_PREP|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
             RegexOptions.IgnoreCase);
 
         /// <summary>
@@ -3576,6 +3987,58 @@ namespace SlimeHelper
                     "List open GitHub Pull Requests for the active or watched repository.",
                     new Dictionary<string, AiToolParameter>(),
                     []),
+
+                new(
+                    "search_web",
+                    "Search the web for current information, documentation, libraries, or answers not present in local notes.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["query"] = new("string", "Search query keywords.")
+                    },
+                    ["query"]),
+
+                new(
+                    "fetch_url",
+                    "Fetch and read the text content of a public web URL or documentation link provided by the user or found via search_web.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["url"] = new("string", "Full http:// or https:// URL to read.")
+                    },
+                    ["url"]),
+
+                new(
+                    "add_waiting_on",
+                    "Track an item, deliverable, or reply the user is waiting on from another person, team, or project.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["who_or_project"] = new("string", "Person, team, or project name (e.g. 'BAM', 'Anna', 'Backend Team')."),
+                        ["description"] = new("string", "What the user is waiting for (e.g. 'API key and design approval').")
+                    },
+                    ["who_or_project", "description"]),
+
+                new(
+                    "list_waiting_on",
+                    "List all active 'Waiting On' items and how many days the user has been waiting.",
+                    new Dictionary<string, AiToolParameter>(),
+                    []),
+
+                new(
+                    "resolve_waiting_on",
+                    "Mark a 'Waiting On' item as resolved/received by ID or keyword.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["target"] = new("string", "Waiting-On ID or person/topic keyword to resolve.")
+                    },
+                    ["target"]),
+
+                new(
+                    "get_meeting_prep",
+                    "Compile a pre-meeting cheat sheet (related notes, memory bank facts, open To-Dos, and Waiting-On items) for a meeting topic or participant.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["topic"] = new("string", "Meeting title, participant, or project name (e.g. 'BAM').")
+                    },
+                    ["topic"]),
 
                 new(
                     "get_todos",
@@ -3829,6 +4292,35 @@ namespace SlimeHelper
                     case "get_open_prs":
                     case "list_open_prs":
                         sb.AppendLine("[GET_OPEN_PRS]");
+                        break;
+                    case "search_web":
+                    case "web_search":
+                        sb.AppendLine($"[SEARCH_WEB: {Arg(call, "query", "q")}]");
+                        break;
+                    case "fetch_url":
+                    case "read_url":
+                        sb.AppendLine($"[FETCH_URL: {Arg(call, "url", "href")}]");
+                        break;
+                    case "add_waiting_on":
+                    case "add_waiting":
+                    case "track_waiting_on":
+                    {
+                        string who = Arg(call, "who_or_project", "who", "project", "person");
+                        string desc = Arg(call, "description", "what", "item");
+                        sb.AppendLine($"[ADD_WAITING: {who} | {desc}]");
+                        break;
+                    }
+                    case "list_waiting_on":
+                    case "list_waiting":
+                        sb.AppendLine("[LIST_WAITING]");
+                        break;
+                    case "resolve_waiting_on":
+                    case "resolve_waiting":
+                        sb.AppendLine($"[RESOLVE_WAITING: {Arg(call, "target", "id", "keyword")}]");
+                        break;
+                    case "get_meeting_prep":
+                    case "meeting_prep":
+                        sb.AppendLine($"[MEETING_PREP: {Arg(call, "topic", "title", "person")}]");
                         break;
                     case "get_todos":
                         sb.AppendLine("[GET_TODOS]");
