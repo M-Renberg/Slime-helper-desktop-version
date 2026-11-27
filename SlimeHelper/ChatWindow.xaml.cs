@@ -60,6 +60,7 @@ namespace SlimeHelper
             _mainWindow.AiErrorOccurred += OnAiErrorOccurred;
             _mainWindow.AiUserMessageReceived += OnAiUserMessageReceived;
             _mainWindow.FocusTimerCompleted += msg => Dispatcher.Invoke(() => AddSystemMessage($"⏱️ {msg}"));
+            _mainWindow.ReminderTriggered += msg => Dispatcher.Invoke(() => AddSystemMessage($"⏰ Reminder: {msg}"));
             _mainWindow.MoodChanged += mem => Dispatcher.Invoke(() => UpdateMoodUI(mem));
 
             UpdateMoodUI(_mainWindow.GetCurrentMoodMemory());
@@ -228,6 +229,9 @@ namespace SlimeHelper
                     "• /help — Show this help text\n" +
                     "• /brief — Show daily briefing (Calendar, To-Dos, Dirty Repos, CI & Mood)\n" +
                     "• /undo — Restore the most recently modified file from Slime's backup\n" +
+                    "• /commit [optional message] — Inspect changes & create a local Git commit (with confirmation)\n" +
+                    "• /remind <when> | <message> — Set a persistent reminder (e.g. /remind 20m | Check PR 874)\n" +
+                    "• /reminders — List active upcoming reminders\n" +
                     "• /compact — Roll older thread messages into a compact summary\n" +
                     "• /clear — Clear current chat screen\n" +
                     "• /todo — List all open '- [ ]' To-Do items from slime_notes.md and Obsidian\n" +
@@ -261,6 +265,60 @@ namespace SlimeHelper
             {
                 var (ok, restoredPath, msg) = _brainManager.UndoLastFileChange(CurrentThread, GetActiveRepoPath());
                 AddSystemMessage(ok ? $"↩️ {msg}" : $"⚠️ {msg}");
+                return;
+            }
+
+            if (lower == "/reminders" || lower == "/remind list")
+            {
+                var active = _brainManager.GetActiveReminders();
+                if (active.Count == 0)
+                {
+                    AddSystemMessage("⏰ No active reminders scheduled. Set one with `/remind 20m | Check PR 874` or ask Slime!");
+                }
+                else
+                {
+                    var sb = new System.Text.StringBuilder();
+                    sb.AppendLine($"⏰ Active Reminders ({active.Count}):\n");
+                    foreach (var r in active)
+                    {
+                        sb.AppendLine($"• [{r.DueAt:yyyy-MM-dd HH:mm}] {r.Message} ({r.ThreadId})");
+                    }
+                    AddSystemMessage(sb.ToString().TrimEnd());
+                }
+                return;
+            }
+
+            if (lower.StartsWith("/remind"))
+            {
+                string remainder = cmd.Length > 7 ? cmd[7..].Trim() : "";
+                if (string.IsNullOrWhiteSpace(remainder))
+                {
+                    AddSystemMessage("Usage: `/remind <when> | <message>` or `/remind <20m> <message>`\nExamples:\n• `/remind 20m | Check if PR 874 passed`\n• `/remind 14:30 Message BAM`\n• `/reminders` (list active reminders)");
+                    return;
+                }
+
+                var (whenPart, msgPart) = SlimeBrainManager.SplitReminderCommand(remainder);
+                var (ok, resMsg, _) = _brainManager.AddReminder(whenPart, msgPart, CurrentThread);
+                AddSystemMessage(ok ? $"⏰ {resMsg}" : $"❌ {resMsg}");
+                return;
+            }
+
+            if (lower.StartsWith("/commit"))
+            {
+                string? repoPath = GetActiveRepoPath();
+                if (string.IsNullOrWhiteSpace(repoPath))
+                {
+                    AddSystemMessage("⚠️ Select a bound repository thread (e.g. #repo) before running `/commit`.");
+                    return;
+                }
+
+                string customMsg = cmd.Length > 7 ? cmd[7..].Trim() : "";
+                string commitPrompt = string.IsNullOrWhiteSpace(customMsg)
+                    ? "Please check git_status and git_diff for this repository, propose a clear commit message, and call git_commit to create a local commit."
+                    : $"Please check git_status and call git_commit with the message: \"{customMsg}\"";
+
+                InputTextBox.Text = commitPrompt;
+                SendMessage();
                 return;
             }
 

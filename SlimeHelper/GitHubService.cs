@@ -599,6 +599,118 @@ namespace SlimeHelper
             }
         }
 
+        public async Task<List<GitHubPullRequest>> GetOpenPullRequestsAsync(
+            string owner,
+            string repo,
+            int limit = 10,
+            string? token = null)
+        {
+            string resolvedToken = ResolveToken(token);
+            string url = $"repos/{owner}/{repo}/pulls?state=open&per_page={Math.Clamp(limit, 1, 30)}";
+
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                if (!string.IsNullOrWhiteSpace(resolvedToken))
+                {
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", resolvedToken);
+                }
+
+                using var response = await _httpClient.SendAsync(request);
+                UpdateRateLimitHeaders(response.Headers);
+
+                if (!response.IsSuccessStatusCode)
+                    return [];
+
+                string json = await response.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                    return [];
+
+                var list = new List<GitHubPullRequest>();
+                foreach (var elem in doc.RootElement.EnumerateArray())
+                {
+                    var pr = new GitHubPullRequest
+                    {
+                        Id = elem.TryGetProperty("id", out var idEl) && idEl.TryGetInt64(out long idVal) ? idVal : 0,
+                        Number = elem.TryGetProperty("number", out var numEl) && numEl.TryGetInt32(out int numVal) ? numVal : 0,
+                        Title = elem.TryGetProperty("title", out var tEl) ? tEl.GetString() ?? "" : "",
+                        State = elem.TryGetProperty("state", out var sEl) ? sEl.GetString() ?? "open" : "open",
+                        HtmlUrl = elem.TryGetProperty("html_url", out var uEl) ? uEl.GetString() ?? "" : "",
+                        UserLogin = elem.TryGetProperty("user", out var usrEl) && usrEl.ValueKind == JsonValueKind.Object && usrEl.TryGetProperty("login", out var lEl)
+                            ? lEl.GetString() ?? ""
+                            : "",
+                        HeadBranch = elem.TryGetProperty("head", out var hEl) && hEl.ValueKind == JsonValueKind.Object && hEl.TryGetProperty("ref", out var hrEl)
+                            ? hrEl.GetString() ?? ""
+                            : "",
+                        BaseBranch = elem.TryGetProperty("base", out var bEl) && bEl.ValueKind == JsonValueKind.Object && bEl.TryGetProperty("ref", out var brEl)
+                            ? brEl.GetString() ?? ""
+                            : ""
+                    };
+                    list.Add(pr);
+                }
+                return list;
+            }
+            catch
+            {
+                return [];
+            }
+        }
+
+        public async Task<string> GetFailureSummaryWithLogAsync(
+            string owner,
+            string repo,
+            long? runId = null,
+            int maxLines = 100,
+            string? token = null)
+        {
+            string resolvedToken = ResolveToken(token);
+            GitHubWorkflowRun? targetRun = null;
+
+            if (runId.HasValue && runId.Value > 0)
+            {
+                targetRun = await GetRunAsync(owner, repo, runId.Value, resolvedToken);
+            }
+            else
+            {
+                var runs = await GetLatestRunsAsync(owner, repo, limit: 10, token: resolvedToken);
+                targetRun = runs.FirstOrDefault(r =>
+                    string.Equals(r.Conclusion, "failure", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(r.Conclusion, "timed_out", StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (targetRun == null)
+            {
+                return $"No failed GitHub Actions workflow runs found in {owner}/{repo}.";
+            }
+
+            var sb = new StringBuilder();
+            sb.AppendLine($"Workflow Run #{targetRun.Id}: {targetRun.Name} ({targetRun.HeadBranch})");
+            sb.AppendLine($"Status: {targetRun.Conclusion ?? targetRun.Status} | Commit: {targetRun.DisplayTitle}");
+            sb.AppendLine($"URL: {targetRun.HtmlUrl}");
+
+            var jobs = await GetRunJobsAsync(owner, repo, targetRun.Id, resolvedToken);
+            var failedJob = jobs.FirstOrDefault(j =>
+                string.Equals(j.Conclusion, "failure", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(j.Conclusion, "timed_out", StringComparison.OrdinalIgnoreCase)) ?? jobs.FirstOrDefault();
+
+            if (failedJob != null)
+            {
+                var failedStep = failedJob.Steps.FirstOrDefault(s =>
+                    string.Equals(s.Conclusion, "failure", StringComparison.OrdinalIgnoreCase));
+                sb.AppendLine($"Failed Job: {failedJob.Name}" + (failedStep != null ? $" (Step #{failedStep.Number}: {failedStep.Name})" : ""));
+
+                string rawLog = await GetJobLogTailAsync(owner, repo, failedJob.Id, maxLines: Math.Clamp(maxLines, 30, 250), token: resolvedToken);
+                if (!string.IsNullOrWhiteSpace(rawLog))
+                {
+                    sb.AppendLine("--- Failure Log Tail ---");
+                    sb.AppendLine(rawLog.Trim());
+                }
+            }
+
+            return sb.ToString().TrimEnd();
+        }
+
         public async Task<(bool Success, string Message, string? Url)> CreatePullRequestAsync(
             string owner,
             string repo,

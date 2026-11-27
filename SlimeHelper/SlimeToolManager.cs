@@ -73,7 +73,7 @@ namespace SlimeHelper
 
         // Modellen härmar historikformatet ("System: ...", "Slime: ...") och hittar på egna turer.
         private static readonly Regex AppStatusLineRegex =
-            new(@"^[ \t]*\*\((?:utfört:|Jag |Bygger|⚠ Nothing was|(?:Scheduling|Moving) ""[^""]+"" in Google Calendar|(?=[^\r\n]*(?:📝|💻|🧠|🔒|❌|✏|📖|🔍|📂|🔨|🛠|📅|this time))I(?: (?:saved|created|wrote|edited|tried|couldn't|linked|recalled|forgot|searched|found)|'m (?:reading|searching|looking|running|not allowed)))[^\r\n]*\)\*[ \t]*\r?$\n?", RegexOptions.Multiline);
+            new(@"^[ \t]*\*\((?:utfört:|Jag |Bygger|⚠ Nothing was|(?:Scheduling|Moving|Cancelling) ""[^""]+"" in Google Calendar|(?=[^\r\n]*(?:📝|💻|🧠|🔒|❌|✏|📖|🔍|📂|🔨|🛠|📅|⏰|🐙|✅|this time))I(?: (?:saved|created|wrote|edited|tried|couldn't|linked|recalled|forgot|searched|found|set|committed)|'m (?:reading|searching|looking|running|not allowed|fetching)))[^\r\n]*\)\*[ \t]*\r?$\n?", RegexOptions.Multiline);
 
         /// <summary>
         /// Tar bort appens statusrader ("*(I edited X ✏️)*" och de gamla svenska varianterna) ur en text.
@@ -98,14 +98,23 @@ namespace SlimeHelper
             int DurationMinutes,
             string? Description,
             string? ParseError,
-            bool IsMove = false);
+            bool IsMove = false,
+            bool IsDelete = false,
+            DateTimeOffset? OldStartHint = null);
+
+        public sealed record GitHubQueryRequest(
+            string Kind, // "failure" or "prs"
+            long? RunId = null);
 
         private static readonly List<CalendarEventRequest> PendingCalendarEvents = new();
         private static readonly List<int> PendingCalendarQueries = new();
+        private static readonly List<GitHubQueryRequest> PendingGitHubQueries = new();
 
         public static string CurrentObsidianVaultPath { get; set; } = "";
         public static string CurrentReposRootPath { get; set; } = "";
         public static Func<int, string?>? CalendarSummaryProvider { get; set; }
+        public static Func<long?, string?>? GitHubFailureProvider { get; set; }
+        public static Func<string?>? GitHubOpenPrsProvider { get; set; }
 
         public static List<CalendarEventRequest> TakePendingCalendarEvents()
         {
@@ -123,6 +132,16 @@ namespace SlimeHelper
             {
                 var copy = PendingCalendarQueries.ToList();
                 PendingCalendarQueries.Clear();
+                return copy;
+            }
+        }
+
+        public static List<GitHubQueryRequest> TakePendingGitHubQueries()
+        {
+            lock (PendingGitHubQueries)
+            {
+                var copy = PendingGitHubQueries.ToList();
+                PendingGitHubQueries.Clear();
                 return copy;
             }
         }
@@ -289,7 +308,38 @@ namespace SlimeHelper
                 duration = Math.Clamp(parsedDur, 5, 24 * 60);
             }
 
-            return new CalendarEventRequest(title, start, duration, string.IsNullOrWhiteSpace(description) ? null : description.Trim(), null);
+            DateTimeOffset? oldStartHint = null;
+            if (parts.Length >= 4 && !string.IsNullOrWhiteSpace(parts[3]) &&
+                TryParseFlexibleDateTime(parts[3].Trim(), out var parsedOldStart, nowOverride))
+            {
+                oldStartHint = parsedOldStart;
+            }
+
+            return new CalendarEventRequest(title, start, duration, string.IsNullOrWhiteSpace(description) ? null : description.Trim(), null, OldStartHint: oldStartHint);
+        }
+
+        public static CalendarEventRequest ParseDeleteCalendarRequest(string header, DateTimeOffset? nowOverride = null)
+        {
+            var parts = header.Split('|', StringSplitOptions.TrimEntries);
+            string title = parts.Length > 0 ? parts[0].Trim() : "";
+            if (string.IsNullOrWhiteSpace(title))
+                return new CalendarEventRequest("", default, 60, null, "Missing event title to cancel/delete.", IsDelete: true);
+
+            DateTimeOffset? targetTime = null;
+            if (parts.Length >= 2 && !string.IsNullOrWhiteSpace(parts[1]) &&
+                TryParseFlexibleDateTime(parts[1].Trim(), out var parsedTarget, nowOverride))
+            {
+                targetTime = parsedTarget;
+            }
+
+            return new CalendarEventRequest(
+                title,
+                targetTime ?? default,
+                60,
+                null,
+                null,
+                IsDelete: true,
+                OldStartHint: targetTime);
         }
 
         public static void ResetModificationCount()
@@ -299,6 +349,7 @@ namespace SlimeHelper
             lock (Activity) { Activity.Clear(); }
             lock (PendingCalendarEvents) { PendingCalendarEvents.Clear(); }
             lock (PendingCalendarQueries) { PendingCalendarQueries.Clear(); }
+            lock (PendingGitHubQueries) { PendingGitHubQueries.Clear(); }
         }
 
         /// <summary>Antal misslyckade ändringar/skrivningar (används för att inte bygga kod som ändringen aldrig nådde).</summary>
@@ -559,7 +610,14 @@ namespace SlimeHelper
             sb.AppendLine("(Optional 3rd field is duration in minutes, default 60. You can pass exact 'yyyy-MM-dd HH:mm' OR relative terms like 'today 16:00' / 'tomorrow 10:00'. NEVER ask the user what date 'today' is!)");
             sb.AppendLine("To move or reschedule an existing Google Calendar event:");
             sb.AppendLine("[MOVE_CALENDAR: Existing Event Title | yyyy-MM-dd HH:mm | 60]");
+            sb.AppendLine("To cancel or delete an existing Google Calendar event:");
+            sb.AppendLine("[DELETE_CALENDAR: Existing Event Title | optional date/time]");
             sb.AppendLine("To check upcoming Google Calendar events: [GET_CALENDAR: 14]");
+            sb.AppendLine("To set a persistent reminder or timer (e.g. '20m', '1h 30m', '14:30', 'tomorrow 09:00'):");
+            sb.AppendLine("[REMIND_ME: 20m | Check if PR 874 passed]");
+            sb.AppendLine("To list active reminders: [LIST_REMINDERS]");
+            sb.AppendLine("To inspect the latest failed GitHub Actions CI run and its failure log: [GET_GH_FAILURE]");
+            sb.AppendLine("To list open GitHub Pull Requests: [GET_OPEN_PRS]");
             sb.AppendLine("To view open To-Do items: [GET_TODOS]");
             sb.AppendLine("To read today's Obsidian daily note: [GET_DAILY_NOTE]");
             sb.AppendLine("To search Obsidian & SlimeBrain notes: [SEARCH_NOTES: query]");
@@ -595,7 +653,12 @@ namespace SlimeHelper
             sb.AppendLine($"To add a Google Calendar event (current local date/time: {DateTime.Now:yyyy-MM-dd (dddd) HH:mm}):");
             sb.AppendLine("[ADD_CALENDAR: Event Title | yyyy-MM-dd HH:mm | 60]");
             sb.AppendLine("To move or reschedule an existing Google Calendar event: [MOVE_CALENDAR: Existing Event Title | yyyy-MM-dd HH:mm | 60]");
+            sb.AppendLine("To cancel or delete an existing Google Calendar event: [DELETE_CALENDAR: Existing Event Title | optional date/time]");
             sb.AppendLine("To read upcoming Google Calendar events: [GET_CALENDAR: 14]");
+            sb.AppendLine("To set a persistent reminder or timer: [REMIND_ME: 20m | message]");
+            sb.AppendLine("To list active reminders: [LIST_REMINDERS]");
+            sb.AppendLine("To fetch the latest failed GitHub Actions CI run and its failure log tail: [GET_GH_FAILURE]");
+            sb.AppendLine("To list open GitHub Pull Requests: [GET_OPEN_PRS]");
             sb.AppendLine("To fetch open To-Do items on demand: [GET_TODOS]");
             sb.AppendLine("To read today's Obsidian daily note on demand: [GET_DAILY_NOTE]");
             sb.AppendLine("To search Obsidian & SlimeBrain notes on demand: [SEARCH_NOTES: query]");
@@ -655,10 +718,11 @@ namespace SlimeHelper
                 sb.AppendLine("[RUN_CHECK: lint]");
                 sb.AppendLine("If the repo has several projects, name one: [RUN_CHECK: build | relative/path/to/Project.sln-or-folder]. Supported: .NET (dotnet build / dotnet test) and Node (npm run build / npm test / npm run lint, only when the script exists). Nothing else can be run. The user may be asked to approve it, and you get the errors back to fix.");
 
-                sb.AppendLine($"\n9. READ-ONLY GIT INSPECTION ({targetRepoPath}):");
+                sb.AppendLine($"\n9. GIT INSPECTION & SAFE LOCAL COMMIT ({targetRepoPath}):");
                 sb.AppendLine("To check branch and modified/untracked files: [GIT_STATUS]");
                 sb.AppendLine("To inspect uncommitted diffs (whole repo or one file): [GIT_DIFF] or [GIT_DIFF: relative_path/file.cs]");
                 sb.AppendLine("To inspect recent commit history: [GIT_LOG: 10]");
+                sb.AppendLine("To stage modified files (excluding secrets) and create a LOCAL commit (user confirmation dialog will be shown; NEVER pushes to remote): [GIT_COMMIT: commit message]");
 
                 sb.AppendLine("\nCODING RULES:");
                 sb.AppendLine("- LANGUAGE: Follow the [Language Rule] in the system context (match the user's language in Auto mode, or use the configured language), and never use emojis in what you say.");
@@ -801,6 +865,117 @@ namespace SlimeHelper
                         return $"\n{line}\n";
                     }
                     return $"\n*(I couldn't move that calendar event: {req.ParseError})*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Google Calendar Tool: DELETE_CALENDAR (cancels/removes an existing event)
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[DELETE_CALENDAR:\s*([^\]]+)\]",
+                m =>
+                {
+                    var req = ParseDeleteCalendarRequest(m.Groups[1].Value.Trim());
+                    lock (PendingCalendarEvents) { PendingCalendarEvents.Add(req); }
+                    if (req.ParseError == null)
+                    {
+                        ModificationCount++;
+                        string line = $"*(Cancelling \"{req.Title}\" in Google Calendar... 📅)*";
+                        AddActivity(line);
+                        return $"\n{line}\n";
+                    }
+                    return $"\n*(I couldn't cancel that calendar event: {req.ParseError})*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Persistent Reminder Tool: REMIND_ME
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[REMIND_ME:\s*([^\]]+)\]",
+                m =>
+                {
+                    var parts = m.Groups[1].Value.Split('|', 2, StringSplitOptions.TrimEntries);
+                    if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1]))
+                    {
+                        return "\n*(I couldn't set that reminder: use [REMIND_ME: when | message] ❌)*\n";
+                    }
+                    var (ok, msg, reminder) = brainManager.AddReminder(parts[0], parts[1], activeThread);
+                    if (ok && reminder != null)
+                    {
+                        ModificationCount++;
+                        string line = $"*(I set a reminder for {reminder.DueAt:yyyy-MM-dd HH:mm}: \"{reminder.Message}\" ⏰)*";
+                        AddActivity(line);
+                        return $"\n{line}\n";
+                    }
+                    return $"\n*(I couldn't set that reminder: {msg} ❌)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // List Active Reminders Tool: LIST_REMINDERS
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[LIST_REMINDERS(?::\s*[^\]]*)?\]",
+                _ =>
+                {
+                    var active = brainManager.GetActiveReminders();
+                    if (active.Count == 0)
+                    {
+                        localFollowUp += "\n[ACTIVE REMINDERS]\nNo active reminders scheduled.\n";
+                    }
+                    else
+                    {
+                        var sbRem = new System.Text.StringBuilder();
+                        sbRem.AppendLine($"\n[ACTIVE REMINDERS ({active.Count})]");
+                        foreach (var r in active)
+                        {
+                            sbRem.AppendLine($"- [{r.DueAt:yyyy-MM-dd HH:mm}] {r.Message} ({r.ThreadId})");
+                        }
+                        localFollowUp += sbRem.ToString();
+                    }
+                    return "\n*(I'm looking at your active reminders... ⏰)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // GitHub Failure Logs Tool: GET_GH_FAILURE
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[GET_GH_FAILURE(?::\s*([^\]]*))?\]",
+                m =>
+                {
+                    long? runId = null;
+                    if (m.Groups[1].Success && long.TryParse(m.Groups[1].Value.Trim().TrimStart('#'), out long parsedId) && parsedId > 0)
+                    {
+                        runId = parsedId;
+                    }
+
+                    if (GitHubFailureProvider != null)
+                    {
+                        string? summary = GitHubFailureProvider(runId);
+                        localFollowUp += $"\n[GITHUB ACTIONS FAILURE LOGS]\n{(string.IsNullOrWhiteSpace(summary) ? "No failed runs found." : summary)}\n";
+                    }
+                    else
+                    {
+                        lock (PendingGitHubQueries) { PendingGitHubQueries.Add(new GitHubQueryRequest("failure", runId)); }
+                    }
+                    return "\n*(I'm fetching the GitHub Actions failure logs... 🐙)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // GitHub Open Pull Requests Tool: GET_OPEN_PRS
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[GET_OPEN_PRS(?::\s*[^\]]*)?\]",
+                _ =>
+                {
+                    if (GitHubOpenPrsProvider != null)
+                    {
+                        string? prs = GitHubOpenPrsProvider();
+                        localFollowUp += $"\n[OPEN GITHUB PULL REQUESTS]\n{(string.IsNullOrWhiteSpace(prs) ? "No open pull requests found." : prs)}\n";
+                    }
+                    else
+                    {
+                        lock (PendingGitHubQueries) { PendingGitHubQueries.Add(new GitHubQueryRequest("prs")); }
+                    }
+                    return "\n*(I'm checking open GitHub Pull Requests... 🐙)*\n";
                 },
                 RegexOptions.IgnoreCase);
 
@@ -3253,7 +3428,7 @@ namespace SlimeHelper
         // --- Native Function Calling (Tool Declarations, Conversion & Execution) ---
 
         private static readonly Regex StreamingTagStripRegex = new(
-            @"\[(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|GET_CALENDAR|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG)[^\]]*(?:\]|$)",
+            @"\[(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|GET_GH_FAILURE|GET_OPEN_PRS|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
             RegexOptions.IgnoreCase);
 
         /// <summary>
@@ -3347,9 +3522,20 @@ namespace SlimeHelper
                     {
                         ["title"] = new("string", "Existing event title or keyword (e.g. 'BAM')."),
                         ["new_start_time"] = new("string", "New start date and time in 'yyyy-MM-dd HH:mm' format (or relative like 'today 16:00', 'tomorrow 10:00')."),
+                        ["old_start_time"] = new("string", "Optional original start date/time if the user mentioned it (e.g. 'today 10:00' or '10.00') to disambiguate multiple events."),
                         ["duration_minutes"] = new("string", "Optional new duration in minutes.")
                     },
                     ["title", "new_start_time"]),
+
+                new(
+                    "delete_calendar_event",
+                    "Cancel or delete an existing event from the user's Google Calendar.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["title"] = new("string", "Existing event title or keyword to cancel/remove (e.g. 'BAM')."),
+                        ["date_or_time"] = new("string", "Optional date or start time of the event to delete (e.g. 'today 10:00', 'tomorrow').")
+                    },
+                    ["title"]),
 
                 new(
                     "get_calendar_events",
@@ -3358,6 +3544,37 @@ namespace SlimeHelper
                     {
                         ["days"] = new("string", "Number of upcoming days to look ahead (1 to 60, default '14').")
                     },
+                    []),
+
+                new(
+                    "set_reminder",
+                    "Set a persistent reminder or timer that pops up on the user's desktop when due.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["when"] = new("string", "When to trigger the reminder: relative duration (e.g. '20m', '1h 30m', '45 min') or time/date (e.g. '14:30', 'today 16:00', 'tomorrow 09:00')."),
+                        ["message"] = new("string", "What to remind the user about.")
+                    },
+                    ["when", "message"]),
+
+                new(
+                    "list_reminders",
+                    "List all active upcoming reminders scheduled for the user.",
+                    new Dictionary<string, AiToolParameter>(),
+                    []),
+
+                new(
+                    "get_github_failure_logs",
+                    "Fetch the latest failed GitHub Actions CI workflow run and its failure log tail to diagnose test or build errors.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["run_id"] = new("string", "Optional specific workflow run ID. Leave empty to inspect the most recent failed run.")
+                    },
+                    []),
+
+                new(
+                    "get_open_prs",
+                    "List open GitHub Pull Requests for the active or watched repository.",
+                    new Dictionary<string, AiToolParameter>(),
                     []),
 
                 new(
@@ -3483,7 +3700,16 @@ namespace SlimeHelper
                         {
                             ["count"] = new("string", "Number of recent commits to show (1 to 30, default '10').")
                         },
-                        [])
+                        []),
+
+                    new(
+                        "git_commit",
+                        "Stage modified workspace files (automatically excluding protected secret files) and create a LOCAL git commit after user confirmation. NEVER pushes to remote.",
+                        new Dictionary<string, AiToolParameter>
+                        {
+                            ["message"] = new("string", "Clear, concise git commit message.")
+                        },
+                        ["message"])
                 ]);
             }
 
@@ -3557,7 +3783,22 @@ namespace SlimeHelper
                         string start = Arg(call, "new_start_time", "start_time", "start");
                         string dur = Arg(call, "duration_minutes", "duration");
                         if (string.IsNullOrWhiteSpace(dur)) dur = "60";
-                        sb.AppendLine($"[MOVE_CALENDAR: {title} | {start} | {dur}]");
+                        string oldStart = Arg(call, "old_start_time", "old_start");
+                        if (string.IsNullOrWhiteSpace(oldStart))
+                            sb.AppendLine($"[MOVE_CALENDAR: {title} | {start} | {dur}]");
+                        else
+                            sb.AppendLine($"[MOVE_CALENDAR: {title} | {start} | {dur} | {oldStart}]");
+                        break;
+                    }
+                    case "delete_calendar_event":
+                    case "delete_calendar":
+                    case "cancel_calendar_event":
+                    {
+                        string title = Arg(call, "title");
+                        string when = Arg(call, "date_or_time", "start_time", "when");
+                        sb.AppendLine(string.IsNullOrWhiteSpace(when)
+                            ? $"[DELETE_CALENDAR: {title}]"
+                            : $"[DELETE_CALENDAR: {title} | {when}]");
                         break;
                     }
                     case "get_calendar_events":
@@ -3567,6 +3808,28 @@ namespace SlimeHelper
                         sb.AppendLine(string.IsNullOrWhiteSpace(days) ? "[GET_CALENDAR]" : $"[GET_CALENDAR: {days}]");
                         break;
                     }
+                    case "set_reminder":
+                    case "remind_me":
+                    {
+                        string when = Arg(call, "when", "time", "duration");
+                        string msg = Arg(call, "message", "text");
+                        sb.AppendLine($"[REMIND_ME: {when} | {msg}]");
+                        break;
+                    }
+                    case "list_reminders":
+                        sb.AppendLine("[LIST_REMINDERS]");
+                        break;
+                    case "get_github_failure_logs":
+                    case "get_gh_failure":
+                    {
+                        string runId = Arg(call, "run_id", "id");
+                        sb.AppendLine(string.IsNullOrWhiteSpace(runId) ? "[GET_GH_FAILURE]" : $"[GET_GH_FAILURE: {runId}]");
+                        break;
+                    }
+                    case "get_open_prs":
+                    case "list_open_prs":
+                        sb.AppendLine("[GET_OPEN_PRS]");
+                        break;
                     case "get_todos":
                         sb.AppendLine("[GET_TODOS]");
                         break;
@@ -3625,6 +3888,12 @@ namespace SlimeHelper
                     {
                         string count = Arg(call, "count");
                         sb.AppendLine(string.IsNullOrWhiteSpace(count) ? "[GIT_LOG]" : $"[GIT_LOG: {count}]");
+                        break;
+                    }
+                    case "git_commit":
+                    {
+                        string msg = Arg(call, "message", "commit_message");
+                        sb.AppendLine($"[GIT_COMMIT: {msg}]");
                         break;
                     }
                 }
@@ -3745,6 +4014,14 @@ namespace SlimeHelper
                 return "\n*(I'm reading git log... 📖)*\n";
             }, RegexOptions.IgnoreCase);
 
+            result = Regex.Replace(result, @"\[GIT_COMMIT:\s*([^\]]+)\]", m =>
+            {
+                string rawMsg = m.Groups[1].Value.Trim();
+                var (ok, commitFeedback, uiLine) = ExecuteSafeGitCommit(basePath, activeThread, rawMsg);
+                outputs.Add(commitFeedback);
+                return $"\n{uiLine}\n";
+            }, RegexOptions.IgnoreCase);
+
             if (outputs.Count > 0)
             {
                 string block = string.Join("\n\n", outputs);
@@ -3752,6 +4029,144 @@ namespace SlimeHelper
             }
 
             return result;
+        }
+
+        private static (bool Success, string Feedback, string UiLine) ExecuteSafeGitCommit(string basePath, string activeThread, string commitMessage)
+        {
+            if (string.IsNullOrWhiteSpace(commitMessage))
+            {
+                return (false, "[GIT COMMIT: FAILED - commit message cannot be empty]", "*(I couldn't commit: empty commit message ❌)*");
+            }
+
+            if (!Directory.Exists(Path.Combine(basePath, ".git")))
+            {
+                return (false, $"[GIT COMMIT: FAILED - {activeThread} is not a Git repository]", "*(I couldn't commit: not a Git repository ❌)*");
+            }
+
+            // Sanitize single-line commit message
+            string cleanMsg = commitMessage.Replace("\r", " ").Replace("\n", " ").Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(cleanMsg))
+            {
+                return (false, "[GIT COMMIT: FAILED - commit message cannot be empty]", "*(I couldn't commit: empty commit message ❌)*");
+            }
+
+            string porcelain = RunReadOnlyGit(basePath, "status --porcelain");
+            if (string.IsNullOrWhiteSpace(porcelain))
+            {
+                return (false, "[GIT COMMIT: NOTHING TO COMMIT - working tree is clean]", "*(I tried to commit, but there are no uncommitted changes ❌)*");
+            }
+
+            var safeFilesToStage = new List<string>();
+            var skippedProtected = new List<string>();
+
+            foreach (var rawLine in porcelain.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string line = rawLine.TrimEnd('\r');
+                if (line.Length < 4) continue;
+                string relPath = line.Substring(3).Trim().Trim('"');
+                int arrowIdx = relPath.IndexOf(" -> ", StringComparison.Ordinal);
+                if (arrowIdx >= 0) relPath = relPath.Substring(arrowIdx + 4).Trim().Trim('"');
+
+                string? full = ResolveSafePath(basePath, relPath);
+                if (full == null || IsSensitivePath(basePath, full) || IsNoWritePath(basePath, full))
+                {
+                    skippedProtected.Add(relPath);
+                    continue;
+                }
+
+                safeFilesToStage.Add(relPath);
+            }
+
+            if (safeFilesToStage.Count == 0)
+            {
+                return (false,
+                        $"[GIT COMMIT: REFUSED - all modified files are protected/sensitive ({string.Join(", ", skippedProtected)}) and cannot be committed]",
+                        "*(I'm not allowed to commit protected secret files 🔒)*");
+            }
+
+            string fileListPreview = string.Join("\n", safeFilesToStage.Take(15).Select(f => $"  • {f}"));
+            if (safeFilesToStage.Count > 15) fileListPreview += $"\n  ... (+{safeFilesToStage.Count - 15} more)";
+
+            string confirmText = $"Slime wants to create a LOCAL Git commit in {activeThread} ({basePath}):\n\n" +
+                                 $"Commit message:\n    \"{cleanMsg}\"\n\n" +
+                                 $"Files to stage & commit ({safeFilesToStage.Count}):\n{fileListPreview}\n\n" +
+                                 "(Note: Slime NEVER runs git push. This only commits locally.)\n\nAllow this local commit?";
+
+            bool allowed = false;
+            try { allowed = ConfirmRun?.Invoke("Slime wants to create a local Git commit", confirmText) ?? false; }
+            catch { allowed = false; }
+
+            if (!allowed)
+            {
+                return (false,
+                        "[GIT COMMIT: NOT RUN - the user declined the commit confirmation dialog. Do not retry unless asked.]",
+                        "*(I didn't commit: cancelled by user 🔒)*");
+            }
+
+            // Unstage any protected/sensitive files in case they were previously staged in the git index
+            foreach (var prot in skippedProtected)
+            {
+                RunGitWithArgs(basePath, ["reset", "HEAD", "--", prot]);
+            }
+
+            // Stage only the verified non-sensitive files (including deletions via -A)
+            foreach (var rel in safeFilesToStage)
+            {
+                RunGitWithArgs(basePath, ["add", "-A", "--", rel]);
+            }
+
+            var (exitCode, commitOut) = RunGitWithArgs(basePath, ["commit", "-m", cleanMsg]);
+            if (exitCode != 0)
+            {
+                return (false, $"[GIT COMMIT: FAILED (exit code {exitCode})]\n{commitOut}", $"*(I couldn't commit: git returned an error ❌)*");
+            }
+
+            ModificationCount++;
+            string ui = $"*(I committed {safeFilesToStage.Count} file(s): \"{cleanMsg}\" ✅)*";
+            AddActivity(ui);
+            string skippedNote = skippedProtected.Count > 0
+                ? $"\n(Skipped protected files: {string.Join(", ", skippedProtected)})"
+                : "";
+            return (true, $"[GIT COMMIT: SUCCEEDED]\n{commitOut}{skippedNote}", ui);
+        }
+
+        private static (int ExitCode, string Output) RunGitWithArgs(string workingDir, IReadOnlyList<string> args)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "git",
+                    WorkingDirectory = workingDir,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    StandardOutputEncoding = System.Text.Encoding.UTF8,
+                    StandardErrorEncoding = System.Text.Encoding.UTF8
+                };
+                foreach (var a in args) psi.ArgumentList.Add(a);
+
+                using var proc = Process.Start(psi);
+                if (proc == null) return (-1, "Could not start git.");
+
+                var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+                var stderrTask = proc.StandardError.ReadToEndAsync();
+                if (!proc.WaitForExit(6000))
+                {
+                    try { proc.Kill(true); } catch { }
+                    return (-1, "Git command timed out.");
+                }
+                Task.WaitAll(stdoutTask, stderrTask);
+                string stdout = stdoutTask.Result.Trim();
+                string stderr = stderrTask.Result.Trim();
+                string combined = !string.IsNullOrWhiteSpace(stdout) ? stdout : stderr;
+                return (proc.ExitCode, combined);
+            }
+            catch (Exception ex)
+            {
+                return (-1, ex.Message);
+            }
         }
 
         private static string RunReadOnlyGit(string workingDir, string arguments)

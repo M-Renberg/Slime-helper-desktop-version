@@ -50,6 +50,7 @@ namespace SlimeHelper
         private bool _isAsleep = false;
         private readonly CalendarWatcher _calendarWatcher = new();
         private DispatcherTimer? _calendarTimer;
+        private DateTime _lastReminderCheckAt = DateTime.MinValue;
 
         // GitHub Watcher
         private readonly GitHubWatcher _gitHubWatcher = new();
@@ -122,6 +123,7 @@ namespace SlimeHelper
         public event Action<string>? AiErrorOccurred;
         public event Action<string, string, string>? AiUserMessageReceived;
         public event Action<string>? FocusTimerCompleted;
+        public event Action<string>? ReminderTriggered;
         public event Action<SlimeMemory>? MoodChanged;
 
         // Phase 3: Focus / Pomodoro Timer state
@@ -931,7 +933,28 @@ namespace SlimeHelper
 
         private void CheckStatus(object? sender, EventArgs e)
         {
+            CheckDueReminders();
             RunStatusCheck();
+        }
+
+        private void CheckDueReminders()
+        {
+            if ((DateTime.Now - _lastReminderCheckAt).TotalSeconds < 10) return;
+            _lastReminderCheckAt = DateTime.Now;
+
+            try
+            {
+                var due = _brainManager.PopDueReminders();
+                foreach (var r in due)
+                {
+                    PlaySounds("Poke.wav");
+                    TriggerImpact(1.8);
+                    string msg = $"⏰ Reminder: {r.Message}";
+                    ShowTempMessage(msg, "NOTES", 7);
+                    ReminderTriggered?.Invoke($"{r.Message} (scheduled for {r.DueAt:HH:mm})");
+                }
+            }
+            catch { }
         }
 
         private void RunStatusCheck()
@@ -1547,6 +1570,9 @@ namespace SlimeHelper
 
                 AiUserMessageReceived?.Invoke(activeThread, prompt, source);
 
+                // Phase 4: Automatic background memory extraction from user prompt
+                _brainManager.TryExtractAutoMemoriesFromPrompt(prompt, activeThread);
+
                 SlimeToolManager.CurrentObsidianVaultPath = settings.ObsidianVaultPath;
                 SlimeToolManager.CurrentReposRootPath = settings.ReposRootPath;
 
@@ -1710,6 +1736,7 @@ namespace SlimeHelper
 
                 followUpPrompt = await ExecutePendingCalendarEventsAsync(followUpPrompt);
                 followUpPrompt = await ExecutePendingCalendarQueriesAsync(followUpPrompt);
+                followUpPrompt = await ExecutePendingGitHubQueriesAsync(followUpPrompt, targetRepoPath);
 
                 // If the model invoked a native tool (e.g. edit_file or remember) without providing any spoken reply yet,
                 // feed the execution confirmation back so she gives her final answer to the user.
@@ -1846,6 +1873,7 @@ namespace SlimeHelper
 
                     followUpPrompt = await ExecutePendingCalendarEventsAsync(followUpPrompt);
                     followUpPrompt = await ExecutePendingCalendarQueriesAsync(followUpPrompt);
+                    followUpPrompt = await ExecutePendingGitHubQueriesAsync(followUpPrompt, targetRepoPath);
 
                     if (string.IsNullOrEmpty(followUpPrompt) &&
                         agentResp.ToolCalls.Count > 0 &&
@@ -2020,11 +2048,88 @@ namespace SlimeHelper
                     continue;
                 }
 
-                var (ok, msg) = req.IsMove
-                    ? await _calendarWatcher.MoveOrUpdateEventAsync(req.Title, req.Start, req.DurationMinutes)
-                    : await _calendarWatcher.AddStructuredEventAsync(req.Title, req.Start, req.DurationMinutes, req.Description);
+                (bool ok, string msg) = req.IsDelete
+                    ? await _calendarWatcher.DeleteEventAsync(req.Title, req.OldStartHint)
+                    : req.IsMove
+                        ? await _calendarWatcher.MoveOrUpdateEventAsync(req.Title, req.Start, req.DurationMinutes, req.OldStartHint)
+                        : await _calendarWatcher.AddStructuredEventAsync(req.Title, req.Start, req.DurationMinutes, req.Description);
                 sb.AppendLine(ok ? $"- SUCCESS: {msg}" : $"- FAILED: {msg}");
             }
+            return sb.ToString();
+        }
+
+        private async Task<string> ExecutePendingGitHubQueriesAsync(string followUpPrompt, string? targetRepoPath)
+        {
+            var queries = SlimeToolManager.TakePendingGitHubQueries();
+            if (queries.Count == 0) return followUpPrompt;
+
+            var sb = new System.Text.StringBuilder(followUpPrompt);
+            var settings = LoadFullSettings();
+            string? token = !string.IsNullOrWhiteSpace(settings.GitHubToken) ? settings.GitHubToken : null;
+
+            string repoDir = !string.IsNullOrWhiteSpace(targetRepoPath) && Directory.Exists(targetRepoPath)
+                ? targetRepoPath
+                : (!string.IsNullOrWhiteSpace(settings.ReposRootPath) && Directory.Exists(settings.ReposRootPath)
+                    ? settings.ReposRootPath
+                    : Directory.GetCurrentDirectory());
+
+            var repoInfo = GitHubService.GetRepoInfo(repoDir);
+            if (!repoInfo.HasValue)
+            {
+                foreach (var kv in _brainManager.GetBoundRepos())
+                {
+                    repoInfo = GitHubService.GetRepoInfo(kv.Value);
+                    if (repoInfo.HasValue) break;
+                }
+            }
+
+            foreach (var q in queries)
+            {
+                if (!repoInfo.HasValue)
+                {
+                    sb.AppendLine("\n[GITHUB QUERY RESULT]\nNo GitHub repository detected for this workspace.");
+                    continue;
+                }
+
+                var (owner, repo) = repoInfo.Value;
+                if (q.Kind == "failure")
+                {
+                    sb.AppendLine($"\n[GITHUB ACTIONS FAILURE LOGS ({owner}/{repo})]");
+                    try
+                    {
+                        string summary = await _gitHubWatcher.Service.GetFailureSummaryWithLogAsync(owner, repo, q.RunId, maxLines: 100, token: token);
+                        sb.AppendLine(summary);
+                    }
+                    catch (Exception ex)
+                    {
+                        sb.AppendLine($"Error fetching GitHub failure logs: {ex.Message}");
+                    }
+                }
+                else if (q.Kind == "prs")
+                {
+                    sb.AppendLine($"\n[OPEN GITHUB PULL REQUESTS ({owner}/{repo})]");
+                    try
+                    {
+                        var prs = await _gitHubWatcher.Service.GetOpenPullRequestsAsync(owner, repo, limit: 10, token: token);
+                        if (prs.Count == 0)
+                        {
+                            sb.AppendLine("No open pull requests found.");
+                        }
+                        else
+                        {
+                            foreach (var pr in prs)
+                            {
+                                sb.AppendLine($"- PR #{pr.Number}: {pr.Title} ({pr.HeadBranch} -> {pr.BaseBranch}) by @{pr.UserLogin} | {pr.HtmlUrl}");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        sb.AppendLine($"Error fetching open PRs: {ex.Message}");
+                    }
+                }
+            }
+
             return sb.ToString();
         }
 

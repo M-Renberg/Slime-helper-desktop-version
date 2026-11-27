@@ -1548,6 +1548,130 @@ namespace SlimeHelper.Checks
             var bareTimeReq = SlimeToolManager.ParseCalendarEventRequest("BAM | 16:00 | 60", null, refNow);
             Check(bareTimeReq.ParseError == null && bareTimeReq.Start.Day == 23 && bareTimeReq.Start.Hour == 16,
                   "ParseCalendarEventRequest resolves bare time '16:00' to today at 16:00", bareTimeReq.ParseError ?? bareTimeReq.Start.ToString());
+
+            // 12. Slime Assistant 3.0 (GitHub CI/PR tools, Calendar Delete/OldStart/Conflict, Reminders, Auto-Memory & Safe Git Commit)
+            var genTools3 = SlimeToolManager.GetNativeTools("General", "");
+            var repoTools3 = SlimeToolManager.GetNativeTools(tag, repo);
+            Check(genTools3.Any(t => t.Name == "get_github_failure_logs") &&
+                  genTools3.Any(t => t.Name == "get_open_prs") &&
+                  genTools3.Any(t => t.Name == "delete_calendar_event") &&
+                  genTools3.Any(t => t.Name == "set_reminder") &&
+                  genTools3.Any(t => t.Name == "list_reminders") &&
+                  repoTools3.Any(t => t.Name == "git_commit") &&
+                  !genTools3.Any(t => t.Name == "git_commit"),
+                  "GetNativeTools exposes GitHub CI/PR, delete_calendar_event, set_reminder in General and git_commit only in bound repos");
+
+            SlimeToolManager.GitHubFailureProvider = runId => $"Run #{runId ?? 874} failed in MPO-5: 502 Bad Gateway";
+            SlimeToolManager.GitHubOpenPrsProvider = () => "- PR #874: Add X comment watch (feature -> main)";
+            string ghTags = SlimeToolManager.ConvertNativeToolCallsToTags(
+            [
+                new AiToolCall("gh_1", "get_github_failure_logs", new Dictionary<string, string> { ["run_id"] = "874" }),
+                new AiToolCall("gh_2", "get_open_prs", new Dictionary<string, string>())
+            ]);
+            SlimeToolManager.ProcessResponse(ghTags, tag, repo, brain, out string ghFollowUp, out _);
+            SlimeToolManager.GitHubFailureProvider = null;
+            SlimeToolManager.GitHubOpenPrsProvider = null;
+            Check(ghFollowUp.Contains("Run #874 failed in MPO-5") && ghFollowUp.Contains("PR #874: Add X comment watch"),
+                  "get_github_failure_logs and get_open_prs execute and return CI failure log tail and open PRs", ghFollowUp);
+
+            // Calendar delete, move with old_start_time hint, and overlap conflict detection
+            SlimeToolManager.TakePendingCalendarEvents();
+            string calSuiteTags = SlimeToolManager.ConvertNativeToolCallsToTags(
+            [
+                new AiToolCall("cal_m2", "move_calendar_event", new Dictionary<string, string>
+                {
+                    ["title"] = "BAM",
+                    ["new_start_time"] = "2026-11-23 16:00",
+                    ["old_start_time"] = "2026-11-23 10:00",
+                    ["duration_minutes"] = "60"
+                }),
+                new AiToolCall("cal_d1", "delete_calendar_event", new Dictionary<string, string>
+                {
+                    ["title"] = "Old Sync",
+                    ["date_or_time"] = "2026-11-23 15:00"
+                })
+            ]);
+            SlimeToolManager.ProcessResponse(calSuiteTags, "General", "", brain, out _, out _);
+            var suiteEvents = SlimeToolManager.TakePendingCalendarEvents();
+            Check(suiteEvents.Count == 2 &&
+                  suiteEvents[0].IsMove && suiteEvents[0].OldStartHint.HasValue && suiteEvents[0].OldStartHint!.Value.Hour == 10 &&
+                  suiteEvents[1].IsDelete && suiteEvents[1].Title == "Old Sync" && suiteEvents[1].OldStartHint.HasValue && suiteEvents[1].OldStartHint!.Value.Hour == 15,
+                  "move_calendar_event preserves old_start_time hint and delete_calendar_event queues IsDelete=true");
+
+            var existingCalEvents = new List<(string? Id, string Summary, DateTimeOffset Start, DateTimeOffset End, bool AllDay)>
+            {
+                ("evt_1", "Design Sync", new DateTimeOffset(2026, 11, 23, 16, 0, 0, TimeSpan.FromHours(1)), new DateTimeOffset(2026, 11, 23, 16, 30, 0, TimeSpan.FromHours(1)), false),
+                ("evt_2", "Morning Standup", new DateTimeOffset(2026, 11, 23, 9, 0, 0, TimeSpan.FromHours(1)), new DateTimeOffset(2026, 11, 23, 9, 30, 0, TimeSpan.FromHours(1)), false)
+            };
+            var conflicts = CalendarMerge.DetectOverlappingEvents(
+                existingCalEvents,
+                new DateTimeOffset(2026, 11, 23, 16, 0, 0, TimeSpan.FromHours(1)),
+                new DateTimeOffset(2026, 11, 23, 17, 0, 0, TimeSpan.FromHours(1)));
+            Check(conflicts.Count == 1 && conflicts[0].Contains("Design Sync") && CalendarMerge.FormatConflictWarning(conflicts).Contains("Schedule conflict"),
+                  "CalendarMerge.DetectOverlappingEvents detects overlapping meetings and formats conflict warning");
+
+            // Persistent Reminders & Timers
+            string remTag = SlimeToolManager.ConvertNativeToolCallsToTags(
+            [
+                new AiToolCall("rem_1", "set_reminder", new Dictionary<string, string>
+                {
+                    ["when"] = "20m",
+                    ["message"] = "Check if PR 874 passed"
+                })
+            ]);
+            string remUi = SlimeToolManager.ProcessResponse(remTag, "General", "", brain, out _, out _);
+            var activeRems = brain.GetActiveReminders();
+            Check(activeRems.Count >= 1 && activeRems.Any(r => r.Message == "Check if PR 874 passed") && remUi.Contains("Check if PR 874 passed"),
+                  "set_reminder / [REMIND_ME] persists reminder to reminders.json", remUi);
+
+            SlimeToolManager.ProcessResponse("[LIST_REMINDERS]", "General", "", brain, out string listRemFollow, out _);
+            Check(listRemFollow.Contains("Check if PR 874 passed"),
+                  "list_reminders / [LIST_REMINDERS] returns active scheduled reminders", listRemFollow);
+
+            var poppedRems = brain.PopDueReminders(DateTimeOffset.Now.AddMinutes(25));
+            Check(poppedRems.Any(r => r.Message == "Check if PR 874 passed") && brain.GetActiveReminders().Count == 0,
+                  "PopDueReminders fires due reminders and cleans them from active reminders list");
+
+            // Auto-Memory extraction from natural user prompts
+            var autoExtracted = brain.TryExtractAutoMemoriesFromPrompt("In this project, always use pnpm instead of npm when installing packages.", tag);
+            var autoExtractedSv = brain.TryExtractAutoMemoriesFromPrompt("Kom ihåg att BAM-mötet är vårt dagliga standup med backend-teamet.", "General");
+            Check(autoExtracted.Count == 1 && autoExtracted[0].Category == MemoryCategory.Rule && autoExtracted[0].Content.Contains("always use pnpm"),
+                  "TryExtractAutoMemoriesFromPrompt automatically extracts coding rules into memory_bank.json");
+            Check(autoExtractedSv.Count == 1 && autoExtractedSv[0].Content.Contains("BAM-mötet"),
+                  "TryExtractAutoMemoriesFromPrompt automatically extracts Swedish 'kom ihåg att...' facts into memory_bank.json");
+
+            // Safe Git Commit tool (with ConfirmRun gate & secret file protection)
+            string gitRepo = NewRepo(work, brain, "gitcommit", out string gitTag);
+            var initPsi = new System.Diagnostics.ProcessStartInfo("git", "init") { WorkingDirectory = gitRepo, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            using (var p = System.Diagnostics.Process.Start(initPsi)!) { p.WaitForExit(4000); }
+            using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", "config user.email test@slime.local") { WorkingDirectory = gitRepo, UseShellExecute = false, CreateNoWindow = true })!) { p.WaitForExit(3000); }
+            using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", "config user.name SlimeTest") { WorkingDirectory = gitRepo, UseShellExecute = false, CreateNoWindow = true })!) { p.WaitForExit(3000); }
+
+            File.WriteAllText(Path.Combine(gitRepo, ".env"), "SECRET_KEY=12345");
+            SlimeToolManager.ConfirmRun = (_, _) => true;
+            SlimeToolManager.ProcessResponse("[GIT_COMMIT: try commit secret]", gitTag, gitRepo, brain, out string secretCommitFollow, out _);
+            Check(secretCommitFollow.Contains("REFUSED") && secretCommitFollow.Contains(".env"),
+                  "GIT_COMMIT refuses to stage or commit protected secret files (.env)", secretCommitFollow);
+
+            File.WriteAllText(Path.Combine(gitRepo, "Feature.cs"), "public class Feature {}\n");
+            SlimeToolManager.ConfirmRun = (_, _) => false;
+            SlimeToolManager.ProcessResponse("[GIT_COMMIT: add feature declined]", gitTag, gitRepo, brain, out string declinedCommitFollow, out _);
+            Check(declinedCommitFollow.Contains("NOT RUN"),
+                  "GIT_COMMIT respects user declining the ConfirmRun confirmation dialog", declinedCommitFollow);
+
+            SlimeToolManager.ConfirmRun = (_, _) => true;
+            string commitUi = SlimeToolManager.ProcessResponse("[GIT_COMMIT: feat: add Feature class]", gitTag, gitRepo, brain, out string okCommitFollow, out _);
+            Check(okCommitFollow.Contains("[GIT COMMIT: SUCCEEDED]") && okCommitFollow.Contains("Skipped protected files: .env") && commitUi.Contains("committed 1 file(s)"),
+                  "GIT_COMMIT stages safe files, skips .env, and creates local commit when approved", okCommitFollow);
+
+            // Multi-word /remind command splitting without pipe + pre-staged secret unstaging
+            var (w1, m1) = SlimeBrainManager.SplitReminderCommand("in 20 minutes Check PR 874");
+            var (w2, m2) = SlimeBrainManager.SplitReminderCommand("1h 30m Call BAM");
+            var (w3, m3) = SlimeBrainManager.SplitReminderCommand("imorgon kl 09.30 Standup");
+            Check(w1 == "in 20 minutes" && m1 == "Check PR 874" &&
+                  w2 == "1h 30m" && m2 == "Call BAM" &&
+                  w3 == "imorgon kl 09.30" && m3 == "Standup",
+                  "SlimeBrainManager.SplitReminderCommand extracts multi-word relative durations and weekday/time prefixes without '|'");
         }
 
         static string? FindRepoRoot()

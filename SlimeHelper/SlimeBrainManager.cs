@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace SlimeHelper
 {
@@ -7,6 +8,15 @@ namespace SlimeHelper
     {
         public string Role { get; set; } = "";
         public string Content { get; set; } = "";
+    }
+
+    public class SlimeReminder
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+        public string Message { get; set; } = "";
+        public DateTimeOffset DueAt { get; set; }
+        public string ThreadId { get; set; } = "General";
+        public bool Fired { get; set; } = false;
     }
 
     public class SlimeBrainManager
@@ -20,6 +30,7 @@ namespace SlimeHelper
         private string _historyPath = "";
         private string _threadSummariesPath = "";
         private string _memoryBankPath = "";
+        private string _remindersPath = "";
 
         public const int MaxHistoryMessagesPerThread = 24;
 
@@ -70,8 +81,10 @@ namespace SlimeHelper
 
         public void RelocateToObsidian(string vaultPath)
         {
-            // Ta med bindningarna från den gamla hjärnan, annars "försvinner" alla repos vid flytt
+            // Preserve repo bindings, memory bank nodes, and active reminders when relocating SlimeBrain
             var oldMap = LoadRepoMap();
+            var oldMemory = LoadMemory();
+            var oldReminders = LoadReminders();
 
             SetupPaths(vaultPath);
             InitializeBrain();
@@ -84,6 +97,44 @@ namespace SlimeHelper
                     if (!newMap.ContainsKey(kv.Key)) newMap[kv.Key] = kv.Value;
                 }
                 SaveRepoMap(newMap);
+            }
+
+            if (oldMemory.Nodes.Count > 0 || oldMemory.Facts.Count > 0 || !string.IsNullOrWhiteSpace(oldMemory.UserName))
+            {
+                var newMemory = LoadMemory();
+                if ((string.IsNullOrWhiteSpace(newMemory.UserName) || newMemory.UserName == "Master") &&
+                    !string.IsNullOrWhiteSpace(oldMemory.UserName))
+                {
+                    newMemory.UserName = oldMemory.UserName;
+                }
+                foreach (var node in oldMemory.Nodes)
+                {
+                    if (!newMemory.Nodes.Any(n => string.Equals(n.Key, node.Key, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        newMemory.Nodes.Add(node);
+                    }
+                }
+                foreach (var fact in oldMemory.Facts)
+                {
+                    if (!newMemory.Facts.Contains(fact))
+                    {
+                        newMemory.Facts.Add(fact);
+                    }
+                }
+                SaveMemory(newMemory);
+            }
+
+            if (oldReminders.Count > 0)
+            {
+                var newReminders = LoadReminders();
+                foreach (var rem in oldReminders.Where(r => !r.Fired))
+                {
+                    if (!newReminders.Any(r => r.Id == rem.Id))
+                    {
+                        newReminders.Add(rem);
+                    }
+                }
+                SaveReminders(newReminders);
             }
 
             LoadHistory();
@@ -114,6 +165,7 @@ namespace SlimeHelper
             _historyPath = Path.Combine(_memoryFolder, "chat_history.json");
             _threadSummariesPath = Path.Combine(_memoryFolder, "thread_summaries.json");
             _memoryBankPath = Path.Combine(_memoryFolder, "memory_bank.json");
+            _remindersPath = Path.Combine(_memoryFolder, "reminders.json");
         }
 
         private void InitializeBrain()
@@ -973,6 +1025,244 @@ namespace SlimeHelper
             }
 
             return sb.ToString().TrimEnd();
+        }
+
+        // --- PERSISTENT REMINDERS & TIMERS ---
+
+        public List<SlimeReminder> LoadReminders()
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(_remindersPath) && File.Exists(_remindersPath))
+                {
+                    string json = File.ReadAllText(_remindersPath);
+                    return JsonSerializer.Deserialize<List<SlimeReminder>>(json, ReadOptions) ?? new List<SlimeReminder>();
+                }
+            }
+            catch { }
+            return new List<SlimeReminder>();
+        }
+
+        public void SaveReminders(List<SlimeReminder> reminders)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(_remindersPath))
+                {
+                    File.WriteAllText(_remindersPath, JsonSerializer.Serialize(reminders, JsonOptions));
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Parses a relative duration ("in 20m", "20 min", "om 15 minuter", "1h 30m", "2 hours", "45s")
+        /// or flexible date/time ("14:30", "today 16.00", "imorgon kl 09:00", "friday 14:00").
+        /// </summary>
+        public static bool TryParseReminderDueTime(string whenText, out DateTimeOffset dueAt, DateTimeOffset? nowOverride = null)
+        {
+            var now = nowOverride ?? DateTimeOffset.Now;
+            dueAt = now;
+            if (string.IsNullOrWhiteSpace(whenText)) return false;
+
+            string cleaned = whenText.Trim();
+
+            // 1. Check relative duration expressions: e.g. "20m", "in 20 minutes", "om 15 min", "1h 30m", "2 timmar"
+            var durMatches = Regex.Matches(
+                cleaned,
+                @"(?<val>\d+)\s*(?<unit>h|hr|hrs|hour|hours|tim|timme|timmar|m|min|mins|minute|minutes|minut|minuter|s|sec|secs|second|seconds|sek|sekund|sekunder)\b",
+                RegexOptions.IgnoreCase);
+
+            bool looksLikeClockTime = Regex.IsMatch(cleaned, @"\b\d{1,2}[:.]\d{2}\b");
+            if (durMatches.Count > 0 && !looksLikeClockTime)
+            {
+                TimeSpan total = TimeSpan.Zero;
+                foreach (Match dm in durMatches)
+                {
+                    if (!int.TryParse(dm.Groups["val"].Value, out int amount) || amount <= 0) continue;
+                    string u = dm.Groups["unit"].Value.ToLowerInvariant();
+                    if (u.StartsWith("h") || u.StartsWith("tim"))
+                        total += TimeSpan.FromHours(amount);
+                    else if (u.StartsWith("m"))
+                        total += TimeSpan.FromMinutes(amount);
+                    else if (u.StartsWith("s"))
+                        total += TimeSpan.FromSeconds(amount);
+                }
+
+                if (total > TimeSpan.Zero)
+                {
+                    dueAt = now.Add(total);
+                    return true;
+                }
+            }
+
+            // 2. Plain integer minutes e.g. "25"
+            if (int.TryParse(cleaned, out int plainMinutes) && plainMinutes is >= 1 and <= 24 * 60)
+            {
+                dueAt = now.AddMinutes(plainMinutes);
+                return true;
+            }
+
+            // 3. Fall back to TryParseFlexibleDateTime (supports "14:30", "tomorrow 10:00", "imorgon kl 09.00", etc.)
+            if (SlimeToolManager.TryParseFlexibleDateTime(cleaned, out var parsedDate, now))
+            {
+                // If bare time was given and is already in the past today, roll to tomorrow
+                if (parsedDate <= now && Regex.IsMatch(cleaned, @"^(?:kl\.?\s*)?\d{1,2}[:.]\d{2}$", RegexOptions.IgnoreCase))
+                {
+                    parsedDate = parsedDate.AddDays(1);
+                }
+                dueAt = parsedDate;
+                return true;
+            }
+
+            return false;
+        }
+
+        public static (string WhenPart, string MessagePart) SplitReminderCommand(string remainder)
+        {
+            if (string.IsNullOrWhiteSpace(remainder)) return ("", "");
+            string text = remainder.Trim();
+
+            if (text.Contains('|'))
+            {
+                var split = text.Split('|', 2, StringSplitOptions.TrimEntries);
+                return (split[0], split.Length > 1 ? split[1] : "");
+            }
+
+            // Match multi-word time prefixes:
+            // e.g. "in 20m ...", "om 15 minuter ...", "1h 30m ...", "tomorrow 14:00 ...", "imorgon kl 09.30 ...", "today at 16:00 ...", "14:30 ..."
+            var prefixMatch = Regex.Match(
+                text,
+                @"^(?<when>(?:(?:in|om)\s+)?(?:\d+\s*(?:h|hr|hrs|hour|hours|tim|timme|timmar|m|min|mins|minute|minutes|minut|minuter|s|sec|secs|second|seconds|sek|sekund|sekunder)\s*)+|(?:(?:today|idag|tomorrow|imorgon|i\s+morgon|övermorgon|monday|tuesday|wednesday|thursday|friday|saturday|sunday|måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag)\s+)?(?:(?:at|kl\.?)\s*)?\d{1,2}[:.]\d{2}(?:\s*(?:am|pm))?|\d+)\s+(?<msg>.+)$",
+                RegexOptions.IgnoreCase);
+
+            if (prefixMatch.Success)
+            {
+                return (prefixMatch.Groups["when"].Value.Trim(), prefixMatch.Groups["msg"].Value.Trim());
+            }
+
+            var fallback = text.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+            return (fallback[0], fallback.Length > 1 ? fallback[1].Trim() : "");
+        }
+
+        public (bool Success, string Message, SlimeReminder? Reminder) AddReminder(
+            string whenText,
+            string reminderText,
+            string threadId = "General",
+            DateTimeOffset? nowOverride = null)
+        {
+            if (string.IsNullOrWhiteSpace(reminderText))
+                return (false, "Reminder message cannot be empty.", null);
+
+            if (!TryParseReminderDueTime(whenText, out var dueAt, nowOverride))
+                return (false, $"Could not parse reminder time '{whenText}'. Use e.g. '20m', '1h 30m', '14:30', or 'tomorrow 09:00'.", null);
+
+            var list = LoadReminders().Where(r => !r.Fired).ToList();
+            var reminder = new SlimeReminder
+            {
+                Id = Guid.NewGuid().ToString("N")[..8],
+                Message = reminderText.Trim(),
+                DueAt = dueAt,
+                ThreadId = string.IsNullOrWhiteSpace(threadId) ? "General" : threadId,
+                Fired = false
+            };
+
+            list.Add(reminder);
+            SaveReminders(list);
+            return (true, $"Reminder set for {dueAt:yyyy-MM-dd HH:mm}: \"{reminder.Message}\"", reminder);
+        }
+
+        public List<SlimeReminder> GetActiveReminders()
+        {
+            return LoadReminders()
+                .Where(r => !r.Fired)
+                .OrderBy(r => r.DueAt)
+                .ToList();
+        }
+
+        public List<SlimeReminder> PopDueReminders(DateTimeOffset? nowOverride = null)
+        {
+            var now = nowOverride ?? DateTimeOffset.Now;
+            var all = LoadReminders();
+            var due = all.Where(r => !r.Fired && r.DueAt <= now).OrderBy(r => r.DueAt).ToList();
+            if (due.Count == 0) return [];
+
+            foreach (var r in due)
+            {
+                r.Fired = true;
+            }
+
+            // Keep only unfired reminders on disk so file stays clean
+            SaveReminders(all.Where(r => !r.Fired).ToList());
+            return due;
+        }
+
+        // --- AUTOMATIC BACKGROUND MEMORY EXTRACTION (Auto-Memory) ---
+
+        private static readonly (Regex Pattern, MemoryCategory Category, string KeyPrefix)[] AutoMemoryPatterns =
+        [
+            // English & Swedish coding/workflow rules ("always use ...", "never use ...", "använd alltid ...", "kör aldrig ...")
+            (new Regex(@"\b(?<rule>(?:always|never)\s+(?:use|run|prefer|write|include|commit|push|format|build|test)\s+[^.!?\r\n]{4,90})", RegexOptions.IgnoreCase),
+             MemoryCategory.Rule, "auto_rule"),
+            (new Regex(@"\b(?<rule>(?:använd|kör|skriv)\s+(?:alltid|aldrig)\s+[^.!?\r\n]{4,90})", RegexOptions.IgnoreCase),
+             MemoryCategory.Rule, "auto_rule"),
+            (new Regex(@"\b(?<rule>(?:alltid|aldrig)\s+(?:använda|köra|skriva)\s+[^.!?\r\n]{4,90})", RegexOptions.IgnoreCase),
+             MemoryCategory.Rule, "auto_rule"),
+
+            // Explicit user preferences ("I prefer ...", "my favorite ... is ...", "jag föredrar ...")
+            (new Regex(@"\b(?<rule>(?:I\s+prefer|jag\s+föredrar)\s+[^.!?\r\n]{4,90})", RegexOptions.IgnoreCase),
+             MemoryCategory.UserPreference, "auto_pref"),
+
+            // Explicit "remember that ..." / "kom ihåg att ..."
+            (new Regex(@"\b(?:remember\s+that|kom\s+ihåg\s+att|notera\s+att)\s+(?<rule>[^.!?\r\n]{5,110})", RegexOptions.IgnoreCase),
+             MemoryCategory.Fact, "auto_fact")
+        ];
+
+        /// <summary>
+        /// Inspects a user prompt for high-signal rules, preferences, or explicit "remember that..." statements
+        /// and automatically stores them in memory_bank.json without requiring an extra LLM round-trip.
+        /// </summary>
+        public List<MemoryNode> TryExtractAutoMemoriesFromPrompt(string? prompt, string? activeThread = null)
+        {
+            var extracted = new List<MemoryNode>();
+            if (string.IsNullOrWhiteSpace(prompt)) return extracted;
+
+            // Skip slash commands or questions
+            string trimmed = prompt.Trim();
+            if (trimmed.StartsWith("/") || trimmed.EndsWith("?")) return extracted;
+
+            string? repoTag = !string.IsNullOrWhiteSpace(activeThread) && activeThread.StartsWith("#") ? NormalizeTag(activeThread) : null;
+
+            foreach (var (pattern, category, prefix) in AutoMemoryPatterns)
+            {
+                var match = pattern.Match(trimmed);
+                if (!match.Success) continue;
+
+                string ruleText = match.Groups["rule"].Value.Trim().TrimEnd('.', ',', ';', '!');
+                if (ruleText.Length < 6) continue;
+
+                // Build a deterministic snake_case key from the first significant words
+                var slugWords = Regex.Matches(ruleText.ToLowerInvariant(), @"[a-z0-9åäö]{2,}")
+                    .Select(m => m.Value
+                        .Replace("å", "a")
+                        .Replace("ä", "a")
+                        .Replace("ö", "o"))
+                    .Take(4)
+                    .ToList();
+                if (slugWords.Count == 0) continue;
+
+                string key = $"{prefix}_{string.Join("_", slugWords)}";
+                var tags = new List<string> { "#auto" };
+                if (repoTag != null) tags.Add(repoTag);
+
+                var (ok, _, node) = RememberFact(key, ruleText, category, tags, repoTag, importance: 4);
+                if (ok && node != null)
+                {
+                    extracted.Add(node);
+                }
+            }
+
+            return extracted;
         }
     }
 }

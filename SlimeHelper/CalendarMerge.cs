@@ -99,6 +99,33 @@ namespace SlimeHelper
 
             return text;
         }
+
+        public static List<string> DetectOverlappingEvents(
+            IEnumerable<(string? Id, string Summary, DateTimeOffset Start, DateTimeOffset End, bool AllDay)> existingEvents,
+            DateTimeOffset candidateStart,
+            DateTimeOffset candidateEnd,
+            string? excludeEventId = null)
+        {
+            var conflicts = new List<string>();
+            foreach (var ev in existingEvents)
+            {
+                if (ev.AllDay) continue;
+                if (!string.IsNullOrEmpty(excludeEventId) && string.Equals(ev.Id, excludeEventId, StringComparison.Ordinal))
+                    continue;
+
+                if (candidateStart < ev.End && ev.Start < candidateEnd)
+                {
+                    conflicts.Add($"\"{ev.Summary}\" ({ev.Start:HH:mm}-{ev.End:HH:mm})");
+                }
+            }
+            return conflicts;
+        }
+
+        public static string FormatConflictWarning(IReadOnlyList<string> conflicts)
+        {
+            if (conflicts == null || conflicts.Count == 0) return "";
+            return $" ⚠ Schedule conflict: overlaps with {string.Join(", ", conflicts)}.";
+        }
     }
 }
 

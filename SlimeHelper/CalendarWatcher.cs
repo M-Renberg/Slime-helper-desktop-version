@@ -260,8 +260,10 @@ namespace SlimeHelper
                     End = new EventDateTime { DateTimeDateTimeOffset = end }
                 };
 
+                var conflicts = await FindConflictingEventSummariesAsync(service, start, end);
                 await service.Events.Insert(newEvent, "primary").ExecuteAsync();
-                return (true, $"Scheduled \"{title.Trim()}\" on {start:yyyy-MM-dd HH:mm} ({clampedDuration} min).");
+                string conflictNote = FormatConflictWarning(conflicts);
+                return (true, $"Scheduled \"{title.Trim()}\" on {start:yyyy-MM-dd HH:mm} ({clampedDuration} min).{conflictNote}");
             }
             catch (Exception ex)
             {
@@ -270,10 +272,61 @@ namespace SlimeHelper
             }
         }
 
+        public static List<string> DetectOverlappingEvents(
+            IEnumerable<(string? Id, string Summary, DateTimeOffset Start, DateTimeOffset End, bool AllDay)> existingEvents,
+            DateTimeOffset candidateStart,
+            DateTimeOffset candidateEnd,
+            string? excludeEventId = null) =>
+            CalendarMerge.DetectOverlappingEvents(existingEvents, candidateStart, candidateEnd, excludeEventId);
+
+        public static string FormatConflictWarning(IReadOnlyList<string> conflicts) =>
+            CalendarMerge.FormatConflictWarning(conflicts);
+
+        private static async Task<List<string>> FindConflictingEventSummariesAsync(
+            CalendarService service,
+            DateTimeOffset start,
+            DateTimeOffset end,
+            string? excludeEventId = null)
+        {
+            try
+            {
+                var dayStart = new DateTimeOffset(start.Date, start.Offset);
+                var dayEnd = dayStart.AddDays(1);
+                var listReq = service.Events.List("primary");
+                listReq.TimeMinDateTimeOffset = dayStart;
+                listReq.TimeMaxDateTimeOffset = dayEnd;
+                listReq.SingleEvents = true;
+                listReq.ShowDeleted = false;
+                listReq.OrderBy = EventsResource.ListRequest.OrderByEnum.StartTime;
+                listReq.MaxResults = 50;
+
+                Events events = await listReq.ExecuteAsync();
+                if (events.Items == null) return [];
+
+                var tuples = new List<(string? Id, string Summary, DateTimeOffset Start, DateTimeOffset End, bool AllDay)>();
+                foreach (var e in events.Items)
+                {
+                    if (e.Status == "cancelled" || string.IsNullOrWhiteSpace(e.Summary)) continue;
+                    if (e.Start?.DateTimeDateTimeOffset is DateTimeOffset s &&
+                        e.End?.DateTimeDateTimeOffset is DateTimeOffset en)
+                    {
+                        tuples.Add((e.Id, e.Summary.Trim(), s.ToLocalTime(), en.ToLocalTime(), false));
+                    }
+                }
+
+                return DetectOverlappingEvents(tuples, start, end, excludeEventId);
+            }
+            catch
+            {
+                return [];
+            }
+        }
+
         public async Task<(bool Success, string Message)> MoveOrUpdateEventAsync(
             string searchTitle,
             DateTimeOffset newStart,
-            int? durationMinutes = null)
+            int? durationMinutes = null,
+            DateTimeOffset? oldStartHint = null)
         {
             if (string.IsNullOrWhiteSpace(searchTitle))
                 return (false, "Event title to move cannot be empty.");
@@ -298,9 +351,19 @@ namespace SlimeHelper
 
                 Event? match = events.Items?
                     .Where(e => e.Status != "cancelled" && !string.IsNullOrWhiteSpace(e.Summary))
-                    .OrderBy(e => e.Start?.DateTimeDateTimeOffset?.Date == newStart.Date ? 0 : 1)
-                    .FirstOrDefault(e => e.Summary.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
-                                         needle.Contains(e.Summary, StringComparison.OrdinalIgnoreCase));
+                    .Where(e => e.Summary.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                                needle.Contains(e.Summary, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(e =>
+                    {
+                        if (oldStartHint.HasValue && e.Start?.DateTimeDateTimeOffset is DateTimeOffset es)
+                        {
+                            double diffMins = Math.Abs((es - oldStartHint.Value).TotalMinutes);
+                            if (diffMins <= 30) return 0;
+                            if (es.Date == oldStartHint.Value.Date) return 1;
+                        }
+                        return e.Start?.DateTimeDateTimeOffset?.Date == newStart.Date ? 2 : 3;
+                    })
+                    .FirstOrDefault();
 
                 if (match != null)
                 {
@@ -314,11 +377,15 @@ namespace SlimeHelper
                     }
                     dur = Math.Clamp(dur, 5, 24 * 60);
 
+                    DateTimeOffset newEnd = newStart.AddMinutes(dur);
+                    var conflicts = await FindConflictingEventSummariesAsync(service, newStart, newEnd, match.Id);
+
                     match.Start = new EventDateTime { DateTimeDateTimeOffset = newStart };
-                    match.End = new EventDateTime { DateTimeDateTimeOffset = newStart.AddMinutes(dur) };
+                    match.End = new EventDateTime { DateTimeDateTimeOffset = newEnd };
 
                     await service.Events.Update(match, "primary", match.Id).ExecuteAsync();
-                    return (true, $"Moved \"{match.Summary}\" to {newStart:yyyy-MM-dd HH:mm} ({dur} min).");
+                    string conflictNote = FormatConflictWarning(conflicts);
+                    return (true, $"Moved \"{match.Summary}\" to {newStart:yyyy-MM-dd HH:mm} ({dur} min).{conflictNote}");
                 }
 
                 // Fallback: if no existing matching event was found, schedule it at the requested new time
@@ -328,6 +395,65 @@ namespace SlimeHelper
             {
                 System.Diagnostics.Debug.WriteLine($"Error moving event: {ex.Message}");
                 return (false, $"Failed to move Google Calendar event: {ex.Message}");
+            }
+        }
+
+        public async Task<(bool Success, string Message)> DeleteEventAsync(
+            string searchTitle,
+            DateTimeOffset? targetDateOrTime = null)
+        {
+            if (string.IsNullOrWhiteSpace(searchTitle))
+                return (false, "Event title to delete cannot be empty.");
+
+            if (!HasCredentialsFile())
+                return (false, "Google Calendar credentials.json not found.");
+
+            try
+            {
+                var service = await CreateServiceAsync();
+                var searchFrom = DateTimeOffset.Now.Date;
+                var listReq = service.Events.List("primary");
+                listReq.TimeMinDateTimeOffset = new DateTimeOffset(searchFrom);
+                listReq.TimeMaxDateTimeOffset = new DateTimeOffset(searchFrom.AddDays(30));
+                listReq.SingleEvents = true;
+                listReq.ShowDeleted = false;
+                listReq.OrderBy = EventsResource.ListRequest.OrderByEnum.StartTime;
+                listReq.MaxResults = 50;
+
+                Events events = await listReq.ExecuteAsync();
+                string needle = searchTitle.Trim();
+
+                Event? match = events.Items?
+                    .Where(e => e.Status != "cancelled" && !string.IsNullOrWhiteSpace(e.Summary))
+                    .Where(e => e.Summary.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                                needle.Contains(e.Summary, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(e =>
+                    {
+                        if (targetDateOrTime.HasValue && e.Start?.DateTimeDateTimeOffset is DateTimeOffset es)
+                        {
+                            if (Math.Abs((es - targetDateOrTime.Value).TotalMinutes) <= 30) return 0;
+                            if (es.Date == targetDateOrTime.Value.Date) return 1;
+                        }
+                        return 2;
+                    })
+                    .FirstOrDefault();
+
+                if (match == null)
+                {
+                    return (false, $"No upcoming Google Calendar event matching \"{needle}\" was found.");
+                }
+
+                string when = match.Start?.DateTimeDateTimeOffset is DateTimeOffset st
+                    ? st.ToString("yyyy-MM-dd HH:mm")
+                    : (match.Start?.Date ?? "upcoming");
+
+                await service.Events.Delete("primary", match.Id).ExecuteAsync();
+                return (true, $"Cancelled and removed \"{match.Summary}\" ({when}) from Google Calendar.");
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Error deleting event: {ex.Message}");
+                return (false, $"Failed to delete Google Calendar event: {ex.Message}");
             }
         }
 

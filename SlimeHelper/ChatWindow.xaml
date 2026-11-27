@@ -343,6 +343,8 @@
                         <Button Content="❓ /help" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/help"/>
                         <Button Content="☀️ /brief" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/brief"/>
                         <Button Content="↩️ /undo" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/undo"/>
+                        <Button Content="✅ /commit" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/commit"/>
+                        <Button Content="⏰ /remind" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/remind "/>
                         <Button Content="🔧 /gh fix" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/gh fix"/>
                         <Button Content="💖 /mood" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/mood"/>
                         <Button Content="📝 /todo" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/todo"/>
