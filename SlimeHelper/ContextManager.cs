@@ -129,6 +129,37 @@ namespace SlimeHelper
             return (text.Length + 3) / 4;
         }
 
+        /// <summary>
+        /// Builds an explicit date/time reference block including today, tomorrow, yesterday, and a 7-day
+        /// upcoming weekday table so the model never needs to ask the user what date "today", "tomorrow",
+        /// or a weekday ("on Friday") refers to.
+        /// </summary>
+        public static string BuildDateTimeReference(DateTimeOffset? nowOverride = null)
+        {
+            var now = nowOverride ?? DateTimeOffset.Now;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var today = now.Date;
+            int isoWeek = System.Globalization.ISOWeek.GetWeekOfYear(today);
+
+            var sb = new StringBuilder();
+            sb.AppendLine("[Current Date & Time Reference]");
+            sb.AppendLine($"- Now: {now.ToString("yyyy-MM-dd (dddd) HH:mm", inv)} (UTC{now:zzz}, ISO Week {isoWeek})");
+            sb.AppendLine($"- Today (idag): {today.ToString("yyyy-MM-dd (dddd)", inv)}");
+            sb.AppendLine($"- Tomorrow (imorgon): {today.AddDays(1).ToString("yyyy-MM-dd (dddd)", inv)}");
+            sb.AppendLine($"- Day after tomorrow (i övermorgon): {today.AddDays(2).ToString("yyyy-MM-dd (dddd)", inv)}");
+            sb.AppendLine($"- Yesterday (igår): {today.AddDays(-1).ToString("yyyy-MM-dd (dddd)", inv)}");
+
+            var upcomingDays = new List<string>(7);
+            for (int i = 0; i < 7; i++)
+            {
+                var d = today.AddDays(i);
+                upcomingDays.Add($"{d.ToString("dddd", inv)}={d:yyyy-MM-dd}");
+            }
+            sb.AppendLine($"- Upcoming 7 days: {string.Join(", ", upcomingDays)}");
+            sb.AppendLine("- RULE: You ALREADY know the exact date for 'today', 'tomorrow', and every weekday above. NEVER ask the user what date 'today' or a weekday is — resolve it directly from this table and call the calendar tool immediately.");
+            return sb.ToString().TrimEnd();
+        }
+
         public static string BuildLanguageRule(SlimeSettings? settings = null, string? userPrompt = null)
         {
             string mode = settings?.ResponseLanguage?.Trim() ?? "English";
@@ -157,6 +188,7 @@ namespace SlimeHelper
         {
             var sb = new StringBuilder();
             sb.AppendLine(BuildLanguageRule(settings, userPrompt));
+            sb.AppendLine(BuildDateTimeReference());
 
             var summaryItems = new List<string>();
 
@@ -244,8 +276,9 @@ namespace SlimeHelper
         {
             var sb = new StringBuilder();
 
-            // 0. Language Rule
+            // 0. Language Rule & Date/Time Reference
             sb.AppendLine(BuildLanguageRule(settings, userPrompt));
+            sb.AppendLine(BuildDateTimeReference());
 
             // 1. Obsidian: Relevanta sökresultat baserat på frågan
             var matchingNotes = ObsidianService.SearchVaultContent(settings.ObsidianVaultPath, userPrompt);

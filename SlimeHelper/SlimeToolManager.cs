@@ -73,7 +73,7 @@ namespace SlimeHelper
 
         // Modellen härmar historikformatet ("System: ...", "Slime: ...") och hittar på egna turer.
         private static readonly Regex AppStatusLineRegex =
-            new(@"^[ \t]*\*\((?:utfört:|Jag |Bygger|⚠ Nothing was|(?=[^\r\n]*(?:📝|💻|🧠|🔒|❌|✏|📖|🔍|📂|🔨|🛠|this time))I(?: (?:saved|created|wrote|edited|tried|couldn't|linked|recalled|forgot|searched|found)|'m (?:reading|searching|looking|running|not allowed)))[^\r\n]*\)\*[ \t]*\r?$\n?", RegexOptions.Multiline);
+            new(@"^[ \t]*\*\((?:utfört:|Jag |Bygger|⚠ Nothing was|(?:Scheduling|Moving) ""[^""]+"" in Google Calendar|(?=[^\r\n]*(?:📝|💻|🧠|🔒|❌|✏|📖|🔍|📂|🔨|🛠|📅|this time))I(?: (?:saved|created|wrote|edited|tried|couldn't|linked|recalled|forgot|searched|found)|'m (?:reading|searching|looking|running|not allowed)))[^\r\n]*\)\*[ \t]*\r?$\n?", RegexOptions.Multiline);
 
         /// <summary>
         /// Tar bort appens statusrader ("*(I edited X ✏️)*" och de gamla svenska varianterna) ur en text.
@@ -127,7 +127,147 @@ namespace SlimeHelper
             }
         }
 
-        public static CalendarEventRequest ParseCalendarEventRequest(string header, string? description = null)
+        private static readonly Dictionary<string, DayOfWeek> WeekdayLookup = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["monday"] = DayOfWeek.Monday, ["mon"] = DayOfWeek.Monday, ["måndag"] = DayOfWeek.Monday, ["mån"] = DayOfWeek.Monday,
+            ["tuesday"] = DayOfWeek.Tuesday, ["tue"] = DayOfWeek.Tuesday, ["tues"] = DayOfWeek.Tuesday, ["tisdag"] = DayOfWeek.Tuesday, ["tis"] = DayOfWeek.Tuesday,
+            ["wednesday"] = DayOfWeek.Wednesday, ["wed"] = DayOfWeek.Wednesday, ["onsdag"] = DayOfWeek.Wednesday, ["ons"] = DayOfWeek.Wednesday,
+            ["thursday"] = DayOfWeek.Thursday, ["thu"] = DayOfWeek.Thursday, ["thur"] = DayOfWeek.Thursday, ["thurs"] = DayOfWeek.Thursday, ["torsdag"] = DayOfWeek.Thursday, ["tors"] = DayOfWeek.Thursday,
+            ["friday"] = DayOfWeek.Friday, ["fri"] = DayOfWeek.Friday, ["fredag"] = DayOfWeek.Friday, ["fre"] = DayOfWeek.Friday,
+            ["saturday"] = DayOfWeek.Saturday, ["sat"] = DayOfWeek.Saturday, ["lördag"] = DayOfWeek.Saturday, ["lör"] = DayOfWeek.Saturday,
+            ["sunday"] = DayOfWeek.Sunday, ["sun"] = DayOfWeek.Sunday, ["söndag"] = DayOfWeek.Sunday, ["sön"] = DayOfWeek.Sunday
+        };
+
+        /// <summary>
+        /// Parses exact or relative date/time strings in English or Swedish (e.g. "2026-11-23 16:00",
+        /// "today 16.00", "idag kl 16:00", "tomorrow at 10:30", "imorgon 09.00", "på fredag 14:00",
+        /// "next monday 10:00", or bare time "16:00" / "16.00" defaulting to today).
+        /// </summary>
+        public static bool TryParseFlexibleDateTime(string input, out DateTimeOffset result, DateTimeOffset? nowOverride = null)
+        {
+            result = default;
+            if (string.IsNullOrWhiteSpace(input)) return false;
+
+            var now = nowOverride ?? DateTimeOffset.Now;
+            string text = input.Trim();
+
+            // Normalize Swedish/European time formats like "kl 16.00", "kl. 16:00", or "16.00" -> "16:00"
+            string normalized = Regex.Replace(text, @"\bkl\.?\s*", "", RegexOptions.IgnoreCase);
+            normalized = Regex.Replace(normalized, @"(?<=\b\d{1,2})\.(?=\d{2}\b)", ":");
+
+            // 1. Try explicit ISO / standard date-time first when an explicit date or month is present
+            bool hasRelativeKeyword = Regex.IsMatch(
+                normalized,
+                @"\b(today|idag|tomorrow|imorgon|i\s+morgon|övermorgon|i\s+övermorgon|yesterday|igår|i\s+går|next|nästa|this|denna|på|on|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun|måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag)\b",
+                RegexOptions.IgnoreCase);
+
+            bool isTimeOnly = Regex.IsMatch(normalized.Trim(), @"^\d{1,2}:\d{2}(?:\s*(?:am|pm))?$", RegexOptions.IgnoreCase);
+
+            if (!hasRelativeKeyword && !isTimeOnly)
+            {
+                if (DateTimeOffset.TryParse(normalized, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out result) ||
+                    DateTimeOffset.TryParse(normalized, System.Globalization.CultureInfo.CurrentCulture, System.Globalization.DateTimeStyles.AssumeLocal, out result))
+                {
+                    return true;
+                }
+            }
+
+            // 2. Extract time of day (HH:mm or h:mm am/pm)
+            int hour = 9;
+            int minute = 0;
+            bool foundTime = false;
+            var timeMatch = Regex.Match(normalized, @"\b(?<h>\d{1,2}):(?<m>\d{2})(?:\s*(?<ampm>am|pm))?\b", RegexOptions.IgnoreCase);
+            if (!timeMatch.Success)
+            {
+                timeMatch = Regex.Match(normalized, @"\b(?:at|kl\.?)\s*(?<h>\d{1,2})(?:\s*(?<ampm>am|pm))?\b", RegexOptions.IgnoreCase);
+            }
+
+            if (timeMatch.Success && int.TryParse(timeMatch.Groups["h"].Value, out int parsedH))
+            {
+                int parsedM = timeMatch.Groups["m"].Success && int.TryParse(timeMatch.Groups["m"].Value, out int mVal) ? mVal : 0;
+                string ampm = timeMatch.Groups["ampm"].Value.ToLowerInvariant();
+                if (ampm == "pm" && parsedH < 12) parsedH += 12;
+                else if (ampm == "am" && parsedH == 12) parsedH = 0;
+
+                if (parsedH is >= 0 and <= 23 && parsedM is >= 0 and <= 59)
+                {
+                    hour = parsedH;
+                    minute = parsedM;
+                    foundTime = true;
+                }
+            }
+
+            // 3. Determine target date (explicit yyyy-MM-dd inside string, relative day keyword, weekday, or today if time was provided)
+            DateTime targetDate = now.Date;
+            bool foundDate = false;
+
+            var isoDateMatch = Regex.Match(normalized, @"\b(?<y>\d{4})-(?<mo>\d{1,2})-(?<d>\d{1,2})\b");
+            if (isoDateMatch.Success &&
+                int.TryParse(isoDateMatch.Groups["y"].Value, out int y) &&
+                int.TryParse(isoDateMatch.Groups["mo"].Value, out int mo) &&
+                int.TryParse(isoDateMatch.Groups["d"].Value, out int d) &&
+                mo is >= 1 and <= 12 && d is >= 1 and <= 31)
+            {
+                try
+                {
+                    targetDate = new DateTime(y, mo, d);
+                    foundDate = true;
+                }
+                catch { }
+            }
+
+            if (!foundDate)
+            {
+                if (Regex.IsMatch(normalized, @"\b(day\s+after\s+tomorrow|i\s+övermorgon|övermorgon)\b", RegexOptions.IgnoreCase))
+                {
+                    targetDate = now.Date.AddDays(2);
+                    foundDate = true;
+                }
+                else if (Regex.IsMatch(normalized, @"\b(tomorrow|imorgon|i\s+morgon)\b", RegexOptions.IgnoreCase))
+                {
+                    targetDate = now.Date.AddDays(1);
+                    foundDate = true;
+                }
+                else if (Regex.IsMatch(normalized, @"\b(yesterday|igår|i\s+går)\b", RegexOptions.IgnoreCase))
+                {
+                    targetDate = now.Date.AddDays(-1);
+                    foundDate = true;
+                }
+                else if (Regex.IsMatch(normalized, @"\b(today|idag|i\s+dag|tonight|ikväll)\b", RegexOptions.IgnoreCase))
+                {
+                    targetDate = now.Date;
+                    foundDate = true;
+                }
+                else
+                {
+                    foreach (var kvp in WeekdayLookup)
+                    {
+                        var wdMatch = Regex.Match(normalized, $@"\b(?<next>next|nästa\s+)?{Regex.Escape(kvp.Key)}\b", RegexOptions.IgnoreCase);
+                        if (wdMatch.Success)
+                        {
+                            int daysAhead = ((int)kvp.Value - (int)now.DayOfWeek + 7) % 7;
+                            if (daysAhead == 0 && wdMatch.Groups["next"].Success)
+                            {
+                                daysAhead = 7;
+                            }
+                            targetDate = now.Date.AddDays(daysAhead);
+                            foundDate = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (!foundDate && !foundTime)
+            {
+                return false;
+            }
+
+            result = new DateTimeOffset(targetDate.Year, targetDate.Month, targetDate.Day, hour, minute, 0, now.Offset);
+            return true;
+        }
+
+        public static CalendarEventRequest ParseCalendarEventRequest(string header, string? description = null, DateTimeOffset? nowOverride = null)
         {
             var parts = header.Split('|', StringSplitOptions.TrimEntries);
             string title = parts.Length > 0 ? parts[0].Trim() : "";
@@ -135,13 +275,12 @@ namespace SlimeHelper
                 return new CalendarEventRequest("", default, 60, description, "Missing event title.");
 
             if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[1]))
-                return new CalendarEventRequest(title, default, 60, description, $"Missing date/time for '{title}'. Use yyyy-MM-dd HH:mm.");
+                return new CalendarEventRequest(title, default, 60, description, $"Missing date/time for '{title}'. Use yyyy-MM-dd HH:mm (or relative e.g. 'today 16:00').");
 
             string dateText = parts[1].Trim();
-            if (!DateTimeOffset.TryParse(dateText, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var start)
-                && !DateTimeOffset.TryParse(dateText, System.Globalization.CultureInfo.CurrentCulture, System.Globalization.DateTimeStyles.AssumeLocal, out start))
+            if (!TryParseFlexibleDateTime(dateText, out var start, nowOverride))
             {
-                return new CalendarEventRequest(title, default, 60, description, $"Could not parse date/time '{dateText}'. Use yyyy-MM-dd HH:mm.");
+                return new CalendarEventRequest(title, default, 60, description, $"Could not parse date/time '{dateText}'. Use yyyy-MM-dd HH:mm (or relative e.g. 'today 16:00').");
             }
 
             int duration = 60;
@@ -406,7 +545,7 @@ namespace SlimeHelper
         {
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("[Memory & Calendar Tools (SlimeBrain)]");
-            sb.AppendLine($"Current local date/time: {DateTime.Now:yyyy-MM-dd (dddd) HH:mm}");
+            sb.AppendLine(ContextManager.BuildDateTimeReference());
             sb.AppendLine("You do NOT have code/file editing tools in General, but you DO have your Memory Bank and Google Calendar tools.");
             sb.AppendLine("When the user shares their name, preferences, or important facts (e.g. \"I'm Mikko\"), proactively save them with:");
             sb.AppendLine("[REMEMBER: key | Category | #tag1, #tag2]\nfact content\n[/REMEMBER]");
@@ -417,7 +556,7 @@ namespace SlimeHelper
             sb.AppendLine("To forget a memory: [FORGET_MEMORY: key]");
             sb.AppendLine("To add an event to the user's Google Calendar (only when asked to schedule/add an event):");
             sb.AppendLine("[ADD_CALENDAR: Event Title | yyyy-MM-dd HH:mm | 60]");
-            sb.AppendLine("(Optional 3rd field is duration in minutes, default 60. Use exact yyyy-MM-dd HH:mm based on the current date above.)");
+            sb.AppendLine("(Optional 3rd field is duration in minutes, default 60. You can pass exact 'yyyy-MM-dd HH:mm' OR relative terms like 'today 16:00' / 'tomorrow 10:00'. NEVER ask the user what date 'today' is!)");
             sb.AppendLine("To move or reschedule an existing Google Calendar event:");
             sb.AppendLine("[MOVE_CALENDAR: Existing Event Title | yyyy-MM-dd HH:mm | 60]");
             sb.AppendLine("To check upcoming Google Calendar events: [GET_CALENDAR: 14]");
@@ -635,9 +774,14 @@ namespace SlimeHelper
                     string? body = m.Groups[2].Success ? m.Groups[2].Value : null;
                     var req = ParseCalendarEventRequest(m.Groups[1].Value.Trim(), body);
                     lock (PendingCalendarEvents) { PendingCalendarEvents.Add(req); }
-                    return req.ParseError == null
-                        ? $"\n*(Scheduling \"{req.Title}\" in Google Calendar... 📅)*\n"
-                        : $"\n*(I couldn't schedule that calendar event: {req.ParseError})*\n";
+                    if (req.ParseError == null)
+                    {
+                        ModificationCount++;
+                        string line = $"*(Scheduling \"{req.Title}\" in Google Calendar... 📅)*";
+                        AddActivity(line);
+                        return $"\n{line}\n";
+                    }
+                    return $"\n*(I couldn't schedule that calendar event: {req.ParseError})*\n";
                 },
                 RegexOptions.IgnoreCase);
 
@@ -649,9 +793,14 @@ namespace SlimeHelper
                 {
                     var req = ParseCalendarEventRequest(m.Groups[1].Value.Trim(), null) with { IsMove = true };
                     lock (PendingCalendarEvents) { PendingCalendarEvents.Add(req); }
-                    return req.ParseError == null
-                        ? $"\n*(Moving \"{req.Title}\" in Google Calendar... 📅)*\n"
-                        : $"\n*(I couldn't move that calendar event: {req.ParseError})*\n";
+                    if (req.ParseError == null)
+                    {
+                        ModificationCount++;
+                        string line = $"*(Moving \"{req.Title}\" in Google Calendar... 📅)*";
+                        AddActivity(line);
+                        return $"\n{line}\n";
+                    }
+                    return $"\n*(I couldn't move that calendar event: {req.ParseError})*\n";
                 },
                 RegexOptions.IgnoreCase);
 
@@ -3181,11 +3330,11 @@ namespace SlimeHelper
 
                 new(
                     "add_calendar",
-                    "Schedule an event in the user's Google Calendar.",
+                    "Schedule an event in the user's Google Calendar. Always resolve 'today', 'tomorrow', or weekdays using [Current Date & Time Reference] without asking the user for the date.",
                     new Dictionary<string, AiToolParameter>
                     {
                         ["title"] = new("string", "Event title."),
-                        ["start_time"] = new("string", "Start date and time in exact 'yyyy-MM-dd HH:mm' format."),
+                        ["start_time"] = new("string", "Start date and time in 'yyyy-MM-dd HH:mm' format (or relative like 'today 16:00', 'tomorrow 10:00', 'friday 14:00')."),
                         ["duration_minutes"] = new("string", "Duration in minutes (default '60')."),
                         ["description"] = new("string", "Optional event description.")
                     },
@@ -3193,11 +3342,11 @@ namespace SlimeHelper
 
                 new(
                     "move_calendar_event",
-                    "Move or reschedule an existing event in the user's Google Calendar to a new start time.",
+                    "Move or reschedule an existing event in the user's Google Calendar to a new start time. Always resolve 'today', 'tomorrow', or weekdays using [Current Date & Time Reference] without asking the user for the date.",
                     new Dictionary<string, AiToolParameter>
                     {
                         ["title"] = new("string", "Existing event title or keyword (e.g. 'BAM')."),
-                        ["new_start_time"] = new("string", "New start date and time in exact 'yyyy-MM-dd HH:mm' format."),
+                        ["new_start_time"] = new("string", "New start date and time in 'yyyy-MM-dd HH:mm' format (or relative like 'today 16:00', 'tomorrow 10:00')."),
                         ["duration_minutes"] = new("string", "Optional new duration in minutes.")
                     },
                     ["title", "new_start_time"]),

@@ -1522,6 +1522,32 @@ namespace SlimeHelper.Checks
             var pendingMoveEvents = SlimeToolManager.TakePendingCalendarEvents();
             Check(pendingMoveEvents.Count == 1 && pendingMoveEvents[0].IsMove && pendingMoveEvents[0].Title == "BAM" && moveCalResp.Contains("Moving \"BAM\" in Google Calendar"),
                   "move_calendar_event / [MOVE_CALENDAR] queues a CalendarEventRequest with IsMove=true", moveCalResp);
+            Check(SlimeToolManager.ModificationCount > 0 && SlimeToolManager.WarningFor("All done! Moved BAM to 16:00.", "move the BAM meeting from 10.00 today to 16.00", "General") == null,
+                  "Calendar tool execution increments ModificationCount so General chat does not show a false 'no tools' warning");
+
+            // 11. Date & Time Reference + Flexible Relative Date/Time Parsing
+            var refNow = new DateTimeOffset(2026, 11, 23, 10, 40, 0, TimeSpan.FromHours(1)); // Monday 2026-11-23
+            string dtRef = ContextManager.BuildDateTimeReference(refNow);
+            Check(dtRef.Contains("Today (idag): 2026-11-23 (Monday)") &&
+                  dtRef.Contains("Tomorrow (imorgon): 2026-11-24 (Tuesday)") &&
+                  dtRef.Contains("Friday=2026-11-27"),
+                  "ContextManager.BuildDateTimeReference includes today, tomorrow, and 7-day weekday lookup table", dtRef);
+
+            var relTodayReq = SlimeToolManager.ParseCalendarEventRequest("BAM | today 16.00 | 60", null, refNow);
+            Check(relTodayReq.ParseError == null && relTodayReq.Start.Year == 2026 && relTodayReq.Start.Month == 11 && relTodayReq.Start.Day == 23 && relTodayReq.Start.Hour == 16 && relTodayReq.Start.Minute == 0,
+                  "ParseCalendarEventRequest resolves relative 'today 16.00' to today's date at 16:00", relTodayReq.ParseError ?? relTodayReq.Start.ToString());
+
+            var relSvTomorrowReq = SlimeToolManager.ParseCalendarEventRequest("Standup | imorgon kl 09.30 | 30", null, refNow);
+            Check(relSvTomorrowReq.ParseError == null && relSvTomorrowReq.Start.Day == 24 && relSvTomorrowReq.Start.Hour == 9 && relSvTomorrowReq.Start.Minute == 30,
+                  "ParseCalendarEventRequest resolves Swedish 'imorgon kl 09.30' to tomorrow at 09:30", relSvTomorrowReq.ParseError ?? relSvTomorrowReq.Start.ToString());
+
+            var relWeekdayReq = SlimeToolManager.ParseCalendarEventRequest("Demo | friday 14:00 | 45", null, refNow);
+            Check(relWeekdayReq.ParseError == null && relWeekdayReq.Start.Day == 27 && relWeekdayReq.Start.Hour == 14,
+                  "ParseCalendarEventRequest resolves weekday 'friday 14:00' to the upcoming Friday (2026-11-27)", relWeekdayReq.ParseError ?? relWeekdayReq.Start.ToString());
+
+            var bareTimeReq = SlimeToolManager.ParseCalendarEventRequest("BAM | 16:00 | 60", null, refNow);
+            Check(bareTimeReq.ParseError == null && bareTimeReq.Start.Day == 23 && bareTimeReq.Start.Hour == 16,
+                  "ParseCalendarEventRequest resolves bare time '16:00' to today at 16:00", bareTimeReq.ParseError ?? bareTimeReq.Start.ToString());
         }
 
         static string? FindRepoRoot()
