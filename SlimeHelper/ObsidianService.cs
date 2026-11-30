@@ -194,6 +194,84 @@ namespace SlimeHelper
             return string.Empty;
         }
 
+        /// <summary>
+        /// Appends a section (e.g. an End-of-Day / Standup report) to today's Daily Note in the Obsidian vault,
+        /// or creates today's Daily Note (yyyy-MM-dd.md) in the vault (or fallback folder if vault is not configured).
+        /// </summary>
+        public static (bool Success, string FilePath, string Message) AppendToDailyNote(
+            string? vaultPath,
+            string sectionContent,
+            string? fallbackNotesFolder = null,
+            DateTime? dateOverride = null)
+        {
+            if (string.IsNullOrWhiteSpace(sectionContent))
+            {
+                return (false, "", "Nothing to save to Daily Note.");
+            }
+
+            var targetDate = dateOverride ?? DateTime.Now;
+            string dateKey = targetDate.ToString("yyyy-MM-dd");
+
+            string? targetDir = null;
+            if (!string.IsNullOrWhiteSpace(vaultPath) && Directory.Exists(vaultPath))
+            {
+                targetDir = vaultPath;
+            }
+            else if (!string.IsNullOrWhiteSpace(fallbackNotesFolder))
+            {
+                Directory.CreateDirectory(fallbackNotesFolder);
+                targetDir = fallbackNotesFolder;
+            }
+
+            if (string.IsNullOrWhiteSpace(targetDir))
+            {
+                return (false, "", "No Obsidian vault or SlimeBrain notes folder is configured.");
+            }
+
+            try
+            {
+                string? dailyFile = EnumerateMarkdownFiles(targetDir)
+                    .FirstOrDefault(f => Path.GetFileName(f).Contains(dateKey, StringComparison.OrdinalIgnoreCase));
+
+                if (string.IsNullOrWhiteSpace(dailyFile))
+                {
+                    dailyFile = Path.Combine(targetDir, $"{dateKey}.md");
+                }
+
+                bool existed = File.Exists(dailyFile);
+                var sb = new System.Text.StringBuilder();
+                if (!existed)
+                {
+                    sb.AppendLine($"# Daily Note — {dateKey}");
+                    sb.AppendLine();
+                }
+                else
+                {
+                    string existing = File.ReadAllText(dailyFile);
+                    if (existing.Length > 0 && !existing.EndsWith("\n"))
+                    {
+                        sb.AppendLine();
+                    }
+                    sb.AppendLine();
+                    sb.AppendLine("---");
+                    sb.AppendLine();
+                }
+
+                sb.AppendLine($"## End-of-Day Wrap-Up ({targetDate:HH:mm})");
+                sb.AppendLine();
+                sb.AppendLine(sectionContent.Trim());
+
+                File.AppendAllText(dailyFile, sb.ToString());
+                return (true, dailyFile, existed
+                    ? $"Appended End-of-Day report to Daily Note: {dailyFile}"
+                    : $"Created Daily Note with End-of-Day report: {dailyFile}");
+            }
+            catch (Exception ex)
+            {
+                return (false, "", $"Could not save Daily Note: {ex.Message}");
+            }
+        }
+
         // Hjälpmetod för att plocka ut relevanta meningar
         private static string ExtractSnippet(string content, List<string> keywords)
         {

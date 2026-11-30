@@ -14,6 +14,7 @@ namespace SlimeHelper
         public string GeminiKey { get; set; } = "";
         public string ClaudeKey { get; set; } = "";
         public string GitHubToken { get; set; } = "";
+        public string SlackToken { get; set; } = "";
         public string ObsidianVaultPath { get; set; } = "";
         public string ReposRootPath { get; set; } = "";
         public string ResponseLanguage { get; set; } = "Auto";

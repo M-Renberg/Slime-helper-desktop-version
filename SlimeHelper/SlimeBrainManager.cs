@@ -1471,5 +1471,48 @@ namespace SlimeHelper
 
             return sb.ToString().TrimEnd();
         }
+
+        /// <summary>
+        /// Checks for overdue reminders (that expired while the app was closed) and stale "Waiting On"
+        /// items older than <paramref name="staleWaitingDaysThreshold"/> days at startup.
+        /// Returns an empty string if there are no startup alerts.
+        /// </summary>
+        public string BuildStartupAlertsSummary(int staleWaitingDaysThreshold = 3, DateTimeOffset? nowOverride = null)
+        {
+            var now = nowOverride ?? DateTimeOffset.Now;
+            var dueReminders = PopDueReminders(now);
+            var staleWaiting = GetActiveWaitingOn()
+                .Select(w => (Item: w, Days: Math.Max(0, (int)(now - w.CreatedAt).TotalDays)))
+                .Where(x => x.Days >= Math.Max(1, staleWaitingDaysThreshold))
+                .ToList();
+
+            if (dueReminders.Count == 0 && staleWaiting.Count == 0)
+            {
+                return "";
+            }
+
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("🔔 **Startup Check-In:**");
+
+            if (dueReminders.Count > 0)
+            {
+                sb.AppendLine($"\n⏰ **Overdue / Due Reminders ({dueReminders.Count}):**");
+                foreach (var r in dueReminders)
+                {
+                    sb.AppendLine($"• [{r.DueAt:yyyy-MM-dd HH:mm}] {r.Message}");
+                }
+            }
+
+            if (staleWaiting.Count > 0)
+            {
+                sb.AppendLine($"\n⏳ **Waiting-On Items Needing Follow-Up ({staleWaiting.Count}):**");
+                foreach (var (w, days) in staleWaiting)
+                {
+                    sb.AppendLine($"• [#{w.Id}] {w.WhoOrProject}: {w.Description} (waiting {days}d)");
+                }
+            }
+
+            return sb.ToString().TrimEnd();
+        }
     }
 }

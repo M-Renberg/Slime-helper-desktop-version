@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace SlimeHelper
 {
-    public static class SlimeToolManager
+    public static partial class SlimeToolManager
     {
         // Mappar som aldrig ska visas i fillistan (brus / genererat)
         private static readonly HashSet<string> IgnoredDirs = new(StringComparer.OrdinalIgnoreCase)
@@ -73,7 +73,7 @@ namespace SlimeHelper
 
         // Modellen härmar historikformatet ("System: ...", "Slime: ...") och hittar på egna turer.
         private static readonly Regex AppStatusLineRegex =
-            new(@"^[ \t]*\*\((?:utfört:|Jag |Bygger|⚠ Nothing was|(?:Scheduling|Moving|Cancelling) ""[^""]+"" in Google Calendar|(?=[^\r\n]*(?:📝|💻|🧠|🔒|❌|✏|📖|🔍|📂|🔨|🛠|📅|⏰|🐙|✅|🌐|⏳|📋|this time))I(?: (?:saved|created|wrote|edited|tried|couldn't|linked|recalled|forgot|searched|found|set|committed|added|resolved)|'m (?:reading|searching|looking|running|not allowed|fetching|preparing)))[^\r\n]*\)\*[ \t]*\r?$\n?", RegexOptions.Multiline);
+            new(@"^[ \t]*\*\((?:utfört:|Jag |Bygger|⚠ Nothing was|(?:Scheduling|Moving|Cancelling) ""[^""]+"" in Google Calendar|(?=[^\r\n]*(?:📝|💻|🧠|🔒|❌|✏|📖|🔍|📂|🔨|🛠|📅|⏰|🐙|✅|🌐|⏳|📋|💬|this time))I(?: (?:saved|created|wrote|edited|tried|couldn't|linked|recalled|forgot|searched|found|set|committed|added|resolved)|'m (?:reading|searching|looking|running|not allowed|fetching|preparing|checking)))[^\r\n]*\)\*[ \t]*\r?$\n?", RegexOptions.Multiline);
 
         /// <summary>
         /// Tar bort appens statusrader ("*(I edited X ✏️)*" och de gamla svenska varianterna) ur en text.
@@ -109,302 +109,22 @@ namespace SlimeHelper
         private static readonly List<CalendarEventRequest> PendingCalendarEvents = new();
         private static readonly List<int> PendingCalendarQueries = new();
         private static readonly List<GitHubQueryRequest> PendingGitHubQueries = new();
+        private static readonly List<int> PendingSlackQueries = new();
 
         public static string CurrentObsidianVaultPath { get; set; } = "";
         public static string CurrentReposRootPath { get; set; } = "";
         public static Func<int, string?>? CalendarSummaryProvider { get; set; }
         public static Func<long?, string?>? GitHubFailureProvider { get; set; }
         public static Func<string?>? GitHubOpenPrsProvider { get; set; }
-        public static Func<string, string?>? WebFetchProvider { get; set; }
-        public static Func<string, string?>? WebSearchProvider { get; set; }
+        public static Func<int, string?>? SlackUnansweredProvider { get; set; }
 
-        private static readonly System.Net.Http.HttpClient WebHttpClient = CreateWebHttpClient();
-
-        private static System.Net.Http.HttpClient CreateWebHttpClient()
+        public static List<int> TakePendingSlackQueries()
         {
-            var handler = new System.Net.Http.SocketsHttpHandler
+            lock (PendingSlackQueries)
             {
-                AutomaticDecompression = System.Net.DecompressionMethods.All,
-                AllowAutoRedirect = false, // Validate every redirect hop against SSRF rules
-                PooledConnectionLifetime = TimeSpan.FromMinutes(10)
-            };
-            var client = new System.Net.Http.HttpClient(handler)
-            {
-                Timeout = TimeSpan.FromSeconds(10),
-                MaxResponseContentBufferSize = 2 * 1024 * 1024 // Cap response buffer at 2 MB
-            };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) SlimeHelper/4.0");
-            return client;
-        }
-
-        /// <summary>
-        /// Validates that a URL is an external public http/https URL (rejects file://, localhost, loopback, IPv6 local, and private/link-local IPs).
-        /// </summary>
-        public static bool IsSafePublicHttpUrl(string? rawUrl, out Uri? validUri, out string error)
-        {
-            validUri = null;
-            error = "";
-            if (string.IsNullOrWhiteSpace(rawUrl))
-            {
-                error = "URL cannot be empty.";
-                return false;
-            }
-
-            string candidate = rawUrl.Trim();
-            if (candidate.Contains("://", StringComparison.Ordinal))
-            {
-                if (!candidate.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-                    !candidate.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                {
-                    error = "Only http:// and https:// URLs are allowed.";
-                    return false;
-                }
-            }
-            else
-            {
-                candidate = "https://" + candidate;
-            }
-
-            if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri) ||
-                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            {
-                error = "Only http:// and https:// URLs are allowed.";
-                return false;
-            }
-
-            string host = uri.Host.ToLowerInvariant().Trim('[', ']');
-            if (host is "localhost" or "127.0.0.1" or "::1" or "0.0.0.0" or "::" ||
-                host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
-                host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
-            {
-                error = "Localhost and internal network addresses are blocked for security.";
-                return false;
-            }
-
-            if (System.Net.IPAddress.TryParse(host, out var ip))
-            {
-                if (ip.IsIPv4MappedToIPv6)
-                {
-                    ip = ip.MapToIPv4();
-                }
-
-                if (System.Net.IPAddress.IsLoopback(ip) ||
-                    ip.Equals(System.Net.IPAddress.Any) ||
-                    ip.Equals(System.Net.IPAddress.IPv6Any) ||
-                    ip.IsIPv6LinkLocal ||
-                    ip.IsIPv6SiteLocal)
-                {
-                    error = "Loopback and local IP addresses are blocked.";
-                    return false;
-                }
-
-                byte[] bytes = ip.GetAddressBytes();
-                if (bytes.Length == 4)
-                {
-                    // Block 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16
-                    if (bytes[0] == 0 ||
-                        bytes[0] == 10 ||
-                        bytes[0] == 127 ||
-                        (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) ||
-                        (bytes[0] == 192 && bytes[1] == 168) ||
-                        (bytes[0] == 169 && bytes[1] == 254))
-                    {
-                        error = "Private and link-local IP addresses are blocked.";
-                        return false;
-                    }
-                }
-                else if (bytes.Length == 16)
-                {
-                    // Block IPv6 Unique Local Addresses (fc00::/7 -> 0xFC or 0xFD)
-                    if ((bytes[0] & 0xFE) == 0xFC)
-                    {
-                        error = "Private IPv6 unique local addresses are blocked.";
-                        return false;
-                    }
-                }
-            }
-
-            validUri = uri;
-            return true;
-        }
-
-        /// <summary>
-        /// Converts raw HTML into clean, readable Markdown-like text for LLM consumption.
-        /// </summary>
-        public static string ConvertHtmlToReadableText(string? html, int maxChars = 10000)
-        {
-            if (string.IsNullOrWhiteSpace(html)) return "";
-
-            string text = html;
-            // Remove script, style, svg, noscript, nav, footer blocks
-            text = Regex.Replace(text, @"<(?:script|style|svg|noscript|head|iframe)[^>]*>[\s\S]*?</(?:script|style|svg|noscript|head|iframe)>", " ", RegexOptions.IgnoreCase);
-            text = Regex.Replace(text, @"<!--[\s\S]*?-->", " ");
-
-            // Convert headings, list items, paragraphs, and line breaks into readable structure
-            text = Regex.Replace(text, @"<h[1-6][^>]*>([\s\S]*?)</h[1-6]>", "\n\n## $1\n", RegexOptions.IgnoreCase);
-            text = Regex.Replace(text, @"<li[^>]*>([\s\S]*?)</li>", "\n- $1", RegexOptions.IgnoreCase);
-            text = Regex.Replace(text, @"<(?:p|div|section|article|tr|br|hr)[^>]*>", "\n", RegexOptions.IgnoreCase);
-            text = Regex.Replace(text, @"<[^>]+>", " ");
-
-            text = System.Net.WebUtility.HtmlDecode(text);
-            // Collapse horizontal whitespace
-            text = Regex.Replace(text, @"[ \t]+", " ");
-            text = Regex.Replace(text, @"(\r?\n\s*){3,}", "\n\n");
-            text = text.Trim();
-
-            if (text.Length > maxChars)
-            {
-                text = text.Substring(0, maxChars) + "\n... [Content truncated]";
-            }
-
-            return text;
-        }
-
-        private static string ReadBoundedResponseString(System.Net.Http.HttpResponseMessage resp, int maxBytes = 512 * 1024)
-        {
-            using var stream = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
-            using var reader = new StreamReader(stream, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            char[] buffer = new char[Math.Min(maxBytes, 256 * 1024)];
-            int totalRead = 0;
-            var sb = new System.Text.StringBuilder();
-            while (totalRead < maxBytes)
-            {
-                int toRead = Math.Min(buffer.Length, maxBytes - totalRead);
-                int read = reader.Read(buffer, 0, toRead);
-                if (read <= 0) break;
-                sb.Append(buffer, 0, read);
-                totalRead += read;
-            }
-            return sb.ToString();
-        }
-
-        public static string FetchUrlContentSync(string rawUrl, int maxChars = 10000)
-        {
-            if (WebFetchProvider != null)
-            {
-                return WebFetchProvider(rawUrl) ?? "";
-            }
-
-            if (!IsSafePublicHttpUrl(rawUrl, out var currentUri, out string err) || currentUri == null)
-            {
-                return $"Blocked URL '{rawUrl}': {err}";
-            }
-
-            try
-            {
-                const int maxRedirects = 5;
-                for (int hop = 0; hop <= maxRedirects; hop++)
-                {
-                    using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, currentUri);
-                    using var resp = WebHttpClient.SendAsync(req, System.Net.Http.HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
-
-                    int code = (int)resp.StatusCode;
-                    if (code is 301 or 302 or 303 or 307 or 308 && resp.Headers.Location != null)
-                    {
-                        if (hop == maxRedirects)
-                        {
-                            return $"Too many redirects when fetching {rawUrl}.";
-                        }
-
-                        Uri nextUri = resp.Headers.Location.IsAbsoluteUri
-                            ? resp.Headers.Location
-                            : new Uri(currentUri, resp.Headers.Location);
-
-                        if (!IsSafePublicHttpUrl(nextUri.ToString(), out var safeNext, out string redirErr) || safeNext == null)
-                        {
-                            return $"Blocked redirect from '{currentUri}' to '{nextUri}': {redirErr}";
-                        }
-
-                        currentUri = safeNext;
-                        continue;
-                    }
-
-                    if (!resp.IsSuccessStatusCode)
-                    {
-                        return $"HTTP {code} ({resp.ReasonPhrase}) when fetching {currentUri}";
-                    }
-
-                    string raw = ReadBoundedResponseString(resp);
-                    string contentType = resp.Content.Headers.ContentType?.MediaType ?? "";
-                    if (contentType.Contains("json", StringComparison.OrdinalIgnoreCase) ||
-                        contentType.Contains("plain", StringComparison.OrdinalIgnoreCase) ||
-                        contentType.Contains("markdown", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return raw.Length > maxChars ? raw.Substring(0, maxChars) + "\n... [Content truncated]" : raw;
-                    }
-
-                    return ConvertHtmlToReadableText(raw, maxChars);
-                }
-
-                return $"Could not fetch '{rawUrl}'.";
-            }
-            catch (Exception ex)
-            {
-                return $"Error fetching '{currentUri}': {ex.Message}";
-            }
-        }
-
-        public static string SearchWebSync(string query, int maxResults = 6)
-        {
-            if (WebSearchProvider != null)
-            {
-                return WebSearchProvider(query) ?? "";
-            }
-
-            if (string.IsNullOrWhiteSpace(query))
-                return "Search query cannot be empty.";
-
-            try
-            {
-                string url = $"https://html.duckduckgo.com/html/?q={Uri.EscapeDataString(query.Trim())}";
-                using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, url);
-                using var resp = WebHttpClient.SendAsync(req, System.Net.Http.HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
-                if (!resp.IsSuccessStatusCode)
-                {
-                    return $"Web search returned HTTP {(int)resp.StatusCode}.";
-                }
-
-                string html = ReadBoundedResponseString(resp);
-                var matches = Regex.Matches(
-                    html,
-                    @"<a[^>]*class=""result__a""[^>]*href=""(?<href>[^""]+)""[^>]*>(?<title>[\s\S]*?)</a>[\s\S]*?(?:<a[^>]*class=""result__snippet""[^>]*>(?<snippet>[\s\S]*?)</a>|<div[^>]*class=""result__snippet""[^>]*>(?<snippet>[\s\S]*?)</div>)",
-                    RegexOptions.IgnoreCase);
-
-                var sb = new System.Text.StringBuilder();
-                int count = 0;
-                foreach (Match m in matches)
-                {
-                    if (count >= maxResults) break;
-                    string title = ConvertHtmlToReadableText(m.Groups["title"].Value, 200).Replace("\n", " ").Trim();
-                    string snippet = ConvertHtmlToReadableText(m.Groups["snippet"].Value, 350).Replace("\n", " ").Trim();
-                    string href = System.Net.WebUtility.HtmlDecode(m.Groups["href"].Value);
-
-                    var uddgMatch = Regex.Match(href, @"[?&]uddg=([^&]+)");
-                    if (uddgMatch.Success)
-                    {
-                        href = Uri.UnescapeDataString(uddgMatch.Groups[1].Value);
-                    }
-
-                    if (string.IsNullOrWhiteSpace(title)) continue;
-                    count++;
-                    sb.AppendLine($"{count}. {title}");
-                    if (!string.IsNullOrWhiteSpace(href)) sb.AppendLine($"   URL: {href}");
-                    if (!string.IsNullOrWhiteSpace(snippet)) sb.AppendLine($"   Snippet: {snippet}");
-                }
-
-                if (count == 0)
-                {
-                    string fallbackText = ConvertHtmlToReadableText(html, 2500);
-                    return string.IsNullOrWhiteSpace(fallbackText)
-                        ? $"No web search results found for '{query}'."
-                        : fallbackText;
-                }
-
-                return sb.ToString().TrimEnd();
-            }
-            catch (Exception ex)
-            {
-                return $"Web search error: {ex.Message}";
+                var copy = PendingSlackQueries.ToList();
+                PendingSlackQueries.Clear();
+                return copy;
             }
         }
 
@@ -642,6 +362,8 @@ namespace SlimeHelper
             lock (PendingCalendarEvents) { PendingCalendarEvents.Clear(); }
             lock (PendingCalendarQueries) { PendingCalendarQueries.Clear(); }
             lock (PendingGitHubQueries) { PendingGitHubQueries.Clear(); }
+            lock (PendingWebQueries) { PendingWebQueries.Clear(); }
+            lock (PendingSlackQueries) { PendingSlackQueries.Clear(); }
         }
 
         /// <summary>Antal misslyckade ändringar/skrivningar (används för att inte bygga kod som ändringen aldrig nådde).</summary>
@@ -910,6 +632,7 @@ namespace SlimeHelper
             sb.AppendLine("To list active reminders: [LIST_REMINDERS]");
             sb.AppendLine("To inspect the latest failed GitHub Actions CI run and its failure log: [GET_GH_FAILURE]");
             sb.AppendLine("To list open GitHub Pull Requests: [GET_OPEN_PRS]");
+            sb.AppendLine("To check Slack for unanswered @mentions and unanswered Direct Messages (DMs): [GET_SLACK_UNANSWERED]");
             sb.AppendLine("To search the web for current information, docs, or answers: [SEARCH_WEB: search query]");
             sb.AppendLine("To read the content of a specific web URL or documentation page: [FETCH_URL: https://example.com/docs]");
             sb.AppendLine("To track something the user is waiting on from a person or project: [ADD_WAITING: Who or Project | What is being waited for]");
@@ -957,6 +680,7 @@ namespace SlimeHelper
             sb.AppendLine("To list active reminders: [LIST_REMINDERS]");
             sb.AppendLine("To fetch the latest failed GitHub Actions CI run and its failure log tail: [GET_GH_FAILURE]");
             sb.AppendLine("To list open GitHub Pull Requests: [GET_OPEN_PRS]");
+            sb.AppendLine("To check Slack for unanswered @mentions and unanswered Direct Messages (DMs): [GET_SLACK_UNANSWERED]");
             sb.AppendLine("To search the web for current information, docs, or answers: [SEARCH_WEB: search query]");
             sb.AppendLine("To read the content of a specific web URL or documentation page: [FETCH_URL: https://example.com/docs]");
             sb.AppendLine("To track something the user is waiting on from a person or project: [ADD_WAITING: Who or Project | What is being waited for]");
@@ -1283,6 +1007,31 @@ namespace SlimeHelper
                 },
                 RegexOptions.IgnoreCase);
 
+            // Slack Unanswered @Mentions & DMs Tool: GET_SLACK_UNANSWERED / GET_SLACK_MENTIONS
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[(?:GET_SLACK_UNANSWERED|GET_SLACK_MENTIONS)(?::\s*([^\]]*))?\]",
+                m =>
+                {
+                    int hours = 72;
+                    if (m.Groups[1].Success && int.TryParse(m.Groups[1].Value.Trim(), out int parsedHours) && parsedHours > 0)
+                    {
+                        hours = Math.Clamp(parsedHours, 1, 336);
+                    }
+
+                    if (SlackUnansweredProvider != null)
+                    {
+                        string? slackSummary = SlackUnansweredProvider(hours);
+                        localFollowUp += $"\n[SLACK UNANSWERED @MENTIONS & DMS (Last {hours}h)]\n{(string.IsNullOrWhiteSpace(slackSummary) ? "No unanswered @mentions or DMs found on Slack." : slackSummary)}\n";
+                    }
+                    else
+                    {
+                        lock (PendingSlackQueries) { PendingSlackQueries.Add(hours); }
+                    }
+                    return "\n*(I'm checking your unanswered Slack @mentions and DMs... 💬)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
             // Web Search Tool: SEARCH_WEB
             cleanResponse = Regex.Replace(
                 cleanResponse,
@@ -1290,8 +1039,15 @@ namespace SlimeHelper
                 m =>
                 {
                     string q = m.Groups[1].Value.Trim();
-                    string res = SearchWebSync(q);
-                    localFollowUp += $"\n[WEB SEARCH RESULTS FOR \"{q}\"]\n{res}\n";
+                    if (WebSearchProvider != null)
+                    {
+                        string res = SearchWebSync(q);
+                        localFollowUp += $"\n[WEB SEARCH RESULTS FOR \"{q}\"]\n{res}\n";
+                    }
+                    else
+                    {
+                        lock (PendingWebQueries) { PendingWebQueries.Add(new WebQueryRequest("search", q)); }
+                    }
                     return $"\n*(I searched the web for \"{q}\"... 🌐)*\n";
                 },
                 RegexOptions.IgnoreCase);
@@ -1303,8 +1059,15 @@ namespace SlimeHelper
                 m =>
                 {
                     string url = m.Groups[1].Value.Trim();
-                    string content = FetchUrlContentSync(url);
-                    localFollowUp += $"\n[FETCHED URL CONTENT ({url})]\n{content}\n";
+                    if (WebFetchProvider != null)
+                    {
+                        string content = FetchUrlContentSync(url);
+                        localFollowUp += $"\n[FETCHED URL CONTENT ({url})]\n{content}\n";
+                    }
+                    else
+                    {
+                        lock (PendingWebQueries) { PendingWebQueries.Add(new WebQueryRequest("fetch", url)); }
+                    }
                     return $"\n*(I'm reading the web page {url}... 🌐)*\n";
                 },
                 RegexOptions.IgnoreCase);
@@ -3834,875 +3597,6 @@ namespace SlimeHelper
                 startIndex = result.IndexOf(startTag, startIndex + startTag.Length);
             }
             return result;
-        }
-
-        // --- Native Function Calling (Tool Declarations, Conversion & Execution) ---
-
-        private static readonly Regex StreamingTagStripRegex = new(
-            @"\[(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|GET_GH_FAILURE|GET_OPEN_PRS|SEARCH_WEB|FETCH_URL|ADD_WAITING|LIST_WAITING|RESOLVE_WAITING|MEETING_PREP|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
-            RegexOptions.IgnoreCase);
-
-        /// <summary>
-        /// Cleans partial or complete tool blocks and status lines from a live streaming text buffer
-        /// so that UI speech and chat bubbles only show Slime's natural spoken prose as it streams.
-        /// </summary>
-        public static string SanitizeStreamingPreview(string rawText)
-        {
-            if (string.IsNullOrWhiteSpace(rawText)) return "";
-            string cleaned = StripHallucinatedTurns(rawText);
-            cleaned = StreamingTagStripRegex.Replace(cleaned, "");
-            cleaned = RemoveStatusLines(cleaned);
-            return cleaned.Trim();
-        }
-
-        /// <summary>
-        /// Returns structured native tool declarations (for Gemini function_declarations and Claude tools)
-        /// appropriate for the active thread and bound repository.
-        /// </summary>
-        public static List<AiToolDefinition> GetNativeTools(string activeThread, string targetRepoPath)
-        {
-            var tools = new List<AiToolDefinition>
-            {
-                new(
-                    "remember",
-                    "Save a structured fact, user preference, project decision, or rule in SlimeBrain's memory network.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["key"] = new("string", "Unique snake_case key (use 'user_name' for the user's name)."),
-                        ["category"] = new("string", "Memory category.", ["Fact", "UserPreference", "ProjectDecision", "Architecture", "Concept", "Rule"]),
-                        ["tags"] = new("string", "Comma-separated hashtags, e.g. '#csharp, #style'."),
-                        ["content"] = new("string", "The fact or rule content to store.")
-                    },
-                    ["key", "content"]),
-
-                new(
-                    "connect_memory",
-                    "Create a directed relation edge between two memory keys in SlimeBrain.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["source_key"] = new("string", "Source memory key."),
-                        ["relation"] = new("string", "Relation type (e.g. relates_to, depends_on, part_of)."),
-                        ["target_key"] = new("string", "Target memory key.")
-                    },
-                    ["source_key", "relation", "target_key"]),
-
-                new(
-                    "recall_memory",
-                    "Search SlimeBrain's memory network by keyword or #tag.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["query"] = new("string", "Search query or #tag.")
-                    },
-                    ["query"]),
-
-                new(
-                    "forget_memory",
-                    "Remove an outdated memory node from SlimeBrain by key.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["key"] = new("string", "Memory key to remove.")
-                    },
-                    ["key"]),
-
-                new(
-                    "save_note",
-                    "Save a markdown note or To-Do list into SlimeBrain / Obsidian memory.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["filename"] = new("string", "Relative markdown filename (e.g. 'notes/ideas.md')."),
-                        ["content"] = new("string", "Markdown content to save.")
-                    },
-                    ["filename", "content"]),
-
-                new(
-                    "add_calendar",
-                    "Schedule an event in the user's Google Calendar. Always resolve 'today', 'tomorrow', or weekdays using [Current Date & Time Reference] without asking the user for the date.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["title"] = new("string", "Event title."),
-                        ["start_time"] = new("string", "Start date and time in 'yyyy-MM-dd HH:mm' format (or relative like 'today 16:00', 'tomorrow 10:00', 'friday 14:00')."),
-                        ["duration_minutes"] = new("string", "Duration in minutes (default '60')."),
-                        ["description"] = new("string", "Optional event description.")
-                    },
-                    ["title", "start_time"]),
-
-                new(
-                    "move_calendar_event",
-                    "Move or reschedule an existing event in the user's Google Calendar to a new start time. Always resolve 'today', 'tomorrow', or weekdays using [Current Date & Time Reference] without asking the user for the date.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["title"] = new("string", "Existing event title or keyword (e.g. 'BAM')."),
-                        ["new_start_time"] = new("string", "New start date and time in 'yyyy-MM-dd HH:mm' format (or relative like 'today 16:00', 'tomorrow 10:00')."),
-                        ["old_start_time"] = new("string", "Optional original start date/time if the user mentioned it (e.g. 'today 10:00' or '10.00') to disambiguate multiple events."),
-                        ["duration_minutes"] = new("string", "Optional new duration in minutes.")
-                    },
-                    ["title", "new_start_time"]),
-
-                new(
-                    "delete_calendar_event",
-                    "Cancel or delete an existing event from the user's Google Calendar.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["title"] = new("string", "Existing event title or keyword to cancel/remove (e.g. 'BAM')."),
-                        ["date_or_time"] = new("string", "Optional date or start time of the event to delete (e.g. 'today 10:00', 'tomorrow').")
-                    },
-                    ["title"]),
-
-                new(
-                    "get_calendar_events",
-                    "Read upcoming events from the user's Google Calendar.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["days"] = new("string", "Number of upcoming days to look ahead (1 to 60, default '14').")
-                    },
-                    []),
-
-                new(
-                    "set_reminder",
-                    "Set a persistent reminder or timer that pops up on the user's desktop when due.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["when"] = new("string", "When to trigger the reminder: relative duration (e.g. '20m', '1h 30m', '45 min') or time/date (e.g. '14:30', 'today 16:00', 'tomorrow 09:00')."),
-                        ["message"] = new("string", "What to remind the user about.")
-                    },
-                    ["when", "message"]),
-
-                new(
-                    "list_reminders",
-                    "List all active upcoming reminders scheduled for the user.",
-                    new Dictionary<string, AiToolParameter>(),
-                    []),
-
-                new(
-                    "get_github_failure_logs",
-                    "Fetch the latest failed GitHub Actions CI workflow run and its failure log tail to diagnose test or build errors.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["run_id"] = new("string", "Optional specific workflow run ID. Leave empty to inspect the most recent failed run.")
-                    },
-                    []),
-
-                new(
-                    "get_open_prs",
-                    "List open GitHub Pull Requests for the active or watched repository.",
-                    new Dictionary<string, AiToolParameter>(),
-                    []),
-
-                new(
-                    "search_web",
-                    "Search the web for current information, documentation, libraries, or answers not present in local notes.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["query"] = new("string", "Search query keywords.")
-                    },
-                    ["query"]),
-
-                new(
-                    "fetch_url",
-                    "Fetch and read the text content of a public web URL or documentation link provided by the user or found via search_web.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["url"] = new("string", "Full http:// or https:// URL to read.")
-                    },
-                    ["url"]),
-
-                new(
-                    "add_waiting_on",
-                    "Track an item, deliverable, or reply the user is waiting on from another person, team, or project.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["who_or_project"] = new("string", "Person, team, or project name (e.g. 'BAM', 'Anna', 'Backend Team')."),
-                        ["description"] = new("string", "What the user is waiting for (e.g. 'API key and design approval').")
-                    },
-                    ["who_or_project", "description"]),
-
-                new(
-                    "list_waiting_on",
-                    "List all active 'Waiting On' items and how many days the user has been waiting.",
-                    new Dictionary<string, AiToolParameter>(),
-                    []),
-
-                new(
-                    "resolve_waiting_on",
-                    "Mark a 'Waiting On' item as resolved/received by ID or keyword.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["target"] = new("string", "Waiting-On ID or person/topic keyword to resolve.")
-                    },
-                    ["target"]),
-
-                new(
-                    "get_meeting_prep",
-                    "Compile a pre-meeting cheat sheet (related notes, memory bank facts, open To-Dos, and Waiting-On items) for a meeting topic or participant.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["topic"] = new("string", "Meeting title, participant, or project name (e.g. 'BAM').")
-                    },
-                    ["topic"]),
-
-                new(
-                    "get_todos",
-                    "Fetch all open '- [ ]' To-Do items across slime_notes.md and Obsidian.",
-                    new Dictionary<string, AiToolParameter>(),
-                    []),
-
-                new(
-                    "get_daily_note",
-                    "Read today's daily note from the connected Obsidian vault.",
-                    new Dictionary<string, AiToolParameter>(),
-                    []),
-
-                new(
-                    "search_notes",
-                    "Search Obsidian vault and SlimeBrain markdown notes by keyword.",
-                    new Dictionary<string, AiToolParameter>
-                    {
-                        ["query"] = new("string", "Keywords to search for in notes.")
-                    },
-                    ["query"]),
-
-                new(
-                    "get_dirty_repos",
-                    "Check which repositories have uncommitted Git changes.",
-                    new Dictionary<string, AiToolParameter>(),
-                    [])
-            };
-
-            if (!string.IsNullOrWhiteSpace(targetRepoPath))
-            {
-                tools.AddRange(
-                [
-                    new(
-                        "read_file",
-                        "Read an existing file from the bound workspace before editing or answering questions about it.",
-                        new Dictionary<string, AiToolParameter>
-                        {
-                            ["path"] = new("string", "Relative file path from workspace root."),
-                            ["line_range"] = new("string", "Optional 1-based line range 'start-end' (max 400 lines), e.g. '100-200'.")
-                        },
-                        ["path"]),
-
-                    new(
-                        "list_files",
-                        "List the directory and file structure of the workspace or a subfolder.",
-                        new Dictionary<string, AiToolParameter>
-                        {
-                            ["path"] = new("string", "Relative directory path (use '.' for workspace root).")
-                        },
-                        ["path"]),
-
-                    new(
-                        "search_files",
-                        "Search workspace file names and file contents for a text query.",
-                        new Dictionary<string, AiToolParameter>
-                        {
-                            ["query"] = new("string", "Text to search for across file names and contents.")
-                        },
-                        ["query"]),
-
-                    new(
-                        "edit_file",
-                        "Modify part of an existing workspace file using exact FIND and REPLACE blocks (file must be read with read_file first).",
-                        new Dictionary<string, AiToolParameter>
-                        {
-                            ["path"] = new("string", "Relative file path to edit."),
-                            ["find"] = new("string", "Exact existing lines copied from the file (must be unique)."),
-                            ["replace"] = new("string", "Replacement lines.")
-                        },
-                        ["path", "find", "replace"]),
-
-                    new(
-                        "write_code",
-                        "Create a new source code file or overwrite a small previously-read file in the workspace.",
-                        new Dictionary<string, AiToolParameter>
-                        {
-                            ["path"] = new("string", "Relative file path."),
-                            ["content"] = new("string", "Full source code content.")
-                        },
-                        ["path", "content"]),
-
-                    new(
-                        "write_doc",
-                        "Create or update a markdown documentation file in the workspace.",
-                        new Dictionary<string, AiToolParameter>
-                        {
-                            ["path"] = new("string", "Relative markdown file path."),
-                            ["content"] = new("string", "Full markdown content.")
-                        },
-                        ["path", "content"]),
-
-                    new(
-                        "run_check",
-                        "Compile, test, or lint the workspace project to verify changes.",
-                        new Dictionary<string, AiToolParameter>
-                        {
-                            ["kind"] = new("string", "Check type to run.", ["build", "test", "lint"]),
-                            ["target"] = new("string", "Optional relative path to specific project/solution/folder when the repo has multiple targets.")
-                        },
-                        ["kind"]),
-
-                    new(
-                        "git_status",
-                        "Run a read-only 'git status' in the bound workspace to inspect current branch and changed files.",
-                        new Dictionary<string, AiToolParameter>(),
-                        []),
-
-                    new(
-                        "git_diff",
-                        "Run a read-only 'git diff' in the bound workspace (optionally scoped to a specific relative file path).",
-                        new Dictionary<string, AiToolParameter>
-                        {
-                            ["path"] = new("string", "Optional relative file path to diff.")
-                        },
-                        []),
-
-                    new(
-                        "git_log",
-                        "Run a read-only 'git log' in the bound workspace to see recent commits.",
-                        new Dictionary<string, AiToolParameter>
-                        {
-                            ["count"] = new("string", "Number of recent commits to show (1 to 30, default '10').")
-                        },
-                        []),
-
-                    new(
-                        "git_commit",
-                        "Stage modified workspace files (automatically excluding protected secret files) and create a LOCAL git commit after user confirmation. NEVER pushes to remote.",
-                        new Dictionary<string, AiToolParameter>
-                        {
-                            ["message"] = new("string", "Clear, concise git commit message.")
-                        },
-                        ["message"])
-                ]);
-            }
-
-            return tools;
-        }
-
-        /// <summary>
-        /// Translates structured native tool calls (Gemini functionCall / Claude tool_use) into
-        /// canonical SlimeToolManager blocks so that all safety guards, read-before-edit checks,
-        /// C# class placement checks, brace balance validation, backups, and activity trails run through one pipeline.
-        /// </summary>
-        public static string ConvertNativeToolCallsToTags(IEnumerable<AiToolCall>? toolCalls)
-        {
-            if (toolCalls == null) return "";
-            var sb = new System.Text.StringBuilder();
-
-            static string Arg(AiToolCall call, params string[] keys)
-            {
-                foreach (var k in keys)
-                {
-                    if (call.Arguments.TryGetValue(k, out var val) && val != null)
-                        return val;
-                }
-                return "";
-            }
-
-            foreach (var call in toolCalls)
-            {
-                string name = (call.Name ?? "").Trim().ToLowerInvariant();
-                switch (name)
-                {
-                    case "save_note":
-                        sb.AppendLine($"[SAVE_NOTE: {Arg(call, "filename", "path")}]\n{Arg(call, "content")}\n[/SAVE_NOTE]");
-                        break;
-                    case "remember":
-                    {
-                        string key = Arg(call, "key");
-                        string cat = Arg(call, "category");
-                        if (string.IsNullOrWhiteSpace(cat)) cat = "Fact";
-                        string tags = Arg(call, "tags");
-                        string header = string.IsNullOrWhiteSpace(tags) ? $"{key} | {cat}" : $"{key} | {cat} | {tags}";
-                        sb.AppendLine($"[REMEMBER: {header}]\n{Arg(call, "content")}\n[/REMEMBER]");
-                        break;
-                    }
-                    case "connect_memory":
-                        sb.AppendLine($"[CONNECT_MEMORY: {Arg(call, "source_key", "from")} -> {Arg(call, "relation", "relation_type")} -> {Arg(call, "target_key", "to")}]");
-                        break;
-                    case "recall_memory":
-                        sb.AppendLine($"[RECALL_MEMORY: {Arg(call, "query")}]");
-                        break;
-                    case "forget_memory":
-                        sb.AppendLine($"[FORGET_MEMORY: {Arg(call, "key")}]");
-                        break;
-                    case "add_calendar":
-                    {
-                        string title = Arg(call, "title");
-                        string start = Arg(call, "start_time", "start");
-                        string dur = Arg(call, "duration_minutes", "duration");
-                        if (string.IsNullOrWhiteSpace(dur)) dur = "60";
-                        string desc = Arg(call, "description");
-                        if (string.IsNullOrWhiteSpace(desc))
-                            sb.AppendLine($"[ADD_CALENDAR: {title} | {start} | {dur}]");
-                        else
-                            sb.AppendLine($"[ADD_CALENDAR: {title} | {start} | {dur}]\n{desc}\n[/ADD_CALENDAR]");
-                        break;
-                    }
-                    case "move_calendar_event":
-                    case "move_calendar":
-                    {
-                        string title = Arg(call, "title");
-                        string start = Arg(call, "new_start_time", "start_time", "start");
-                        string dur = Arg(call, "duration_minutes", "duration");
-                        if (string.IsNullOrWhiteSpace(dur)) dur = "60";
-                        string oldStart = Arg(call, "old_start_time", "old_start");
-                        if (string.IsNullOrWhiteSpace(oldStart))
-                            sb.AppendLine($"[MOVE_CALENDAR: {title} | {start} | {dur}]");
-                        else
-                            sb.AppendLine($"[MOVE_CALENDAR: {title} | {start} | {dur} | {oldStart}]");
-                        break;
-                    }
-                    case "delete_calendar_event":
-                    case "delete_calendar":
-                    case "cancel_calendar_event":
-                    {
-                        string title = Arg(call, "title");
-                        string when = Arg(call, "date_or_time", "start_time", "when");
-                        sb.AppendLine(string.IsNullOrWhiteSpace(when)
-                            ? $"[DELETE_CALENDAR: {title}]"
-                            : $"[DELETE_CALENDAR: {title} | {when}]");
-                        break;
-                    }
-                    case "get_calendar_events":
-                    case "get_calendar":
-                    {
-                        string days = Arg(call, "days");
-                        sb.AppendLine(string.IsNullOrWhiteSpace(days) ? "[GET_CALENDAR]" : $"[GET_CALENDAR: {days}]");
-                        break;
-                    }
-                    case "set_reminder":
-                    case "remind_me":
-                    {
-                        string when = Arg(call, "when", "time", "duration");
-                        string msg = Arg(call, "message", "text");
-                        sb.AppendLine($"[REMIND_ME: {when} | {msg}]");
-                        break;
-                    }
-                    case "list_reminders":
-                        sb.AppendLine("[LIST_REMINDERS]");
-                        break;
-                    case "get_github_failure_logs":
-                    case "get_gh_failure":
-                    {
-                        string runId = Arg(call, "run_id", "id");
-                        sb.AppendLine(string.IsNullOrWhiteSpace(runId) ? "[GET_GH_FAILURE]" : $"[GET_GH_FAILURE: {runId}]");
-                        break;
-                    }
-                    case "get_open_prs":
-                    case "list_open_prs":
-                        sb.AppendLine("[GET_OPEN_PRS]");
-                        break;
-                    case "search_web":
-                    case "web_search":
-                        sb.AppendLine($"[SEARCH_WEB: {Arg(call, "query", "q")}]");
-                        break;
-                    case "fetch_url":
-                    case "read_url":
-                        sb.AppendLine($"[FETCH_URL: {Arg(call, "url", "href")}]");
-                        break;
-                    case "add_waiting_on":
-                    case "add_waiting":
-                    case "track_waiting_on":
-                    {
-                        string who = Arg(call, "who_or_project", "who", "project", "person");
-                        string desc = Arg(call, "description", "what", "item");
-                        sb.AppendLine($"[ADD_WAITING: {who} | {desc}]");
-                        break;
-                    }
-                    case "list_waiting_on":
-                    case "list_waiting":
-                        sb.AppendLine("[LIST_WAITING]");
-                        break;
-                    case "resolve_waiting_on":
-                    case "resolve_waiting":
-                        sb.AppendLine($"[RESOLVE_WAITING: {Arg(call, "target", "id", "keyword")}]");
-                        break;
-                    case "get_meeting_prep":
-                    case "meeting_prep":
-                        sb.AppendLine($"[MEETING_PREP: {Arg(call, "topic", "title", "person")}]");
-                        break;
-                    case "get_todos":
-                        sb.AppendLine("[GET_TODOS]");
-                        break;
-                    case "get_daily_note":
-                        sb.AppendLine("[GET_DAILY_NOTE]");
-                        break;
-                    case "search_notes":
-                        sb.AppendLine($"[SEARCH_NOTES: {Arg(call, "query")}]");
-                        break;
-                    case "get_dirty_repos":
-                        sb.AppendLine("[GET_DIRTY_REPOS]");
-                        break;
-                    case "read_file":
-                    {
-                        string path = Arg(call, "path", "filename");
-                        string range = Arg(call, "line_range", "range");
-                        sb.AppendLine(string.IsNullOrWhiteSpace(range) ? $"[READ_FILE: {path}]" : $"[READ_FILE: {path} | {range}]");
-                        break;
-                    }
-                    case "list_files":
-                    {
-                        string path = Arg(call, "path", "directory");
-                        if (string.IsNullOrWhiteSpace(path)) path = ".";
-                        sb.AppendLine($"[LIST_FILES: {path}]");
-                        break;
-                    }
-                    case "search_files":
-                        sb.AppendLine($"[SEARCH_FILES: {Arg(call, "query", "text")}]");
-                        break;
-                    case "edit_file":
-                        sb.AppendLine($"[EDIT_FILE: {Arg(call, "path", "filename")}]\n[FIND]\n{Arg(call, "find")}\n[/FIND]\n[REPLACE]\n{Arg(call, "replace")}\n[/REPLACE]\n[/EDIT_FILE]");
-                        break;
-                    case "write_code":
-                        sb.AppendLine($"[WRITE_CODE: {Arg(call, "path", "filename")}]\n{Arg(call, "content")}\n[/WRITE_CODE]");
-                        break;
-                    case "write_doc":
-                        sb.AppendLine($"[WRITE_DOC: {Arg(call, "path", "filename")}]\n{Arg(call, "content")}\n[/WRITE_DOC]");
-                        break;
-                    case "run_check":
-                    {
-                        string kind = Arg(call, "kind", "check");
-                        string target = Arg(call, "target");
-                        sb.AppendLine(string.IsNullOrWhiteSpace(target) ? $"[RUN_CHECK: {kind}]" : $"[RUN_CHECK: {kind} | {target}]");
-                        break;
-                    }
-                    case "git_status":
-                        sb.AppendLine("[GIT_STATUS]");
-                        break;
-                    case "git_diff":
-                    {
-                        string path = Arg(call, "path", "filename");
-                        sb.AppendLine(string.IsNullOrWhiteSpace(path) ? "[GIT_DIFF]" : $"[GIT_DIFF: {path}]");
-                        break;
-                    }
-                    case "git_log":
-                    {
-                        string count = Arg(call, "count");
-                        sb.AppendLine(string.IsNullOrWhiteSpace(count) ? "[GIT_LOG]" : $"[GIT_LOG: {count}]");
-                        break;
-                    }
-                    case "git_commit":
-                    {
-                        string msg = Arg(call, "message", "commit_message");
-                        sb.AppendLine($"[GIT_COMMIT: {msg}]");
-                        break;
-                    }
-                }
-            }
-
-            return sb.ToString().TrimEnd();
-        }
-
-        /// <summary>
-        /// Processes an AiAgentResponse containing spoken text and/or native function calls,
-        /// executing all tools through ProcessResponse and producing structured AiToolResult items
-        /// for multi-turn functionResponse / tool_result feedback.
-        /// </summary>
-        public static string ProcessAgentResponse(
-            AiAgentResponse agentResponse,
-            string activeThread,
-            string targetRepoPath,
-            SlimeBrainManager brainManager,
-            out string followUpPrompt,
-            out List<CheckRequest> checks,
-            out List<AiToolResult> toolResults)
-        {
-            string baseText = StripHallucinatedTurns(agentResponse.Text ?? "");
-            string synthesizedTags = ConvertNativeToolCallsToTags(agentResponse.ToolCalls);
-            string combined = string.IsNullOrEmpty(synthesizedTags)
-                ? baseText
-                : (string.IsNullOrEmpty(baseText) ? synthesizedTags : $"{baseText}\n{synthesizedTags}");
-
-            string cleanResponse = ProcessResponse(combined, activeThread, targetRepoPath, brainManager, out followUpPrompt, out checks);
-
-            toolResults = new List<AiToolResult>();
-            if (agentResponse.ToolCalls.Count > 0)
-            {
-                string resultPayload = !string.IsNullOrWhiteSpace(followUpPrompt)
-                    ? followUpPrompt.Trim()
-                    : cleanResponse;
-                foreach (var call in agentResponse.ToolCalls)
-                {
-                    toolResults.Add(new AiToolResult(call.Id, call.Name, resultPayload));
-                }
-            }
-
-            return cleanResponse;
-        }
-
-        // --- Safe Read-Only Git Tools (GIT_STATUS, GIT_DIFF, GIT_LOG) ---
-
-        private static string ProcessGitReadTools(string response, string basePath, string activeThread, ref string followUpPrompt)
-        {
-            string result = response;
-            var outputs = new List<string>();
-
-            result = Regex.Replace(result, @"\[GIT_STATUS(?::\s*[^\]]*)?\]", _ =>
-            {
-                if (!Directory.Exists(Path.Combine(basePath, ".git")))
-                {
-                    outputs.Add($"[GIT STATUS for {activeThread}]\nNot a Git repository.");
-                    return "\n*(I'm looking at git status... 🔍)*\n";
-                }
-
-                string statusOut = RunReadOnlyGit(basePath, "status --short --branch");
-                outputs.Add($"[GIT STATUS for {activeThread}]\n{(string.IsNullOrWhiteSpace(statusOut) ? "Clean working tree." : statusOut)}");
-                return "\n*(I'm looking at git status... 🔍)*\n";
-            }, RegexOptions.IgnoreCase);
-
-            result = Regex.Replace(result, @"\[GIT_DIFF(?::\s*([^\]]*))?\]", m =>
-            {
-                string rawArg = m.Groups[1].Success ? m.Groups[1].Value.Trim() : "";
-                string gitArgs = "diff";
-                string cachedArgs = "diff --cached";
-
-                if (!string.IsNullOrEmpty(rawArg))
-                {
-                    string rel = StripTagPrefix(basePath, rawArg, activeThread);
-                    string? full = ResolveSafePath(basePath, rel);
-                    if (full == null)
-                    {
-                        outputs.Add($"[GIT DIFF: '{rawArg}' - ACCESS DENIED: path is outside the workspace]");
-                        return $"\n*(I'm not allowed to read {rawArg} 🔒)*\n";
-                    }
-                    if (IsSensitivePath(basePath, full))
-                    {
-                        outputs.Add($"[GIT DIFF: '{rawArg}' - ACCESS DENIED: '{rel}' is a protected file]");
-                        return $"\n*(I'm not allowed to read {rawArg} 🔒)*\n";
-                    }
-                    string safeRel = Path.GetRelativePath(basePath, full).Replace('\\', '/');
-                    gitArgs = $"diff -- \"{safeRel}\"";
-                    cachedArgs = $"diff --cached -- \"{safeRel}\"";
-                }
-
-                string diffOut = RunReadOnlyGit(basePath, gitArgs);
-                if (string.IsNullOrWhiteSpace(diffOut))
-                {
-                    diffOut = RunReadOnlyGit(basePath, cachedArgs);
-                }
-
-                const int maxDiffChars = 12000;
-                if (diffOut.Length > maxDiffChars)
-                {
-                    diffOut = diffOut.Substring(0, maxDiffChars) + "\n... [Diff truncated after 12000 characters]";
-                }
-
-                string label = string.IsNullOrEmpty(rawArg) ? activeThread : rawArg;
-                outputs.Add($"[GIT DIFF for {label}]\n{(string.IsNullOrWhiteSpace(diffOut) ? "No uncommitted diff." : diffOut)}");
-                return "\n*(I'm reading git diff... 📖)*\n";
-            }, RegexOptions.IgnoreCase);
-
-            result = Regex.Replace(result, @"\[GIT_LOG(?::\s*([^\]]*))?\]", m =>
-            {
-                int count = 10;
-                if (m.Groups[1].Success && int.TryParse(m.Groups[1].Value.Trim(), out int parsed) && parsed > 0)
-                {
-                    count = Math.Clamp(parsed, 1, 30);
-                }
-
-                string logOut = RunReadOnlyGit(basePath, $"log -n {count} --oneline --decorate");
-                outputs.Add($"[GIT LOG (last {count} commits)]\n{(string.IsNullOrWhiteSpace(logOut) ? "No commits found." : logOut)}");
-                return "\n*(I'm reading git log... 📖)*\n";
-            }, RegexOptions.IgnoreCase);
-
-            result = Regex.Replace(result, @"\[GIT_COMMIT:\s*([^\]]+)\]", m =>
-            {
-                string rawMsg = m.Groups[1].Value.Trim();
-                var (ok, commitFeedback, uiLine) = ExecuteSafeGitCommit(basePath, activeThread, rawMsg);
-                outputs.Add(commitFeedback);
-                return $"\n{uiLine}\n";
-            }, RegexOptions.IgnoreCase);
-
-            if (outputs.Count > 0)
-            {
-                string block = string.Join("\n\n", outputs);
-                followUpPrompt = string.IsNullOrEmpty(followUpPrompt) ? block : followUpPrompt + "\n\n" + block;
-            }
-
-            return result;
-        }
-
-        private static (bool Success, string Feedback, string UiLine) ExecuteSafeGitCommit(string basePath, string activeThread, string commitMessage)
-        {
-            if (string.IsNullOrWhiteSpace(commitMessage))
-            {
-                return (false, "[GIT COMMIT: FAILED - commit message cannot be empty]", "*(I couldn't commit: empty commit message ❌)*");
-            }
-
-            if (!Directory.Exists(Path.Combine(basePath, ".git")))
-            {
-                return (false, $"[GIT COMMIT: FAILED - {activeThread} is not a Git repository]", "*(I couldn't commit: not a Git repository ❌)*");
-            }
-
-            // Sanitize single-line commit message
-            string cleanMsg = commitMessage.Replace("\r", " ").Replace("\n", " ").Trim().Trim('"');
-            if (string.IsNullOrWhiteSpace(cleanMsg))
-            {
-                return (false, "[GIT COMMIT: FAILED - commit message cannot be empty]", "*(I couldn't commit: empty commit message ❌)*");
-            }
-
-            string porcelain = RunReadOnlyGit(basePath, "status --porcelain");
-            if (string.IsNullOrWhiteSpace(porcelain))
-            {
-                return (false, "[GIT COMMIT: NOTHING TO COMMIT - working tree is clean]", "*(I tried to commit, but there are no uncommitted changes ❌)*");
-            }
-
-            var safeFilesToStage = new List<string>();
-            var skippedProtected = new List<string>();
-
-            foreach (var rawLine in porcelain.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            {
-                string line = rawLine.TrimEnd('\r');
-                if (line.Length < 4) continue;
-                string relPath = line.Substring(3).Trim().Trim('"');
-                int arrowIdx = relPath.IndexOf(" -> ", StringComparison.Ordinal);
-                if (arrowIdx >= 0) relPath = relPath.Substring(arrowIdx + 4).Trim().Trim('"');
-
-                string? full = ResolveSafePath(basePath, relPath);
-                if (full == null || IsSensitivePath(basePath, full) || IsNoWritePath(basePath, full))
-                {
-                    skippedProtected.Add(relPath);
-                    continue;
-                }
-
-                safeFilesToStage.Add(relPath);
-            }
-
-            if (safeFilesToStage.Count == 0)
-            {
-                return (false,
-                        $"[GIT COMMIT: REFUSED - all modified files are protected/sensitive ({string.Join(", ", skippedProtected)}) and cannot be committed]",
-                        "*(I'm not allowed to commit protected secret files 🔒)*");
-            }
-
-            string fileListPreview = string.Join("\n", safeFilesToStage.Take(15).Select(f => $"  • {f}"));
-            if (safeFilesToStage.Count > 15) fileListPreview += $"\n  ... (+{safeFilesToStage.Count - 15} more)";
-
-            string confirmText = $"Slime wants to create a LOCAL Git commit in {activeThread} ({basePath}):\n\n" +
-                                 $"Commit message:\n    \"{cleanMsg}\"\n\n" +
-                                 $"Files to stage & commit ({safeFilesToStage.Count}):\n{fileListPreview}\n\n" +
-                                 "(Note: Slime NEVER runs git push. This only commits locally.)\n\nAllow this local commit?";
-
-            bool allowed = false;
-            try { allowed = ConfirmRun?.Invoke("Slime wants to create a local Git commit", confirmText) ?? false; }
-            catch { allowed = false; }
-
-            if (!allowed)
-            {
-                return (false,
-                        "[GIT COMMIT: NOT RUN - the user declined the commit confirmation dialog. Do not retry unless asked.]",
-                        "*(I didn't commit: cancelled by user 🔒)*");
-            }
-
-            // Unstage any protected/sensitive files in case they were previously staged in the git index
-            foreach (var prot in skippedProtected)
-            {
-                RunGitWithArgs(basePath, ["reset", "HEAD", "--", prot]);
-            }
-
-            // Stage only the verified non-sensitive files (including deletions via -A)
-            foreach (var rel in safeFilesToStage)
-            {
-                RunGitWithArgs(basePath, ["add", "-A", "--", rel]);
-            }
-
-            var (exitCode, commitOut) = RunGitWithArgs(basePath, ["commit", "-m", cleanMsg]);
-            if (exitCode != 0)
-            {
-                return (false, $"[GIT COMMIT: FAILED (exit code {exitCode})]\n{commitOut}", $"*(I couldn't commit: git returned an error ❌)*");
-            }
-
-            ModificationCount++;
-            string ui = $"*(I committed {safeFilesToStage.Count} file(s): \"{cleanMsg}\" ✅)*";
-            AddActivity(ui);
-            string skippedNote = skippedProtected.Count > 0
-                ? $"\n(Skipped protected files: {string.Join(", ", skippedProtected)})"
-                : "";
-            return (true, $"[GIT COMMIT: SUCCEEDED]\n{commitOut}{skippedNote}", ui);
-        }
-
-        private static (int ExitCode, string Output) RunGitWithArgs(string workingDir, IReadOnlyList<string> args)
-        {
-            try
-            {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "git",
-                    WorkingDirectory = workingDir,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = System.Text.Encoding.UTF8,
-                    StandardErrorEncoding = System.Text.Encoding.UTF8
-                };
-                foreach (var a in args) psi.ArgumentList.Add(a);
-
-                using var proc = Process.Start(psi);
-                if (proc == null) return (-1, "Could not start git.");
-
-                var stdoutTask = proc.StandardOutput.ReadToEndAsync();
-                var stderrTask = proc.StandardError.ReadToEndAsync();
-                if (!proc.WaitForExit(6000))
-                {
-                    try { proc.Kill(true); } catch { }
-                    return (-1, "Git command timed out.");
-                }
-                Task.WaitAll(stdoutTask, stderrTask);
-                string stdout = stdoutTask.Result.Trim();
-                string stderr = stderrTask.Result.Trim();
-                string combined = !string.IsNullOrWhiteSpace(stdout) ? stdout : stderr;
-                return (proc.ExitCode, combined);
-            }
-            catch (Exception ex)
-            {
-                return (-1, ex.Message);
-            }
-        }
-
-        private static string RunReadOnlyGit(string workingDir, string arguments)
-        {
-            if (string.IsNullOrWhiteSpace(workingDir) || !Directory.Exists(workingDir))
-                return "";
-
-            try
-            {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "git",
-                    Arguments = arguments,
-                    WorkingDirectory = workingDir,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = System.Text.Encoding.UTF8,
-                    StandardErrorEncoding = System.Text.Encoding.UTF8
-                };
-
-                using var proc = Process.Start(psi);
-                if (proc == null) return "";
-
-                var stdoutTask = proc.StandardOutput.ReadToEndAsync();
-                var stderrTask = proc.StandardError.ReadToEndAsync();
-
-                if (!proc.WaitForExit(4000))
-                {
-                    try { proc.Kill(true); } catch { }
-                    return "Git command timed out.";
-                }
-
-                Task.WaitAll(stdoutTask, stderrTask);
-                string stdout = stdoutTask.Result.Trim();
-                string stderr = stderrTask.Result.Trim();
-
-                return !string.IsNullOrWhiteSpace(stdout) ? stdout : stderr;
-            }
-            catch (Exception ex)
-            {
-                return $"Git error: {ex.Message}";
-            }
         }
     }
 }

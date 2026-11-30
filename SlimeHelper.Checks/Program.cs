@@ -1754,6 +1754,132 @@ namespace SlimeHelper.Checks
             var openList = NotesManager.ListUnfinishedTodos(eodFolder);
             Check(doneList.Count == 1 && doneList[0].Text == "Prepare sprint review slides" && openList.Count == 1 && openList[0].Text == "Send invoice to client",
                   "NotesManager.ListCompletedTodos returns completed '- [x]' items for EOD & Standup reports");
+
+            // 13e. ObsidianService.AppendToDailyNote (/eod save)
+            string dailyVault = Path.Combine(work, "DailyVault_" + Id());
+            Directory.CreateDirectory(dailyVault);
+            var testDate = new DateTime(2026, 11, 30, 17, 30, 0);
+            var (saved1, dailyPath1, _) = ObsidianService.AppendToDailyNote(dailyVault, "- Completed sprint review", dateOverride: testDate);
+            var (saved2, dailyPath2, _) = ObsidianService.AppendToDailyNote(dailyVault, "- Sent follow-up email", dateOverride: testDate);
+            string dailyText = File.Exists(dailyPath1) ? File.ReadAllText(dailyPath1) : "";
+            Check(saved1 && saved2 && dailyPath1 == dailyPath2 &&
+                  dailyText.Contains("# Daily Note — 2026-11-30") &&
+                  dailyText.Contains("- Completed sprint review") &&
+                  dailyText.Contains("- Sent follow-up email"),
+                  "ObsidianService.AppendToDailyNote creates and appends EOD wrap-ups to yyyy-MM-dd.md", dailyText);
+
+            // 13f. Proactive Startup Alerts (overdue reminders + stale >3d Waiting-On items)
+            var baseNow = DateTimeOffset.Now;
+            brain.AddReminder("10m", "Call the accounting team", "General", nowOverride: baseNow.AddHours(-2));
+            brain.AddWaitingOn("Anna", "Updated Figma mockups", "General");
+            string startupAlert = brain.BuildStartupAlertsSummary(staleWaitingDaysThreshold: 3, nowOverride: DateTimeOffset.Now.AddDays(4).AddMinutes(5));
+            Check(startupAlert.Contains("Call the accounting team") &&
+                  startupAlert.Contains("Anna: Updated Figma mockups (waiting 4d)"),
+                  "SlimeBrainManager.BuildStartupAlertsSummary surfaces overdue reminders and >3d stale Waiting-On items", startupAlert);
+
+            // 13g. Async PendingWebQueries queuing when WebSearchProvider / WebFetchProvider are null
+            SlimeToolManager.ResetModificationCount();
+            SlimeToolManager.ProcessResponse("[SEARCH_WEB: async test query]\n[FETCH_URL: https://example.com/docs]", "General", "", brain, out string syncFollow, out _);
+            var pendingWeb = SlimeToolManager.TakePendingWebQueries();
+            Check(string.IsNullOrEmpty(syncFollow) &&
+                  pendingWeb.Count == 2 &&
+                  pendingWeb[0].Kind == "search" && pendingWeb[0].QueryOrUrl == "async test query" &&
+                  pendingWeb[1].Kind == "fetch" && pendingWeb[1].QueryOrUrl == "https://example.com/docs",
+                  "ProcessResponse queues PendingWebQueries for non-blocking async execution when test providers are not set");
+
+            // 13h. Slack Unanswered @Mentions & DMs detection, formatting, Waiting-On matching, and native tool
+            const string mySlackId = "U111ME";
+            var channelMessages = new List<SlackRawMessage>
+            {
+                // Answered mention: user U222ANNA mentioned U111ME, and U111ME replied shortly after
+                new("U222ANNA", "Hey <@U111ME> did you deploy staging?", "1700000100.000100", null, 0, []),
+                new("U111ME", "Yes, deployed 5 mins ago!", "1700000200.000200", null, 0, []),
+                // Reacted mention: user U333BOB mentioned U111ME, and U111ME reacted with thumbsup
+                new("U333BOB", "<@U111ME> FYI I updated the docs", "1700000300.000300", null, 0, ["U111ME"]),
+                // Unanswered mention: user U444CARL mentioned U111ME and U111ME has neither replied nor reacted
+                new("U444CARL", "Hi <@U111ME>, can you approve the BAM release plan?", "1700000400.000400", null, 0, [])
+            };
+            var unansweredMentions = SlackService.FindUnansweredMessagesInHistory(channelMessages, mySlackId, "mikael", isDirectMessage: false);
+            Check(unansweredMentions.Count == 1 &&
+                  unansweredMentions[0].UserId == "U444CARL" &&
+                  unansweredMentions[0].Timestamp == "1700000400.000400",
+                  "SlackService.FindUnansweredMessagesInHistory identifies only @mentions that the user has not replied to or reacted to");
+
+            var dmMessagesUnanswered = new List<SlackRawMessage>
+            {
+                new("U111ME", "Good morning!", "1700000100.000100", null, 0, []),
+                new("U222ANNA", "Morning! Do you have 5 minutes for a call?", "1700000500.000500", null, 0, [])
+            };
+            var unansweredDms = SlackService.FindUnansweredMessagesInHistory(dmMessagesUnanswered, mySlackId, "mikael", isDirectMessage: true);
+            Check(unansweredDms.Count == 1 && unansweredDms[0].UserId == "U222ANNA",
+                  "SlackService.FindUnansweredMessagesInHistory detects an unanswered 1:1 Direct Message when the other person sent the last message");
+
+            var dmMessagesAnswered = new List<SlackRawMessage>
+            {
+                new("U222ANNA", "Morning! Do you have 5 minutes for a call?", "1700000500.000500", null, 0, []),
+                new("U111ME", "Sure, calling you now!", "1700000560.000600", null, 0, [])
+            };
+            Check(SlackService.FindUnansweredMessagesInHistory(dmMessagesAnswered, mySlackId, "mikael", isDirectMessage: true).Count == 0,
+                  "SlackService.FindUnansweredMessagesInHistory marks a 1:1 DM as answered once the user replies");
+
+            var userMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["U111ME"] = "mikael",
+                ["U444CARL"] = "Carl"
+            };
+            string humanized = SlackService.FormatSlackMessageText("Hi <@U111ME>, check <#C999|release-bam> and <https://example.com/pr|PR #42>", userMap);
+            Check(humanized == "Hi @mikael, check #release-bam and PR #42 (https://example.com/pr)",
+                  "SlackService.FormatSlackMessageText resolves <@U...>, <#C...|name>, and <url|label> tags into readable text", humanized);
+
+            // Waiting-On cross-match & get_slack_unanswered tool
+            brain.AddWaitingOn("Carl", "BAM release confirmation", "General");
+            var sampleSlackItem = new SlackUnansweredItem(
+                Id: "C123:1700000400.000400",
+                Kind: "mention",
+                ChannelId: "C123",
+                ChannelName: "#backend",
+                SenderId: "U444CARL",
+                SenderName: "Carl",
+                Text: "Hi @mikael, can you approve the BAM release plan?",
+                Timestamp: "1700000400.000400",
+                ThreadTimestamp: null,
+                MessageTime: DateTimeOffset.Now.AddMinutes(-25),
+                Permalink: "https://slack.com/archives/C123/p1700000400000400");
+            var matchedWait = SlackWatcher.FindMatchingWaitingOn(sampleSlackItem, brain.GetActiveWaitingOn());
+            Check(matchedWait != null && matchedWait.WhoOrProject == "Carl",
+                  "SlackWatcher.FindMatchingWaitingOn links incoming Slack @mentions/DMs to active Waiting-On items");
+
+            SlimeToolManager.SlackUnansweredProvider = hours =>
+                SlackService.FormatUnansweredSummary([sampleSlackItem]);
+            try
+            {
+                string slackTags = SlimeToolManager.ConvertNativeToolCallsToTags(
+                [
+                    new AiToolCall("sl_1", "get_slack_unanswered", new Dictionary<string, string> { ["hours"] = "48" })
+                ]);
+                SlimeToolManager.ProcessResponse(slackTags, "General", "", brain, out string slackFollow, out _);
+                Check(slackFollow.Contains("Obesvarat på Slack (1 st — 1 @mentions, 0 DMs)") &&
+                      slackFollow.Contains("Carl") &&
+                      slackFollow.Contains("approve the BAM release plan"),
+                      "get_slack_unanswered / [GET_SLACK_UNANSWERED] returns formatted unanswered @mentions and DMs", slackFollow);
+            }
+            finally
+            {
+                SlimeToolManager.SlackUnansweredProvider = null;
+            }
+
+            // 13i. SlackWatcher dismiss persistence (/slack done <nr|keyword|all>)
+            string dismissedStore = Path.Combine(work, "slack_dismissed_" + Id() + ".json");
+            using var slackWatcher = new SlackWatcher(dismissedStorePath: dismissedStore);
+            typeof(SlackWatcher)
+                .GetField("_latestUnanswered", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(slackWatcher, new List<SlackUnansweredItem> { sampleSlackItem });
+            var (dismissOk, dismissMsg) = slackWatcher.DismissByIndexOrKeyword("1");
+            using var reloadedWatcher = new SlackWatcher(dismissedStorePath: dismissedStore);
+            Check(dismissOk &&
+                  slackWatcher.LatestUnansweredItems.Count == 0 &&
+                  reloadedWatcher.GetDismissedIdsSnapshot().Contains(sampleSlackItem.Id),
+                  "SlackWatcher.DismissByIndexOrKeyword removes item and persists dismissed ID across restarts", dismissMsg);
         }
 
         static string? FindRepoRoot()

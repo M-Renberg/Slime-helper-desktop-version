@@ -233,7 +233,8 @@ namespace SlimeHelper
                     "• /prep <topic> — Build a pre-meeting cheat sheet (notes, memories, To-Dos & Waiting-On)\n" +
                     "• /meeting <notes> — Turn raw meeting notes into an Obsidian note, To-Dos & follow-ups\n" +
                     "• /waiting [Who | What] — List or add 'Waiting On' items (or `/waiting done <id>`)\n" +
-                    "• /eod (or /standup) — End-of-Day summary & copy-paste daily standup report\n" +
+                    "• /slack — List unanswered Slack @mentions & Direct Messages (or `/slack done <nr|all>`, `/slack status`, `/slack token`)\n" +
+                    "• /eod (or /standup) — End-of-Day summary & copy-paste daily standup report (use `/eod save` for Daily Note)\n" +
                     "• /snap — 1-click capture of your last active external window (or click 🖥️)\n" +
                     "• /undo — Restore the most recently modified file from Slime's backup\n" +
                     "• /commit [optional message] — Inspect changes & create a local Git commit (with confirmation)\n" +
@@ -268,11 +269,21 @@ namespace SlimeHelper
                 return;
             }
 
-            if (lower == "/eod" || lower == "/standup")
+            if (lower == "/eod" || lower == "/standup" || lower == "/eod save" || lower == "/standup save")
             {
-                AddSystemMessage("🏁 Compiling your End-of-Day wrap-up & standup...");
-                string eod = await _mainWindow.BuildEndOfDayAndStandupReportAsync(CurrentThread);
-                AddSystemMessage(eod);
+                bool saveToDaily = lower.EndsWith(" save", StringComparison.OrdinalIgnoreCase);
+                if (saveToDaily)
+                {
+                    AddSystemMessage("🏁 Compiling and saving your End-of-Day wrap-up to today's Daily Note...");
+                    var (ok, _, msg, eodReport) = await _mainWindow.SaveEndOfDayToDailyNoteAsync(CurrentThread);
+                    AddSystemMessage(eodReport + "\n\n" + (ok ? $"💾 {msg}" : $"⚠️ {msg}"));
+                }
+                else
+                {
+                    AddSystemMessage("🏁 Compiling your End-of-Day wrap-up & standup...");
+                    string eod = await _mainWindow.BuildEndOfDayAndStandupReportAsync(CurrentThread);
+                    AddSystemMessage(eod + "\n\n💡 Tip: Run `/eod save` to append this wrap-up directly to today's Obsidian Daily Note!");
+                }
                 return;
             }
 
@@ -393,6 +404,72 @@ namespace SlimeHelper
 
                 var (added, addMsg, _) = _brainManager.AddWaitingOn(who, desc, CurrentThread);
                 AddSystemMessage(added ? $"⏳ {addMsg}" : $"❌ {addMsg}\nUsage: `/waiting <Who/Project> | <Description>`");
+                return;
+            }
+
+            if (lower == "/slack" || lower.StartsWith("/slack "))
+            {
+                string arg = cmd.Length > 6 ? cmd[6..].Trim() : "";
+
+                if (arg.Equals("token", StringComparison.OrdinalIgnoreCase) ||
+                    arg.StartsWith("token ", StringComparison.OrdinalIgnoreCase))
+                {
+                    string inlineToken = arg.Length > 5 ? arg[5..].Trim() : "";
+                    if (!string.IsNullOrWhiteSpace(inlineToken))
+                    {
+                        var settings = _mainWindow.LoadFullSettings();
+                        settings.SlackToken = inlineToken;
+                        _mainWindow.SaveFullSettings(settings);
+                        _mainWindow.SlackWatcher.Start(settings.SlackToken);
+                        AddSystemMessage("💬 Slack token saved! Checking connection...");
+                        var auth = await _mainWindow.SlackWatcher.Service.TestConnectionAsync(settings.SlackToken);
+                        AddSystemMessage(auth.Ok
+                            ? $"✅ Connected to Slack workspace **{auth.TeamName}** as **@{auth.UserName}** ({(auth.IsBotToken ? "Bot Token" : "User Token")})!"
+                            : $"⚠️ Slack connection failed: {auth.Error}");
+                    }
+                    else
+                    {
+                        _mainWindow.PromptAndSaveSlackToken();
+                    }
+                    return;
+                }
+
+                if (arg.Equals("status", StringComparison.OrdinalIgnoreCase))
+                {
+                    var settings = _mainWindow.LoadFullSettings();
+                    var auth = await _mainWindow.SlackWatcher.Service.TestConnectionAsync(settings.SlackToken);
+                    if (!auth.Ok)
+                    {
+                        AddSystemMessage($"⚠️ Slack is not connected: {auth.Error}\nRun `/slack token` to configure your Slack User Token (`xoxp-...`) or Bot Token (`xoxb-...`).");
+                        return;
+                    }
+
+                    string kind = auth.IsBotToken ? "Bot Token (xoxb)" : "User Token (xoxp)";
+                    var items = await _mainWindow.SlackWatcher.RefreshUnansweredAsync();
+                    int mentions = items.Count(i => i.Kind == "mention");
+                    int dms = items.Count(i => i.Kind == "dm");
+                    AddSystemMessage($"💬 **Slack Status:** Connected to **{auth.TeamName}** as **@{auth.UserName}** (`{auth.UserId}`, {kind}).\n" +
+                                     $"• Obesvarade @mentions: **{mentions}**\n" +
+                                     $"• Obesvarade DMs: **{dms}**");
+                    return;
+                }
+
+                if (arg.StartsWith("done ", StringComparison.OrdinalIgnoreCase) ||
+                    arg.StartsWith("dismiss ", StringComparison.OrdinalIgnoreCase) ||
+                    arg.StartsWith("clear ", StringComparison.OrdinalIgnoreCase) ||
+                    arg.Equals("clear", StringComparison.OrdinalIgnoreCase))
+                {
+                    string target = arg.Equals("clear", StringComparison.OrdinalIgnoreCase)
+                        ? "all"
+                        : (arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).Skip(1).FirstOrDefault() ?? "");
+                    var (ok, dismissMsg) = _mainWindow.SlackWatcher.DismissByIndexOrKeyword(target);
+                    AddSystemMessage(ok ? $"✅ {dismissMsg}" : $"❌ {dismissMsg}");
+                    return;
+                }
+
+                AddSystemMessage("💬 Checking Slack for unanswered @mentions and DMs...");
+                string summary = await _mainWindow.GetFormattedSlackUnansweredAsync();
+                AddSystemMessage(summary);
                 return;
             }
 
@@ -1122,7 +1199,7 @@ namespace SlimeHelper
             return null;
         }
 
-        private void AddSystemMessage(string text)
+        public void AddSystemMessage(string text)
         {
             Messages.Add(new ChatUiMessage
             {

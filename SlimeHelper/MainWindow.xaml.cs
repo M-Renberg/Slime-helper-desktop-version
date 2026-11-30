@@ -59,6 +59,10 @@ namespace SlimeHelper
 
         public GitHubWatcher GitHubWatcher => _gitHubWatcher;
 
+        // Slack Watcher
+        private readonly SlackWatcher _slackWatcher = new();
+        public SlackWatcher SlackWatcher => _slackWatcher;
+
         //new
         private DispatcherTimer? _motionTimer;
         private readonly Stopwatch _motionClock = Stopwatch.StartNew();
@@ -288,6 +292,7 @@ namespace SlimeHelper
 
             // Kör en koll direkt vid start
             _ = CheckCalendarAsync();
+            RunStartupAlertsCheck();
 
             if (!string.IsNullOrEmpty(settings.ReposRootPath))
             {
@@ -336,6 +341,40 @@ namespace SlimeHelper
             _activityWatcher.ActiveRepoPath = initialGhPath;
             RefreshGitHubWatchedRepos(initialGhPath);
             _gitHubWatcher.Start(null, settings.GitHubToken);
+
+            // Slack Watcher Initialization
+            _slackWatcher.SlackToken = settings.SlackToken;
+            _slackWatcher.ActiveWaitingOnProvider = () => _brainManager.GetActiveWaitingOn();
+
+            _slackWatcher.OnInitialUnansweredSummary += (items) =>
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    int mentions = items.Count(i => i.Kind == "mention");
+                    int dms = items.Count(i => i.Kind == "dm");
+                    string msg = $"💬 Slack: Du har {items.Count} obesvarade meddelanden ({mentions} @mentions, {dms} DMs).\nSkriv /slack i chatten för att se dem!";
+                    ShowTempMessage(msg, "NOTES", 8);
+                    _chatWindow?.AddSystemMessage(FormatSlackUnansweredWithWaitingBadges(items));
+                });
+            };
+
+            _slackWatcher.OnNewUnansweredItem += (item, matchedWaiting) =>
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    PlaySounds("Idle.wav");
+                    string kindLabel = item.Kind == "mention" ? "@omnämnd" : "nytt DM";
+                    string snippet = item.Text.Length > 95 ? item.Text[..92] + "..." : item.Text;
+                    string waitingNotice = matchedWaiting != null
+                        ? $"\n⏳ (Matchar Waiting-On #{matchedWaiting.Id}: {matchedWaiting.WhoOrProject}!)"
+                        : "";
+                    string bubbleMsg = $"💬 Slack ({kindLabel}) från {item.SenderName} i {item.ChannelName}:{waitingNotice}\n\"{snippet}\"";
+                    ShowTempMessage(bubbleMsg, matchedWaiting != null ? "HURRAY" : "NOTES", 8);
+                    _chatWindow?.AddSystemMessage(bubbleMsg);
+                });
+            };
+
+            _slackWatcher.Start(settings.SlackToken);
 
             // Drag function, Drag Inertia & Window Shake detection
             LocationChanged += (s, e) =>
@@ -436,6 +475,7 @@ namespace SlimeHelper
             Closed += (s, e) =>
             {
                 _gitHubWatcher.Dispose();
+                _slackWatcher.Dispose();
                 _wordWatcher.Dispose();
                 _activityWatcher.Dispose();
                 _codeWatcher.Dispose();
@@ -1460,6 +1500,34 @@ namespace SlimeHelper
                 sb.AppendLine($"\n🚨 Latest CI Alert: {_lastFailedRun.Name} failed on '{_lastFailedRun.HeadBranch}'{(repoName != null ? $" ({repoName})" : "")}. Type `/gh fix` to diagnose!");
             }
 
+            // 6. Slack Unanswered @Mentions & DMs
+            if (!string.IsNullOrWhiteSpace(SlackService.ResolveToken(settings.SlackToken)))
+            {
+                try
+                {
+                    var slackTask = _slackWatcher.RefreshUnansweredAsync(lookbackHours: 72, maxItems: 6);
+                    if (await Task.WhenAny(slackTask, Task.Delay(3500)) == slackTask)
+                    {
+                        var slackItems = await slackTask;
+                        sb.AppendLine($"\n💬 Slack — Unanswered @Mentions & DMs ({slackItems.Count}):");
+                        if (slackItems.Count == 0)
+                        {
+                            sb.AppendLine("- All @mentions and DMs answered!");
+                        }
+                        else
+                        {
+                            foreach (var si in slackItems.Take(5))
+                            {
+                                string kind = si.Kind == "mention" ? "@mention" : "DM";
+                                string shortText = si.Text.Length > 90 ? si.Text[..87] + "..." : si.Text;
+                                sb.AppendLine($"- [{kind}] {si.SenderName} in {si.ChannelName} ({si.FormatAge()}): \"{shortText}\"");
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
             return sb.ToString().TrimEnd();
         }
 
@@ -1567,6 +1635,22 @@ namespace SlimeHelper
                 }
             }
 
+            // 4b. Unanswered Slack @Mentions & DMs before wrapping up the day
+            if (!string.IsNullOrWhiteSpace(SlackService.ResolveToken(settings.SlackToken)))
+            {
+                var cachedSlack = _slackWatcher.LatestUnansweredItems;
+                if (cachedSlack.Count > 0)
+                {
+                    sb.AppendLine($"\n💬 Unanswered Slack @Mentions & DMs ({cachedSlack.Count}):");
+                    foreach (var si in cachedSlack.Take(5))
+                    {
+                        string kind = si.Kind == "mention" ? "@mention" : "DM";
+                        string shortText = si.Text.Length > 90 ? si.Text[..87] + "..." : si.Text;
+                        sb.AppendLine($"- [{kind}] {si.SenderName} in {si.ChannelName} ({si.FormatAge()}): \"{shortText}\"");
+                    }
+                }
+            }
+
             // 5. Copy-Paste Ready Standup Snippet
             string doneSummary = completedTodos.Count > 0
                 ? string.Join("; ", completedTodos.Take(3).Select(t => t.Text))
@@ -1644,6 +1728,34 @@ namespace SlimeHelper
             }
 
             return sb.ToString().TrimEnd();
+        }
+
+        public async Task<(bool Success, string FilePath, string Message, string Report)> SaveEndOfDayToDailyNoteAsync(string? activeThread = null)
+        {
+            string report = await BuildEndOfDayAndStandupReportAsync(activeThread);
+            var settings = LoadFullSettings();
+            var (ok, path, msg) = ObsidianService.AppendToDailyNote(
+                settings.ObsidianVaultPath,
+                report,
+                _brainManager.GetGeneralNotesFolder());
+            return (ok, path, msg, report);
+        }
+
+        private void RunStartupAlertsCheck()
+        {
+            try
+            {
+                string alertSummary = _brainManager.BuildStartupAlertsSummary(staleWaitingDaysThreshold: 3);
+                if (!string.IsNullOrWhiteSpace(alertSummary))
+                {
+                    ShowTempMessage(alertSummary, "NOTES", 10);
+                    _chatWindow?.AddSystemMessage(alertSummary);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Startup alerts check error: {ex.Message}");
+            }
         }
 
         public async void ProcessAiRequest(string prompt, string? cliRequestId = null, string? workingDir = null, string? requestedThread = null, string source = "App", IReadOnlyList<AiImageAttachment>? images = null)
@@ -1933,6 +2045,8 @@ namespace SlimeHelper
                 followUpPrompt = await ExecutePendingCalendarEventsAsync(followUpPrompt);
                 followUpPrompt = await ExecutePendingCalendarQueriesAsync(followUpPrompt);
                 followUpPrompt = await ExecutePendingGitHubQueriesAsync(followUpPrompt, targetRepoPath);
+                followUpPrompt = await ExecutePendingWebQueriesAsync(followUpPrompt);
+                followUpPrompt = await ExecutePendingSlackQueriesAsync(followUpPrompt);
 
                 // If the model invoked a native tool (e.g. edit_file or remember) without providing any spoken reply yet,
                 // feed the execution confirmation back so she gives her final answer to the user.
@@ -2070,6 +2184,8 @@ namespace SlimeHelper
                     followUpPrompt = await ExecutePendingCalendarEventsAsync(followUpPrompt);
                     followUpPrompt = await ExecutePendingCalendarQueriesAsync(followUpPrompt);
                     followUpPrompt = await ExecutePendingGitHubQueriesAsync(followUpPrompt, targetRepoPath);
+                    followUpPrompt = await ExecutePendingWebQueriesAsync(followUpPrompt);
+                    followUpPrompt = await ExecutePendingSlackQueriesAsync(followUpPrompt);
 
                     if (string.IsNullOrEmpty(followUpPrompt) &&
                         agentResp.ToolCalls.Count > 0 &&
@@ -2357,6 +2473,124 @@ namespace SlimeHelper
             }
 
             return sb.ToString();
+        }
+
+        private async Task<string> ExecutePendingWebQueriesAsync(string followUpPrompt)
+        {
+            var queries = SlimeToolManager.TakePendingWebQueries();
+            if (queries.Count == 0) return followUpPrompt;
+
+            var sb = new System.Text.StringBuilder(followUpPrompt);
+            foreach (var q in queries)
+            {
+                if (string.Equals(q.Kind, "search", StringComparison.OrdinalIgnoreCase))
+                {
+                    string res = await SlimeToolManager.SearchWebAsync(q.QueryOrUrl);
+                    sb.AppendLine($"\n[WEB SEARCH RESULTS FOR \"{q.QueryOrUrl}\"]\n{res}");
+                }
+                else if (string.Equals(q.Kind, "fetch", StringComparison.OrdinalIgnoreCase))
+                {
+                    string content = await SlimeToolManager.FetchUrlContentAsync(q.QueryOrUrl);
+                    sb.AppendLine($"\n[FETCHED URL CONTENT ({q.QueryOrUrl})]\n{content}");
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        private async Task<string> ExecutePendingSlackQueriesAsync(string followUpPrompt)
+        {
+            var queries = SlimeToolManager.TakePendingSlackQueries();
+            if (queries.Count == 0) return followUpPrompt;
+
+            int maxHours = Math.Clamp(queries.Max(), 1, 336);
+            var sb = new System.Text.StringBuilder(followUpPrompt);
+            sb.AppendLine($"\n[SLACK UNANSWERED @MENTIONS & DMS (Last {maxHours}h)]");
+
+            string summary = await GetFormattedSlackUnansweredAsync(maxHours);
+            sb.AppendLine(summary);
+            return sb.ToString();
+        }
+
+        public string FormatSlackUnansweredWithWaitingBadges(IReadOnlyList<SlackUnansweredItem> items)
+        {
+            var waitingList = _brainManager.GetActiveWaitingOn();
+            return SlackService.FormatUnansweredSummary(
+                items,
+                waitingOnBadgeResolver: item =>
+                {
+                    var match = SlackWatcher.FindMatchingWaitingOn(item, waitingList);
+                    return match != null ? $"Waiting-On #{match.Id}: {match.WhoOrProject}" : null;
+                });
+        }
+
+        public async Task<string> GetFormattedSlackUnansweredAsync(int lookbackHours = 72)
+        {
+            var settings = LoadFullSettings();
+            string? token = SlackService.ResolveToken(settings.SlackToken);
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                return "⚠️ Ingen Slack-token är inlagd ännu. Kör `/slack token` (eller högerklicka på Slime -> Settings -> Slack Assistant -> Set Slack Token) och klistra in din `xoxp-...` (User Token) eller `xoxb-...` (Bot Token).";
+            }
+
+            _slackWatcher.SlackToken = settings.SlackToken;
+            var auth = await _slackWatcher.Service.TestConnectionAsync(token);
+            if (!auth.Ok)
+            {
+                return $"⚠️ Kunde inte ansluta till Slack API: {auth.Error}";
+            }
+
+            var items = await _slackWatcher.RefreshUnansweredAsync(lookbackHours, maxItems: 15);
+            return FormatSlackUnansweredWithWaitingBadges(items);
+        }
+
+        public void PromptAndSaveSlackToken()
+        {
+            var currentSettings = LoadFullSettings();
+            string token = SlimeInputDialog.Show(
+                "Slack Configuration",
+                "Enter your Slack User OAuth Token (xoxp-...) or Bot Token (xoxb-...):",
+                currentSettings.SlackToken);
+
+            if (!string.IsNullOrWhiteSpace(token) && token != "Enter your Key here!")
+            {
+                currentSettings.SlackToken = token.Trim();
+                SaveFullSettings(currentSettings);
+                _slackWatcher.Start(currentSettings.SlackToken);
+                ShowTempMessage("Slack token saved! Watching @mentions & DMs 💬", "IDLE", 4);
+                PlaySounds("Idle.wav");
+            }
+        }
+
+        private void OnSetSlackTokenClick(object sender, RoutedEventArgs e)
+        {
+            PromptAndSaveSlackToken();
+        }
+
+        private async void OnCheckSlackUnansweredClick(object sender, RoutedEventArgs e)
+        {
+            ShowTempMessage("Checking Slack for unanswered @mentions & DMs...", "THINKING", 3);
+            string summary = await GetFormattedSlackUnansweredAsync();
+            ShowTempMessage(summary, "NOTES", 10);
+            _chatWindow?.AddSystemMessage(summary);
+        }
+
+        private async void OnTestSlackConnectionClick(object sender, RoutedEventArgs e)
+        {
+            ShowTempMessage("Testing Slack connection...", "THINKING", 3);
+            var currentSettings = LoadFullSettings();
+            var auth = await _slackWatcher.Service.TestConnectionAsync(currentSettings.SlackToken);
+            if (auth.Ok)
+            {
+                string tokenKind = auth.IsBotToken ? "Bot Token" : "User Token";
+                ShowTempMessage($"Connected to Slack workspace '{auth.TeamName}' as @{auth.UserName} ({tokenKind})! 💬", "HURRAY", 5);
+                PlaySounds("Idle.wav");
+            }
+            else
+            {
+                ShowTempMessage($"Slack connection failed: {auth.Error}", "ERROR", 5);
+                PlaySounds("Warning.wav");
+            }
         }
 
         private async Task CheckCalendarAsync()

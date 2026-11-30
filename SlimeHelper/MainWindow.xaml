@@ -109,6 +109,29 @@
                         </MenuItem.Icon>
                     </MenuItem>
                 </MenuItem>
+
+                <Separator/>
+
+                <MenuItem Header="Slack Assistant">
+                    <MenuItem.Icon>
+                        <TextBlock Text="💬"/>
+                    </MenuItem.Icon>
+                    <MenuItem Header="Set Slack Token (xoxp / xoxb)..." Click="OnSetSlackTokenClick">
+                        <MenuItem.Icon>
+                            <TextBlock Text="🔑"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+                    <MenuItem Header="Check Unanswered @Mentions &amp; DMs" Click="OnCheckSlackUnansweredClick">
+                        <MenuItem.Icon>
+                            <TextBlock Text="📣"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+                    <MenuItem Header="Test Slack Connection" Click="OnTestSlackConnectionClick">
+                        <MenuItem.Icon>
+                            <TextBlock Text="⚡"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+                </MenuItem>
             </MenuItem>
 
             <Separator/>
