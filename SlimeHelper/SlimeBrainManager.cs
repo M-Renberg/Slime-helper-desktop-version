@@ -117,6 +117,7 @@ namespace SlimeHelper
             var oldReminders = LoadReminders();
             var oldWaiting = LoadWaitingOnItems();
             var oldScheduledTasks = LoadScheduledTasks();
+            string oldSkillsFolder = _skillsFolder;
 
             SetupPaths(vaultPath);
             InitializeBrain();
@@ -193,6 +194,31 @@ namespace SlimeHelper
                     }
                 }
                 SaveScheduledTasks(newTasks);
+            }
+
+            if (!string.IsNullOrWhiteSpace(oldSkillsFolder) &&
+                Directory.Exists(oldSkillsFolder) &&
+                !string.Equals(oldSkillsFolder, _skillsFolder, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    Directory.CreateDirectory(_skillsFolder);
+                    foreach (var file in Directory.GetFiles(oldSkillsFolder, "*.md", SearchOption.TopDirectoryOnly))
+                    {
+                        string dest = Path.Combine(_skillsFolder, Path.GetFileName(file));
+                        if (!File.Exists(dest)) File.Copy(file, dest);
+                    }
+                    foreach (var dir in Directory.GetDirectories(oldSkillsFolder))
+                    {
+                        string srcSkill = Path.Combine(dir, "SKILL.md");
+                        if (!File.Exists(srcSkill)) continue;
+                        string destDir = Path.Combine(_skillsFolder, Path.GetFileName(dir));
+                        Directory.CreateDirectory(destDir);
+                        string destSkill = Path.Combine(destDir, "SKILL.md");
+                        if (!File.Exists(destSkill)) File.Copy(srcSkill, destSkill);
+                    }
+                }
+                catch { }
             }
 
             LoadHistory();

@@ -52,6 +52,7 @@ namespace SlimeHelper
         private DispatcherTimer? _calendarTimer;
         private DateTime _lastReminderCheckAt = DateTime.MinValue;
         private DateTime _lastScheduledTaskCheckAt = DateTime.MinValue;
+        private string _activeRequestSource = "App";
 
         // GitHub Watcher
         private readonly GitHubWatcher _gitHubWatcher = new();
@@ -1035,7 +1036,7 @@ namespace SlimeHelper
                     $"Execute this scheduled task autonomously using your tools as needed and present a clear, concise result:\n\n" +
                     task.Prompt;
 
-                ProcessAiRequest(taskPrompt);
+                ProcessAiRequest(taskPrompt, requestedThread: task.ThreadId, source: "ScheduledTask");
             }
             catch { }
         }
@@ -1839,7 +1840,10 @@ namespace SlimeHelper
                             source: "Discord",
                             onCompleted: reply => tcs.TrySetResult(reply));
                     });
-                    return await tcs.Task;
+                    var completed = await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromMinutes(3)));
+                    return completed == tcs.Task
+                        ? await tcs.Task
+                        : "Slime timed out while processing your request on the desktop.";
                 },
                 onStatus: status =>
                 {
@@ -1858,6 +1862,7 @@ namespace SlimeHelper
         {
             isInteracting = true;
             _isAiBusy = true;
+            _activeRequestSource = string.IsNullOrWhiteSpace(source) ? "App" : source;
             _interactionTimer?.Stop();
             RecordMoodEvent("CHAT");
             string response = "";
@@ -1940,6 +1945,7 @@ namespace SlimeHelper
                         {
                             SpeechText.Text = $"I have no repo bound to {firstHashTag.ToLowerInvariant()}. Go to the repo's folder and run: slime bind {firstHashTag.TrimStart('#')}";
                             WriteCliResponse(cliRequestId, SpeechText.Text, true);
+                            onCompleted?.Invoke(SpeechText.Text);
                             TriggerTalkingForText(SpeechText.Text, "UNSURE");
                             ShowSlimeReaction("UNSURE", "");
                             StartInteractionTimer(8);
@@ -2370,6 +2376,7 @@ namespace SlimeHelper
             finally
             {
                 _isAiBusy = false;
+                _activeRequestSource = "App";
             }
 
             int displayTime = Math.Max(6, SpeechText.Text.Length / 20);
@@ -2482,6 +2489,10 @@ namespace SlimeHelper
 
         private bool ConfirmSensitiveAction(string title, string details, bool alwaysRequire = false)
         {
+            // Never block a remote Discord request on an interactive desktop MessageBox while the user is away
+            if (string.Equals(_activeRequestSource, "Discord", StringComparison.OrdinalIgnoreCase))
+                return false;
+
             if (!alwaysRequire && !LoadFullSettings().RequireApprovalForSensitiveActions)
                 return true;
 
@@ -2803,10 +2814,11 @@ namespace SlimeHelper
 
                 try
                 {
+                    string encodedCommand = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(req.Command));
                     var psi = new System.Diagnostics.ProcessStartInfo
                     {
                         FileName = "powershell.exe",
-                        Arguments = $"-NoProfile -NonInteractive -Command \"{req.Command.Replace("\"", "\\\"")}\"",
+                        Arguments = $"-NoProfile -NonInteractive -EncodedCommand {encodedCommand}",
                         WorkingDirectory = workDir,
                         RedirectStandardOutput = true,
                         RedirectStandardError = true,
@@ -2868,6 +2880,20 @@ namespace SlimeHelper
             sb.AppendLine("\n[MCP TOOL RESULTS]");
             foreach (var call in mcpCalls)
             {
+                string argPreview = call.Arguments.Count == 0
+                    ? "(no arguments)"
+                    : string.Join("\n", call.Arguments.Select(kv => $"  {kv.Key}: {kv.Value}"));
+                string confirmDetails =
+                    $"Slime wants to invoke external MCP tool `{call.Name}`:\n\n" +
+                    $"{argPreview}\n\n" +
+                    "Allow this MCP tool call?";
+
+                if (!ConfirmSensitiveAction("Slime wants to call an external MCP tool", confirmDetails))
+                {
+                    sb.AppendLine($"Tool `{call.Name}`: DECLINED BY USER (or blocked from remote Discord session). Do not retry unless asked.");
+                    continue;
+                }
+
                 string result = await _mcpClient.CallToolAsync(call.Name, call.Arguments);
                 sb.AppendLine($"Tool `{call.Name}`:\n{result}");
             }

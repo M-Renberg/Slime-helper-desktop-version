@@ -966,13 +966,24 @@ namespace SlimeHelper
                         {
                             if (!string.IsNullOrWhiteSpace(img.Base64Data))
                             {
+                                string mime = string.IsNullOrWhiteSpace(img.MimeType) ? "image/png" : img.MimeType;
+                                if (!mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    contentBlocks.Add(new JsonObject
+                                    {
+                                        ["type"] = "text",
+                                        ["text"] = $"[Attachment omitted: Claude does not support '{mime}' attachments.]"
+                                    });
+                                    continue;
+                                }
+
                                 contentBlocks.Add(new JsonObject
                                 {
                                     ["type"] = "image",
                                     ["source"] = new JsonObject
                                     {
                                         ["type"] = "base64",
-                                        ["media_type"] = string.IsNullOrWhiteSpace(img.MimeType) ? "image/png" : img.MimeType,
+                                        ["media_type"] = mime,
                                         ["data"] = img.Base64Data
                                     }
                                 });

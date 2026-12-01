@@ -25,6 +25,7 @@ namespace SlimeHelper
         private const int GatewayIntents = 512 | 4096 | 32768;
 
         private readonly HttpClient _httpClient;
+        private readonly SemaphoreSlim _sendLock = new(1, 1);
         private CancellationTokenSource? _cts;
         private Task? _loopTask;
         private string _botUserId = "";
@@ -312,10 +313,21 @@ namespace SlimeHelper
             await SendJsonAsync(ws, hb, ct);
         }
 
-        private static async Task SendJsonAsync(ClientWebSocket ws, JsonObject obj, CancellationToken ct)
+        private async Task SendJsonAsync(ClientWebSocket ws, JsonObject obj, CancellationToken ct)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(obj.ToJsonString());
-            await ws.SendAsync(bytes, WebSocketMessageType.Text, true, ct);
+            await _sendLock.WaitAsync(ct);
+            try
+            {
+                if (ws.State == WebSocketState.Open)
+                {
+                    await ws.SendAsync(bytes, WebSocketMessageType.Text, true, ct);
+                }
+            }
+            finally
+            {
+                _sendLock.Release();
+            }
         }
 
         private static async Task<string?> ReceiveTextMessageAsync(ClientWebSocket ws, CancellationToken ct)
@@ -336,6 +348,7 @@ namespace SlimeHelper
         {
             Stop();
             _httpClient.Dispose();
+            _sendLock.Dispose();
         }
     }
 }

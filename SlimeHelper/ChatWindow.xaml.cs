@@ -1465,6 +1465,13 @@ namespace SlimeHelper
             var voice = _mainWindow.VoiceService;
             if (!voice.IsRecording)
             {
+                var settings = _mainWindow.LoadFullSettings();
+                if (string.Equals(settings.SelectedProvider, "Claude", StringComparison.OrdinalIgnoreCase))
+                {
+                    AddSystemMessage("⚠️ Push-to-Talk voice messages require Gemini (Claude's API does not accept raw audio attachments). Switch provider to Gemini in Settings to use voice input.");
+                    return;
+                }
+
                 var (ok, err) = voice.StartRecording();
                 if (!ok)
                 {

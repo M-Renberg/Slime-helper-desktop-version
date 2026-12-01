@@ -176,7 +176,7 @@ namespace SlimeHelper
         }
 
         private static readonly Regex ForbiddenShellCommandRegex = new(
-            @"(?:^|[;&|]\s*)(?:git\s+push\b|format\s+[a-z]:|diskpart\b|bcdedit\b|shutdown\b|restart-computer\b|stop-computer\b|rm\s+-rf\s+[/~]|del\s+/[sqf]+\s+[a-z]:\\|remove-item\b[^\r\n]*-recurse[^\r\n]*[a-z]:\\(?:\s|$))",
+            @"(?:^|[;&|]\s*)(?:git(?:\.exe)?\b[^\r\n;&|]*\bpush\b|format\s+[a-z]:|diskpart\b|bcdedit\b|shutdown\b|restart-computer\b|stop-computer\b|rm\s+-rf\s+[/~]|del\s+/[sqf]+\s+[a-z]:\\|remove-item\b[^\r\n]*-recurse[^\r\n]*[a-z]:\\(?:\s|$))",
             RegexOptions.IgnoreCase);
 
         public static bool IsForbiddenShellCommand(string command, out string reason)

@@ -60,6 +60,12 @@ namespace SlimeHelper
                     };
 
                     _process = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start MCP server '{Config.Name}'.");
+                    _process.ErrorDataReceived += (_, e) =>
+                    {
+                        if (!string.IsNullOrEmpty(e.Data))
+                            Debug.WriteLine($"[MCP:{Config.Name} stderr] {e.Data}");
+                    };
+                    _process.BeginErrorReadLine();
 
                     var initParams = new JsonObject
                     {
