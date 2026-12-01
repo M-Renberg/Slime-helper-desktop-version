@@ -51,6 +51,7 @@ namespace SlimeHelper
         private readonly CalendarWatcher _calendarWatcher = new();
         private DispatcherTimer? _calendarTimer;
         private DateTime _lastReminderCheckAt = DateTime.MinValue;
+        private DateTime _lastScheduledTaskCheckAt = DateTime.MinValue;
 
         // GitHub Watcher
         private readonly GitHubWatcher _gitHubWatcher = new();
@@ -229,11 +230,16 @@ namespace SlimeHelper
         {
             InitializeComponent();
 
-            // Bekräftelsedialog innan Slime får köra bygge/test/lint i ett repo (visas på UI-tråden)
+            // Thread-safe Human-in-the-Loop confirmation dialog before Slime runs checks, commits, or sensitive actions
             SlimeToolManager.ConfirmRun = (title, message) =>
-                System.Windows.MessageBox.Show(this, message, title,
-                    System.Windows.MessageBoxButton.YesNo,
-                    System.Windows.MessageBoxImage.Question) == System.Windows.MessageBoxResult.Yes;
+            {
+                bool ShowPrompt() =>
+                    System.Windows.MessageBox.Show(this, message, title,
+                        System.Windows.MessageBoxButton.YesNo,
+                        System.Windows.MessageBoxImage.Question) == System.Windows.MessageBoxResult.Yes;
+
+                return Dispatcher.CheckAccess() ? ShowPrompt() : Dispatcher.Invoke(ShowPrompt);
+            };
 
             DependencyPropertyDescriptor
                 .FromProperty(TextBlock.TextProperty, typeof(TextBlock))
@@ -974,6 +980,7 @@ namespace SlimeHelper
         private void CheckStatus(object? sender, EventArgs e)
         {
             CheckDueReminders();
+            CheckDueScheduledTasks();
             RunStatusCheck();
         }
 
@@ -993,6 +1000,33 @@ namespace SlimeHelper
                     ShowTempMessage(msg, "NOTES", 7);
                     ReminderTriggered?.Invoke($"{r.Message} (scheduled for {r.DueAt:HH:mm})");
                 }
+            }
+            catch { }
+        }
+
+        private void CheckDueScheduledTasks()
+        {
+            if (_isAiBusy) return;
+            if ((DateTime.Now - _lastScheduledTaskCheckAt).TotalSeconds < 30) return;
+            _lastScheduledTaskCheckAt = DateTime.Now;
+
+            try
+            {
+                var due = _brainManager.PopDueScheduledTasks(maxToPop: 1);
+                if (due.Count == 0) return;
+
+                var task = due[0];
+                PlaySounds("Poke.wav");
+                TriggerImpact(1.5);
+                ShowTempMessage($"⏰ Running scheduled task: {task.Name}...", "NOTES", 5);
+                AiStatusChanged?.Invoke($"⏰ Running scheduled task \"{task.Name}\" ({task.Schedule})...");
+
+                string taskPrompt =
+                    $"[Scheduled Task: {task.Name} ({task.Schedule})]\n" +
+                    $"Execute this scheduled task autonomously using your tools as needed and present a clear, concise result:\n\n" +
+                    task.Prompt;
+
+                ProcessAiRequest(taskPrompt);
             }
             catch { }
         }
@@ -1534,6 +1568,9 @@ namespace SlimeHelper
         public (byte[]? PngBytes, int Width, int Height, string WindowLabel) CaptureLastActiveWindowPng() =>
             _activityWatcher.CaptureLastActiveWindowPng();
 
+        public (byte[]? PngBytes, int Width, int Height, string WindowLabel) CaptureScreenPng(bool fullScreen = false) =>
+            _activityWatcher.CaptureScreenPng(fullScreen);
+
         public async Task<string> BuildEndOfDayAndStandupReportAsync(string? activeThread = null)
         {
             var settings = LoadFullSettings();
@@ -2045,8 +2082,12 @@ namespace SlimeHelper
                 followUpPrompt = await ExecutePendingCalendarEventsAsync(followUpPrompt);
                 followUpPrompt = await ExecutePendingCalendarQueriesAsync(followUpPrompt);
                 followUpPrompt = await ExecutePendingGitHubQueriesAsync(followUpPrompt, targetRepoPath);
+                followUpPrompt = await ExecutePendingGitHubPrCommentsAsync(followUpPrompt, targetRepoPath);
                 followUpPrompt = await ExecutePendingWebQueriesAsync(followUpPrompt);
                 followUpPrompt = await ExecutePendingSlackQueriesAsync(followUpPrompt);
+                followUpPrompt = await ExecutePendingSlackSendsAsync(followUpPrompt);
+                followUpPrompt = await ExecutePendingShellCommandsAsync(followUpPrompt, targetRepoPath);
+                followUpPrompt = ExecutePendingScreenCaptures(followUpPrompt, out var pendingCapturedImages);
 
                 // If the model invoked a native tool (e.g. edit_file or remember) without providing any spoken reply yet,
                 // feed the execution confirmation back so she gives her final answer to the user.
@@ -2142,11 +2183,22 @@ namespace SlimeHelper
                             .Select(tc => new AiToolResult(tc.Id, tc.Name, fullToolFeedback))
                             .ToList();
                         conversationTurns.Add(AiConversationTurn.Tool(updatedResults));
+
+                        if (pendingCapturedImages.Count > 0)
+                        {
+                            conversationTurns.Add(AiConversationTurn.User(
+                                "Here is the requested screen capture for visual inspection:",
+                                pendingCapturedImages));
+                            pendingCapturedImages = [];
+                        }
                     }
                     else
                     {
                         conversationTurns.Add(AiConversationTurn.Assistant(cleanResponse));
-                        conversationTurns.Add(AiConversationTurn.User($"[Tool Results]\n{fullToolFeedback}"));
+                        conversationTurns.Add(AiConversationTurn.User(
+                            $"[Tool Results]\n{fullToolFeedback}",
+                            pendingCapturedImages.Count > 0 ? pendingCapturedImages : null));
+                        pendingCapturedImages = [];
                     }
 
                     streamBuffer.Clear();
@@ -2184,8 +2236,12 @@ namespace SlimeHelper
                     followUpPrompt = await ExecutePendingCalendarEventsAsync(followUpPrompt);
                     followUpPrompt = await ExecutePendingCalendarQueriesAsync(followUpPrompt);
                     followUpPrompt = await ExecutePendingGitHubQueriesAsync(followUpPrompt, targetRepoPath);
+                    followUpPrompt = await ExecutePendingGitHubPrCommentsAsync(followUpPrompt, targetRepoPath);
                     followUpPrompt = await ExecutePendingWebQueriesAsync(followUpPrompt);
                     followUpPrompt = await ExecutePendingSlackQueriesAsync(followUpPrompt);
+                    followUpPrompt = await ExecutePendingSlackSendsAsync(followUpPrompt);
+                    followUpPrompt = await ExecutePendingShellCommandsAsync(followUpPrompt, targetRepoPath);
+                    followUpPrompt = ExecutePendingScreenCaptures(followUpPrompt, out pendingCapturedImages);
 
                     if (string.IsNullOrEmpty(followUpPrompt) &&
                         agentResp.ToolCalls.Count > 0 &&
@@ -2345,6 +2401,21 @@ namespace SlimeHelper
             });
         }
 
+        private bool ConfirmSensitiveAction(string title, string details, bool alwaysRequire = false)
+        {
+            if (!alwaysRequire && !LoadFullSettings().RequireApprovalForSensitiveActions)
+                return true;
+
+            try
+            {
+                return SlimeToolManager.ConfirmRun?.Invoke(title, details) ?? false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private async Task<string> ExecutePendingCalendarEventsAsync(string followUpPrompt)
         {
             var requests = SlimeToolManager.TakePendingCalendarEvents();
@@ -2357,6 +2428,22 @@ namespace SlimeHelper
                 if (req.ParseError != null)
                 {
                     sb.AppendLine($"- FAILED ({req.Title}): {req.ParseError}");
+                    continue;
+                }
+
+                string actionVerb = req.IsDelete ? "DELETE" : (req.IsMove ? "MOVE/RESCHEDULE" : "CREATE");
+                string confirmDetails =
+                    $"Slime wants to {actionVerb} a Google Calendar event:\n\n" +
+                    $"Title: {req.Title}\n" +
+                    (req.IsDelete
+                        ? (req.OldStartHint.HasValue ? $"Date/Time hint: {req.OldStartHint.Value:yyyy-MM-dd HH:mm}\n" : "")
+                        : $"Start: {req.Start:yyyy-MM-dd HH:mm} ({req.DurationMinutes} min)\n") +
+                    (!string.IsNullOrWhiteSpace(req.Description) ? $"Description: {req.Description}\n" : "") +
+                    "\nAllow this calendar change?";
+
+                if (!ConfirmSensitiveAction("Slime wants to modify Google Calendar", confirmDetails))
+                {
+                    sb.AppendLine($"- DECLINED BY USER ({req.Title}): The user declined the calendar {actionVerb.ToLowerInvariant()} confirmation. Do not retry unless asked.");
                     continue;
                 }
 
@@ -2509,6 +2596,223 @@ namespace SlimeHelper
 
             string summary = await GetFormattedSlackUnansweredAsync(maxHours);
             sb.AppendLine(summary);
+            return sb.ToString();
+        }
+
+        private async Task<string> ExecutePendingSlackSendsAsync(string followUpPrompt)
+        {
+            var requests = SlimeToolManager.TakePendingSlackSends();
+            if (requests.Count == 0) return followUpPrompt;
+
+            var settings = LoadFullSettings();
+            var sb = new System.Text.StringBuilder(followUpPrompt);
+            sb.AppendLine("\n[SLACK SEND RESULTS]");
+
+            foreach (var req in requests)
+            {
+                string confirmDetails =
+                    $"Slime wants to send a Slack message:\n\n" +
+                    $"Channel: {req.Channel}\n" +
+                    (!string.IsNullOrWhiteSpace(req.ThreadTs) ? $"Thread TS: {req.ThreadTs}\n" : "") +
+                    $"\nMessage:\n{req.Text}\n\n" +
+                    "Send this message to Slack?";
+
+                if (!ConfirmSensitiveAction("Slime wants to send a Slack message", confirmDetails, alwaysRequire: true))
+                {
+                    sb.AppendLine($"- DECLINED BY USER ({req.Channel}): The user declined sending this Slack message. Do not retry unless asked.");
+                    continue;
+                }
+
+                var (ok, msg) = await _slackWatcher.Service.PostMessageAsync(req.Channel, req.Text, req.ThreadTs, settings.SlackToken);
+                sb.AppendLine(ok ? $"- SUCCESS: {msg}" : $"- FAILED: {msg}");
+            }
+
+            return sb.ToString();
+        }
+
+        private async Task<string> ExecutePendingGitHubPrCommentsAsync(string followUpPrompt, string? targetRepoPath)
+        {
+            var requests = SlimeToolManager.TakePendingGitHubPrComments();
+            if (requests.Count == 0) return followUpPrompt;
+
+            var settings = LoadFullSettings();
+            string? token = !string.IsNullOrWhiteSpace(settings.GitHubToken) ? settings.GitHubToken : null;
+            string repoDir = !string.IsNullOrWhiteSpace(targetRepoPath) && Directory.Exists(targetRepoPath)
+                ? targetRepoPath
+                : (!string.IsNullOrWhiteSpace(settings.ReposRootPath) && Directory.Exists(settings.ReposRootPath)
+                    ? settings.ReposRootPath
+                    : Directory.GetCurrentDirectory());
+
+            var repoInfo = GitHubService.GetRepoInfo(repoDir);
+            if (!repoInfo.HasValue)
+            {
+                foreach (var kv in _brainManager.GetBoundRepos())
+                {
+                    repoInfo = GitHubService.GetRepoInfo(kv.Value);
+                    if (repoInfo.HasValue) break;
+                }
+            }
+            var sb = new System.Text.StringBuilder(followUpPrompt);
+            sb.AppendLine("\n[GITHUB PR COMMENT RESULTS]");
+
+            if (repoInfo == null)
+            {
+                sb.AppendLine("- FAILED: Could not detect a GitHub repository for the active thread/workspace.");
+                return sb.ToString();
+            }
+
+            foreach (var req in requests)
+            {
+                string confirmDetails =
+                    $"Slime wants to post a comment on GitHub Pull Request {repoInfo.Value.owner}/{repoInfo.Value.repo}#{req.PrNumber}:\n\n" +
+                    $"{req.Body}\n\n" +
+                    "Post this PR comment to GitHub?";
+
+                if (!ConfirmSensitiveAction("Slime wants to comment on a GitHub PR", confirmDetails, alwaysRequire: true))
+                {
+                    sb.AppendLine($"- DECLINED BY USER (PR #{req.PrNumber}): The user declined posting this PR comment. Do not retry unless asked.");
+                    continue;
+                }
+
+                var (ok, msg) = await _gitHubWatcher.Service.CommentOnPullRequestAsync(
+                    repoInfo.Value.owner,
+                    repoInfo.Value.repo,
+                    req.PrNumber,
+                    req.Body,
+                    token);
+                sb.AppendLine(ok ? $"- SUCCESS: {msg}" : $"- FAILED: {msg}");
+            }
+
+            return sb.ToString();
+        }
+
+        private async Task<string> ExecutePendingShellCommandsAsync(string followUpPrompt, string? targetRepoPath)
+        {
+            var requests = SlimeToolManager.TakePendingShellCommands();
+            if (requests.Count == 0) return followUpPrompt;
+
+            var settings = LoadFullSettings();
+            string workDir = !string.IsNullOrWhiteSpace(targetRepoPath) && Directory.Exists(targetRepoPath)
+                ? targetRepoPath
+                : (!string.IsNullOrWhiteSpace(settings.ReposRootPath) && Directory.Exists(settings.ReposRootPath)
+                    ? settings.ReposRootPath
+                    : Directory.GetCurrentDirectory());
+
+            var sb = new System.Text.StringBuilder(followUpPrompt);
+            sb.AppendLine("\n[TERMINAL COMMAND RESULTS]");
+
+            foreach (var req in requests)
+            {
+                if (SlimeToolManager.IsForbiddenShellCommand(req.Command, out string blockReason))
+                {
+                    sb.AppendLine($"- BLOCKED: {blockReason}");
+                    continue;
+                }
+
+                string confirmDetails =
+                    $"Slime wants to run a local PowerShell command:\n\n" +
+                    $"Working directory:\n  {workDir}\n\n" +
+                    $"Command:\n  {req.Command}\n" +
+                    (!string.IsNullOrWhiteSpace(req.Reason) ? $"\nReason: {req.Reason}\n" : "") +
+                    "\nAllow Slime to run this command?";
+
+                if (!ConfirmSensitiveAction("Slime wants to run a terminal command", confirmDetails, alwaysRequire: true))
+                {
+                    sb.AppendLine($"- DECLINED BY USER: The user declined running `{req.Command}`. Do not retry unless asked.");
+                    continue;
+                }
+
+                try
+                {
+                    var psi = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "powershell.exe",
+                        Arguments = $"-NoProfile -NonInteractive -Command \"{req.Command.Replace("\"", "\\\"")}\"",
+                        WorkingDirectory = workDir,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+
+                    using var proc = System.Diagnostics.Process.Start(psi);
+                    if (proc == null)
+                    {
+                        sb.AppendLine($"- FAILED: Could not start PowerShell for `{req.Command}`.");
+                        continue;
+                    }
+
+                    var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+                    var stderrTask = proc.StandardError.ReadToEndAsync();
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+                    try
+                    {
+                        await proc.WaitForExitAsync(cts.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        try { proc.Kill(entireProcessTree: true); } catch { }
+                        sb.AppendLine($"- TIMED OUT (30s): `{req.Command}`");
+                        continue;
+                    }
+
+                    string stdout = (await stdoutTask).Trim();
+                    string stderr = (await stderrTask).Trim();
+                    string combined = string.IsNullOrEmpty(stderr)
+                        ? stdout
+                        : (string.IsNullOrEmpty(stdout) ? stderr : $"{stdout}\n[stderr]\n{stderr}");
+
+                    if (combined.Length > 8000)
+                    {
+                        combined = combined[..8000] + "\n... [output truncated]";
+                    }
+
+                    sb.AppendLine($"Command: `{req.Command}` (exit code {proc.ExitCode})");
+                    sb.AppendLine(string.IsNullOrWhiteSpace(combined) ? "(no output)" : combined);
+                }
+                catch (Exception ex)
+                {
+                    sb.AppendLine($"- FAILED (`{req.Command}`): {ex.Message}");
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        private string ExecutePendingScreenCaptures(string followUpPrompt, out List<AiImageAttachment> capturedImages)
+        {
+            capturedImages = [];
+            var requests = SlimeToolManager.TakePendingScreenCaptures();
+            if (requests.Count == 0) return followUpPrompt;
+
+            bool fullScreen = string.Equals(requests[0], "full_screen", StringComparison.OrdinalIgnoreCase);
+            var sb = new System.Text.StringBuilder(followUpPrompt);
+
+            try
+            {
+                var (pngBytes, width, height, label) = CaptureScreenPng(fullScreen);
+                if (pngBytes == null || pngBytes.Length == 0)
+                {
+                    sb.AppendLine("\n[SCREEN CAPTURE FAILED]\nCould not capture the screen or active window.");
+                    return sb.ToString();
+                }
+
+                string shortLabel = label.Length > 60 ? label[..57] + "..." : label;
+                string modeLabel = fullScreen ? "Full Screen" : "Active Window";
+                capturedImages.Add(new AiImageAttachment(
+                    "image/png",
+                    Convert.ToBase64String(pngBytes),
+                    $"{modeLabel}: {shortLabel} ({width}x{height})"));
+
+                sb.AppendLine($"\n[SCREEN CAPTURE ATTACHED]");
+                sb.AppendLine($"Captured {modeLabel}: \"{shortLabel}\" ({width}x{height}). The screenshot is attached in the next message; inspect it visually and answer the user's question.");
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine($"\n[SCREEN CAPTURE FAILED]\n{ex.Message}");
+            }
+
             return sb.ToString();
         }
 

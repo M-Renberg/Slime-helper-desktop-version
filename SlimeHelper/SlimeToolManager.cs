@@ -73,7 +73,7 @@ namespace SlimeHelper
 
         // Modellen härmar historikformatet ("System: ...", "Slime: ...") och hittar på egna turer.
         private static readonly Regex AppStatusLineRegex =
-            new(@"^[ \t]*\*\((?:utfört:|Jag |Bygger|⚠ Nothing was|(?:Scheduling|Moving|Cancelling) ""[^""]+"" in Google Calendar|(?=[^\r\n]*(?:📝|💻|🧠|🔒|❌|✏|📖|🔍|📂|🔨|🛠|📅|⏰|🐙|✅|🌐|⏳|📋|💬|this time))I(?: (?:saved|created|wrote|edited|tried|couldn't|linked|recalled|forgot|searched|found|set|committed|added|resolved)|'m (?:reading|searching|looking|running|not allowed|fetching|preparing|checking)))[^\r\n]*\)\*[ \t]*\r?$\n?", RegexOptions.Multiline);
+            new(@"^[ \t]*\*\((?:utfört:|Jag |Bygger|⚠ Nothing was|(?:Scheduling|Moving|Cancelling) ""[^""]+"" in Google Calendar|(?=[^\r\n]*(?:📝|💻|🧠|🔒|❌|✏|📖|🔍|📂|🔨|🛠|📅|⏰|🐙|✅|🌐|⏳|📋|💬|🖥️|this time))I(?: (?:saved|created|wrote|edited|tried|couldn't|linked|recalled|forgot|searched|found|set|scheduled|removed|committed|added|resolved)|'m (?:reading|searching|looking|running|not allowed|fetching|preparing|checking)))[^\r\n]*\)\*[ \t]*\r?$\n?", RegexOptions.Multiline);
 
         /// <summary>
         /// Tar bort appens statusrader ("*(I edited X ✏️)*" och de gamla svenska varianterna) ur en text.
@@ -106,10 +106,27 @@ namespace SlimeHelper
             string Kind, // "failure" or "prs"
             long? RunId = null);
 
+        public sealed record SlackSendRequest(
+            string Channel,
+            string Text,
+            string? ThreadTs = null);
+
+        public sealed record GitHubPrCommentRequest(
+            int PrNumber,
+            string Body);
+
+        public sealed record ShellCommandRequest(
+            string Command,
+            string? Reason = null);
+
         private static readonly List<CalendarEventRequest> PendingCalendarEvents = new();
         private static readonly List<int> PendingCalendarQueries = new();
         private static readonly List<GitHubQueryRequest> PendingGitHubQueries = new();
         private static readonly List<int> PendingSlackQueries = new();
+        private static readonly List<string> PendingScreenCaptures = new();
+        private static readonly List<SlackSendRequest> PendingSlackSends = new();
+        private static readonly List<GitHubPrCommentRequest> PendingGitHubPrComments = new();
+        private static readonly List<ShellCommandRequest> PendingShellCommands = new();
 
         public static string CurrentObsidianVaultPath { get; set; } = "";
         public static string CurrentReposRootPath { get; set; } = "";
@@ -117,6 +134,66 @@ namespace SlimeHelper
         public static Func<long?, string?>? GitHubFailureProvider { get; set; }
         public static Func<string?>? GitHubOpenPrsProvider { get; set; }
         public static Func<int, string?>? SlackUnansweredProvider { get; set; }
+
+        public static List<string> TakePendingScreenCaptures()
+        {
+            lock (PendingScreenCaptures)
+            {
+                var copy = PendingScreenCaptures.ToList();
+                PendingScreenCaptures.Clear();
+                return copy;
+            }
+        }
+
+        public static List<SlackSendRequest> TakePendingSlackSends()
+        {
+            lock (PendingSlackSends)
+            {
+                var copy = PendingSlackSends.ToList();
+                PendingSlackSends.Clear();
+                return copy;
+            }
+        }
+
+        public static List<GitHubPrCommentRequest> TakePendingGitHubPrComments()
+        {
+            lock (PendingGitHubPrComments)
+            {
+                var copy = PendingGitHubPrComments.ToList();
+                PendingGitHubPrComments.Clear();
+                return copy;
+            }
+        }
+
+        public static List<ShellCommandRequest> TakePendingShellCommands()
+        {
+            lock (PendingShellCommands)
+            {
+                var copy = PendingShellCommands.ToList();
+                PendingShellCommands.Clear();
+                return copy;
+            }
+        }
+
+        private static readonly Regex ForbiddenShellCommandRegex = new(
+            @"(?:^|[;&|]\s*)(?:git\s+push\b|format\s+[a-z]:|diskpart\b|bcdedit\b|shutdown\b|restart-computer\b|stop-computer\b|rm\s+-rf\s+[/~]|del\s+/[sqf]+\s+[a-z]:\\|remove-item\b[^\r\n]*-recurse[^\r\n]*[a-z]:\\(?:\s|$))",
+            RegexOptions.IgnoreCase);
+
+        public static bool IsForbiddenShellCommand(string command, out string reason)
+        {
+            reason = "";
+            if (string.IsNullOrWhiteSpace(command))
+            {
+                reason = "Command cannot be empty.";
+                return true;
+            }
+            if (ForbiddenShellCommandRegex.IsMatch(command))
+            {
+                reason = "This command matches a blocked destructive or forbidden operation (such as git push, disk format, or recursive root deletion).";
+                return true;
+            }
+            return false;
+        }
 
         public static List<int> TakePendingSlackQueries()
         {
@@ -630,9 +707,17 @@ namespace SlimeHelper
             sb.AppendLine("To set a persistent reminder or timer (e.g. '20m', '1h 30m', '14:30', 'tomorrow 09:00'):");
             sb.AppendLine("[REMIND_ME: 20m | Check if PR 874 passed]");
             sb.AppendLine("To list active reminders: [LIST_REMINDERS]");
+            sb.AppendLine("To schedule a recurring autonomous task or briefing (e.g. 'weekdays 08:30', 'daily 09:00', 'fridays 15:00', 'every 2h'):");
+            sb.AppendLine("[SCHEDULE_TASK: weekdays 08:30 | Morning Briefing | Check my calendar, open PRs, unanswered Slack messages, and today's daily note and give me a morning briefing]");
+            sb.AppendLine("To list scheduled tasks: [LIST_SCHEDULED_TASKS]");
+            sb.AppendLine("To delete a scheduled task by ID or keyword: [DELETE_SCHEDULED_TASK: id or keyword]");
+            sb.AppendLine("To visually inspect the user's active window or full screen on demand: [CAPTURE_SCREEN: active_window] or [CAPTURE_SCREEN: full_screen]");
             sb.AppendLine("To inspect the latest failed GitHub Actions CI run and its failure log: [GET_GH_FAILURE]");
             sb.AppendLine("To list open GitHub Pull Requests: [GET_OPEN_PRS]");
+            sb.AppendLine("To comment on a GitHub Pull Request (requires user approval): [COMMENT_GH_PR: 42 | Comment text]");
             sb.AppendLine("To check Slack for unanswered @mentions and unanswered Direct Messages (DMs): [GET_SLACK_UNANSWERED]");
+            sb.AppendLine("To send a Slack message or thread reply (requires user approval): [SEND_SLACK: C01234567 | Message text]");
+            sb.AppendLine("To run a local PowerShell command (requires user approval; git push & destructive commands blocked): [RUN_COMMAND: command | optional reason]");
             sb.AppendLine("To search the web for current information, docs, or answers: [SEARCH_WEB: search query]");
             sb.AppendLine("To read the content of a specific web URL or documentation page: [FETCH_URL: https://example.com/docs]");
             sb.AppendLine("To track something the user is waiting on from a person or project: [ADD_WAITING: Who or Project | What is being waited for]");
@@ -678,9 +763,16 @@ namespace SlimeHelper
             sb.AppendLine("To read upcoming Google Calendar events: [GET_CALENDAR: 14]");
             sb.AppendLine("To set a persistent reminder or timer: [REMIND_ME: 20m | message]");
             sb.AppendLine("To list active reminders: [LIST_REMINDERS]");
+            sb.AppendLine("To schedule a recurring autonomous task or briefing: [SCHEDULE_TASK: weekdays 08:30 | Morning Briefing | prompt]");
+            sb.AppendLine("To list scheduled tasks: [LIST_SCHEDULED_TASKS]");
+            sb.AppendLine("To delete a scheduled task: [DELETE_SCHEDULED_TASK: id or keyword]");
+            sb.AppendLine("To capture and visually inspect the user's active window or full screen: [CAPTURE_SCREEN: active_window]");
             sb.AppendLine("To fetch the latest failed GitHub Actions CI run and its failure log tail: [GET_GH_FAILURE]");
             sb.AppendLine("To list open GitHub Pull Requests: [GET_OPEN_PRS]");
+            sb.AppendLine("To comment on a GitHub Pull Request (requires user approval): [COMMENT_GH_PR: 42 | Comment text]");
             sb.AppendLine("To check Slack for unanswered @mentions and unanswered Direct Messages (DMs): [GET_SLACK_UNANSWERED]");
+            sb.AppendLine("To send a Slack message or thread reply (requires user approval): [SEND_SLACK: C01234567 | Message text]");
+            sb.AppendLine("To run a local PowerShell command (requires user approval; git push & destructive commands blocked): [RUN_COMMAND: command | optional reason]");
             sb.AppendLine("To search the web for current information, docs, or answers: [SEARCH_WEB: search query]");
             sb.AppendLine("To read the content of a specific web URL or documentation page: [FETCH_URL: https://example.com/docs]");
             sb.AppendLine("To track something the user is waiting on from a person or project: [ADD_WAITING: Who or Project | What is being waited for]");
@@ -960,6 +1052,164 @@ namespace SlimeHelper
                         localFollowUp += sbRem.ToString();
                     }
                     return "\n*(I'm looking at your active reminders... ⏰)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Recurring Scheduled Task Tool: SCHEDULE_TASK
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[SCHEDULE_TASK:\s*([^\]]+)\]",
+                m =>
+                {
+                    var parts = m.Groups[1].Value.Split('|', 3, StringSplitOptions.TrimEntries);
+                    string schedulePart = parts.Length >= 1 ? parts[0] : "";
+                    string namePart = parts.Length == 3 ? parts[1] : "";
+                    string promptPart = parts.Length == 3 ? parts[2] : (parts.Length == 2 ? parts[1] : "");
+
+                    if (string.IsNullOrWhiteSpace(schedulePart) || string.IsNullOrWhiteSpace(promptPart))
+                    {
+                        return "\n*(I couldn't schedule that task: use [SCHEDULE_TASK: schedule | name | prompt] ❌)*\n";
+                    }
+
+                    var (ok, msg, task) = brainManager.AddScheduledTask(schedulePart, promptPart, namePart, activeThread);
+                    if (ok && task != null)
+                    {
+                        ModificationCount++;
+                        string line = $"*(I scheduled \"{task.Name}\" ({task.Schedule}, next run {task.NextRunAt:yyyy-MM-dd HH:mm}) ⏰)*";
+                        AddActivity(line);
+                        return $"\n{line}\n";
+                    }
+                    return $"\n*(I couldn't schedule that task: {msg} ❌)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // List Scheduled Tasks Tool: LIST_SCHEDULED_TASKS
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[LIST_SCHEDULED_TASKS(?::\s*[^\]]*)?\]",
+                _ =>
+                {
+                    var tasks = brainManager.GetScheduledTasks();
+                    if (tasks.Count == 0)
+                    {
+                        localFollowUp += "\n[SCHEDULED TASKS]\nNo recurring scheduled tasks configured.\n";
+                    }
+                    else
+                    {
+                        var sbTasks = new System.Text.StringBuilder();
+                        sbTasks.AppendLine($"\n[SCHEDULED TASKS ({tasks.Count})]");
+                        foreach (var t in tasks)
+                        {
+                            string state = t.Enabled ? "enabled" : "disabled";
+                            sbTasks.AppendLine($"- [{t.Id}] \"{t.Name}\" ({t.Schedule}, {state}, next: {t.NextRunAt:yyyy-MM-dd HH:mm}, thread: {t.ThreadId}) -> {t.Prompt}");
+                        }
+                        localFollowUp += sbTasks.ToString();
+                    }
+                    return "\n*(I'm checking your scheduled tasks... ⏰)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Delete Scheduled Task Tool: DELETE_SCHEDULED_TASK
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[DELETE_SCHEDULED_TASK:\s*([^\]]+)\]",
+                m =>
+                {
+                    var (ok, msg) = brainManager.DeleteScheduledTask(m.Groups[1].Value.Trim());
+                    if (ok)
+                    {
+                        ModificationCount++;
+                        string line = $"*(I removed scheduled task: {msg} ⏰)*";
+                        AddActivity(line);
+                        return $"\n{line}\n";
+                    }
+                    return $"\n*(I couldn't delete that scheduled task: {msg} ❌)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // On-Demand Screen Capture Tool: CAPTURE_SCREEN
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[CAPTURE_SCREEN(?::\s*([^\]]*))?\]",
+                m =>
+                {
+                    string target = m.Groups[1].Success && !string.IsNullOrWhiteSpace(m.Groups[1].Value)
+                        ? m.Groups[1].Value.Trim().ToLowerInvariant()
+                        : "active_window";
+                    if (target != "full_screen") target = "active_window";
+                    lock (PendingScreenCaptures)
+                    {
+                        if (PendingScreenCaptures.Count == 0)
+                        {
+                            PendingScreenCaptures.Add(target);
+                        }
+                    }
+                    return "\n*(I'm looking at your screen... 🖥️)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Two-Way GitHub PR Comment Tool: COMMENT_GH_PR (executed with Human-in-the-Loop approval in MainWindow)
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[COMMENT_GH_PR:\s*([^\]]+)\]",
+                m =>
+                {
+                    var parts = m.Groups[1].Value.Split('|', 2, StringSplitOptions.TrimEntries);
+                    if (parts.Length < 2 || !int.TryParse(parts[0].TrimStart('#'), out int prNum) || prNum <= 0 || string.IsNullOrWhiteSpace(parts[1]))
+                    {
+                        return "\n*(I couldn't prepare that PR comment: use [COMMENT_GH_PR: pr_number | body] ❌)*\n";
+                    }
+                    string body = parts[1].Replace("\\n", "\n");
+                    lock (PendingGitHubPrComments)
+                    {
+                        PendingGitHubPrComments.Add(new GitHubPrCommentRequest(prNum, body));
+                    }
+                    return $"\n*(I'm preparing a comment on PR #{prNum} for your approval... 🐙)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Two-Way Slack Send Tool: SEND_SLACK (executed with Human-in-the-Loop approval in MainWindow)
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[SEND_SLACK:\s*([^\]]+)\]",
+                m =>
+                {
+                    var parts = m.Groups[1].Value.Split('|', 3, StringSplitOptions.TrimEntries);
+                    string channel = parts.Length >= 1 ? parts[0] : "";
+                    string? threadTs = parts.Length == 3 ? parts[1] : null;
+                    string text = parts.Length == 3 ? parts[2] : (parts.Length == 2 ? parts[1] : "");
+                    if (string.IsNullOrWhiteSpace(channel) || string.IsNullOrWhiteSpace(text))
+                    {
+                        return "\n*(I couldn't prepare that Slack message: use [SEND_SLACK: channel | message] ❌)*\n";
+                    }
+                    text = text.Replace("\\n", "\n");
+                    lock (PendingSlackSends)
+                    {
+                        PendingSlackSends.Add(new SlackSendRequest(channel, text, threadTs));
+                    }
+                    return $"\n*(I'm preparing a Slack message to {channel} for your approval... 💬)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Controlled Shell Command Tool: RUN_COMMAND (executed with Human-in-the-Loop approval in MainWindow)
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[RUN_COMMAND:\s*([^\]]+)\]",
+                m =>
+                {
+                    var parts = m.Groups[1].Value.Split('|', 2, StringSplitOptions.TrimEntries);
+                    string cmd = parts.Length >= 1 ? parts[0] : "";
+                    string? reason = parts.Length == 2 ? parts[1] : null;
+                    if (IsForbiddenShellCommand(cmd, out string blockReason))
+                    {
+                        localFollowUp += $"\n[RUN_COMMAND: BLOCKED]\n{blockReason}\n";
+                        return $"\n*(I'm not allowed to run that command: {blockReason} 🔒)*\n";
+                    }
+                    lock (PendingShellCommands)
+                    {
+                        PendingShellCommands.Add(new ShellCommandRequest(cmd, reason));
+                    }
+                    return $"\n*(I'm asking permission to run a terminal command... 💻)*\n";
                 },
                 RegexOptions.IgnoreCase);
 

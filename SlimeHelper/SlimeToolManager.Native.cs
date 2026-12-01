@@ -7,7 +7,7 @@ namespace SlimeHelper
         // --- Native Function Calling (Tool Declarations, Conversion & Execution) ---
 
         private static readonly Regex StreamingTagStripRegex = new(
-            @"\[(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|GET_GH_FAILURE|GET_OPEN_PRS|GET_SLACK_UNANSWERED|GET_SLACK_MENTIONS|SEARCH_WEB|FETCH_URL|ADD_WAITING|LIST_WAITING|RESOLVE_WAITING|MEETING_PREP|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
+            @"\[(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|SCHEDULE_TASK|LIST_SCHEDULED_TASKS|DELETE_SCHEDULED_TASK|CAPTURE_SCREEN|GET_GH_FAILURE|GET_OPEN_PRS|COMMENT_GH_PR|GET_SLACK_UNANSWERED|GET_SLACK_MENTIONS|SEND_SLACK|RUN_COMMAND|SEARCH_WEB|FETCH_URL|ADD_WAITING|LIST_WAITING|RESOLVE_WAITING|MEETING_PREP|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
             RegexOptions.IgnoreCase);
 
         /// <summary>
@@ -142,6 +142,41 @@ namespace SlimeHelper
                     []),
 
                 new(
+                    "schedule_task",
+                    "Schedule a recurring autonomous task or briefing (cron/heartbeat) that Slime runs automatically on schedule (e.g. a weekday morning briefing checking calendar, open PRs, Slack, and today's daily note).",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["schedule"] = new("string", "Recurring schedule: e.g. 'weekdays 08:30', 'daily 09:00', 'fridays 15:00', 'every 2h', or 5-field cron like '30 8 * * 1-5'."),
+                        ["prompt"] = new("string", "The exact instruction/prompt Slime should execute autonomously when the schedule fires."),
+                        ["name"] = new("string", "Optional short human-readable task name (e.g. 'Morning Briefing').")
+                    },
+                    ["schedule", "prompt"]),
+
+                new(
+                    "list_scheduled_tasks",
+                    "List all recurring scheduled tasks (crons/briefings) configured in SlimeBrain.",
+                    new Dictionary<string, AiToolParameter>(),
+                    []),
+
+                new(
+                    "delete_scheduled_task",
+                    "Delete a recurring scheduled task by its ID or name keyword.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["target"] = new("string", "Task ID or keyword matching the task name/prompt.")
+                    },
+                    ["target"]),
+
+                new(
+                    "capture_screen",
+                    "Capture a screenshot of the user's active external window or full desktop screen on demand so you can visually inspect errors, UI, or whatever is currently on screen.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["target"] = new("string", "What to capture: 'active_window' (default) or 'full_screen'.", ["active_window", "full_screen"])
+                    },
+                    []),
+
+                new(
                     "get_github_failure_logs",
                     "Fetch the latest failed GitHub Actions CI workflow run and its failure log tail to diagnose test or build errors.",
                     new Dictionary<string, AiToolParameter>
@@ -157,6 +192,16 @@ namespace SlimeHelper
                     []),
 
                 new(
+                    "comment_github_pr",
+                    "Post a comment on a GitHub Pull Request. Always prompts the user for explicit Human-in-the-Loop approval before posting.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["pr_number"] = new("string", "Pull Request number (e.g. '42')."),
+                        ["body"] = new("string", "The comment text to post on the Pull Request.")
+                    },
+                    ["pr_number", "body"]),
+
+                new(
                     "get_slack_unanswered",
                     "Check Slack for @mentions and Direct Messages (DMs) that the user has NOT replied to yet.",
                     new Dictionary<string, AiToolParameter>
@@ -164,6 +209,27 @@ namespace SlimeHelper
                         ["hours"] = new("string", "Lookback window in hours (1 to 336, default '72').")
                     },
                     []),
+
+                new(
+                    "send_slack_message",
+                    "Send a message or thread reply to a Slack channel or DM. Always prompts the user for explicit Human-in-the-Loop approval before sending.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["channel"] = new("string", "Target Slack channel ID (e.g. 'C01234567' or DM channel 'D01234567')."),
+                        ["text"] = new("string", "Message text to send."),
+                        ["thread_ts"] = new("string", "Optional parent message timestamp ('ts') to reply inside a thread.")
+                    },
+                    ["channel", "text"]),
+
+                new(
+                    "run_command",
+                    "Run a PowerShell command locally in the bound repository (or workspace). Always prompts the user for explicit Human-in-the-Loop approval before executing; destructive commands and git push are blocked.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["command"] = new("string", "The exact PowerShell command to run."),
+                        ["reason"] = new("string", "Brief explanation of why this command is needed.")
+                    },
+                    ["command"]),
 
                 new(
                     "search_web",
@@ -459,6 +525,35 @@ namespace SlimeHelper
                     case "list_reminders":
                         sb.AppendLine("[LIST_REMINDERS]");
                         break;
+                    case "schedule_task":
+                    case "add_scheduled_task":
+                    case "create_cron":
+                    {
+                        string schedule = Arg(call, "schedule", "cron", "when");
+                        string taskName = Arg(call, "name", "title");
+                        string taskPrompt = Arg(call, "prompt", "instruction", "task");
+                        sb.AppendLine($"[SCHEDULE_TASK: {schedule} | {taskName} | {taskPrompt}]");
+                        break;
+                    }
+                    case "list_scheduled_tasks":
+                    case "list_crons":
+                        sb.AppendLine("[LIST_SCHEDULED_TASKS]");
+                        break;
+                    case "delete_scheduled_task":
+                    case "remove_scheduled_task":
+                    case "delete_cron":
+                        sb.AppendLine($"[DELETE_SCHEDULED_TASK: {Arg(call, "target", "id", "name")}]");
+                        break;
+                    case "capture_screen":
+                    case "inspect_screen":
+                    case "take_screenshot":
+                    {
+                        string target = Arg(call, "target", "mode");
+                        sb.AppendLine(string.IsNullOrWhiteSpace(target)
+                            ? "[CAPTURE_SCREEN: active_window]"
+                            : $"[CAPTURE_SCREEN: {target}]");
+                        break;
+                    }
                     case "get_github_failure_logs":
                     case "get_gh_failure":
                     {
@@ -470,12 +565,43 @@ namespace SlimeHelper
                     case "list_open_prs":
                         sb.AppendLine("[GET_OPEN_PRS]");
                         break;
+                    case "comment_github_pr":
+                    case "comment_pr":
+                    {
+                        string prNum = Arg(call, "pr_number", "number", "pr").TrimStart('#');
+                        string prBody = Arg(call, "body", "comment", "text").Replace("\r", "").Replace("\n", "\\n");
+                        sb.AppendLine($"[COMMENT_GH_PR: {prNum} | {prBody}]");
+                        break;
+                    }
                     case "get_slack_unanswered":
                     case "get_slack_mentions":
                     case "check_slack":
                     {
                         string hours = Arg(call, "hours", "lookback_hours");
                         sb.AppendLine(string.IsNullOrWhiteSpace(hours) ? "[GET_SLACK_UNANSWERED]" : $"[GET_SLACK_UNANSWERED: {hours}]");
+                        break;
+                    }
+                    case "send_slack_message":
+                    case "send_slack":
+                    case "reply_slack":
+                    {
+                        string channel = Arg(call, "channel", "channel_id");
+                        string threadTs = Arg(call, "thread_ts", "ts");
+                        string msgText = Arg(call, "text", "message", "body").Replace("\r", "").Replace("\n", "\\n");
+                        sb.AppendLine(string.IsNullOrWhiteSpace(threadTs)
+                            ? $"[SEND_SLACK: {channel} | {msgText}]"
+                            : $"[SEND_SLACK: {channel} | {threadTs} | {msgText}]");
+                        break;
+                    }
+                    case "run_command":
+                    case "run_shell":
+                    case "execute_command":
+                    {
+                        string cmd = Arg(call, "command", "cmd").Replace("\r", " ").Replace("\n", " ");
+                        string reason = Arg(call, "reason", "description");
+                        sb.AppendLine(string.IsNullOrWhiteSpace(reason)
+                            ? $"[RUN_COMMAND: {cmd}]"
+                            : $"[RUN_COMMAND: {cmd} | {reason}]");
                         break;
                     }
                     case "search_web":

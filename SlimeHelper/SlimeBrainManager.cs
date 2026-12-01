@@ -29,6 +29,18 @@ namespace SlimeHelper
         public bool Resolved { get; set; } = false;
     }
 
+    public class SlimeScheduledTask
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+        public string Name { get; set; } = "";
+        public string Schedule { get; set; } = "";
+        public string Prompt { get; set; } = "";
+        public string ThreadId { get; set; } = "General";
+        public DateTimeOffset NextRunAt { get; set; }
+        public DateTimeOffset? LastRunAt { get; set; }
+        public bool Enabled { get; set; } = true;
+    }
+
     public class SlimeBrainManager
     {
         private string _brainRootPath = "";
@@ -42,6 +54,7 @@ namespace SlimeHelper
         private string _memoryBankPath = "";
         private string _remindersPath = "";
         private string _waitingOnPath = "";
+        private string _scheduledTasksPath = "";
 
         public const int MaxHistoryMessagesPerThread = 24;
 
@@ -97,6 +110,7 @@ namespace SlimeHelper
             var oldMemory = LoadMemory();
             var oldReminders = LoadReminders();
             var oldWaiting = LoadWaitingOnItems();
+            var oldScheduledTasks = LoadScheduledTasks();
 
             SetupPaths(vaultPath);
             InitializeBrain();
@@ -162,6 +176,19 @@ namespace SlimeHelper
                 SaveWaitingOnItems(newWaiting);
             }
 
+            if (oldScheduledTasks.Count > 0)
+            {
+                var newTasks = LoadScheduledTasks();
+                foreach (var t in oldScheduledTasks)
+                {
+                    if (!newTasks.Any(x => x.Id == t.Id))
+                    {
+                        newTasks.Add(t);
+                    }
+                }
+                SaveScheduledTasks(newTasks);
+            }
+
             LoadHistory();
         }
 
@@ -192,6 +219,7 @@ namespace SlimeHelper
             _memoryBankPath = Path.Combine(_memoryFolder, "memory_bank.json");
             _remindersPath = Path.Combine(_memoryFolder, "reminders.json");
             _waitingOnPath = Path.Combine(_memoryFolder, "waiting_on.json");
+            _scheduledTasksPath = Path.Combine(_memoryFolder, "scheduled_tasks.json");
         }
 
         private void InitializeBrain()
@@ -1220,6 +1248,288 @@ namespace SlimeHelper
 
             // Keep only unfired reminders on disk so file stays clean
             SaveReminders(all.Where(r => !r.Fired).ToList());
+            return due;
+        }
+
+        // --- PERSISTENT SCHEDULED TASKS (CRONS & BRIEFINGS) ---
+
+        public List<SlimeScheduledTask> LoadScheduledTasks()
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(_scheduledTasksPath) && File.Exists(_scheduledTasksPath))
+                {
+                    string json = File.ReadAllText(_scheduledTasksPath);
+                    return JsonSerializer.Deserialize<List<SlimeScheduledTask>>(json, ReadOptions) ?? new List<SlimeScheduledTask>();
+                }
+            }
+            catch { }
+            return new List<SlimeScheduledTask>();
+        }
+
+        public void SaveScheduledTasks(List<SlimeScheduledTask> tasks)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(_scheduledTasksPath))
+                {
+                    File.WriteAllText(_scheduledTasksPath, JsonSerializer.Serialize(tasks, JsonOptions));
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Parses recurring schedule expressions in English, Swedish, or basic 5-field cron syntax
+        /// and returns a normalized schedule string along with the next future occurrence.
+        /// </summary>
+        public static bool TryParseTaskSchedule(
+            string scheduleText,
+            out string normalizedSchedule,
+            out DateTimeOffset nextRunAt,
+            DateTimeOffset? nowOverride = null)
+        {
+            var now = nowOverride ?? DateTimeOffset.Now;
+            normalizedSchedule = "";
+            nextRunAt = now;
+            if (string.IsNullOrWhiteSpace(scheduleText)) return false;
+
+            string raw = scheduleText.Trim();
+            string lower = raw.ToLowerInvariant();
+
+            // 1. Interval schedules: "hourly", "every 30m", "every 2h", "varje 30 min", "var 2 timmar"
+            if (lower is "hourly" or "every hour" or "varje timme" or "var timme")
+            {
+                normalizedSchedule = "every 1h";
+                nextRunAt = now.AddHours(1);
+                return true;
+            }
+
+            var intervalMatch = Regex.Match(
+                lower,
+                @"^(?:every|varje|var)\s+(?<val>\d+)\s*(?<unit>h|hr|hrs|hour|hours|tim|timme|timmar|m|min|mins|minute|minutes|minut|minuter)$",
+                RegexOptions.IgnoreCase);
+            if (intervalMatch.Success && int.TryParse(intervalMatch.Groups["val"].Value, out int intervalVal) && intervalVal > 0)
+            {
+                string unit = intervalMatch.Groups["unit"].Value;
+                bool isHours = unit.StartsWith("h") || unit.StartsWith("tim");
+                int totalMinutes = isHours ? intervalVal * 60 : intervalVal;
+                if (totalMinutes < 5) totalMinutes = 5; // Guard against runaway spam
+                normalizedSchedule = isHours ? $"every {intervalVal}h" : $"every {totalMinutes}m";
+                nextRunAt = now.AddMinutes(totalMinutes);
+                return true;
+            }
+
+            // 2. Basic 5-field cron: "M H * * DOW" (e.g. "30 8 * * 1-5", "0 9 * * *", "0 15 * * 5")
+            var cronParts = raw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (cronParts.Length == 5 &&
+                int.TryParse(cronParts[0], out int cronMin) && cronMin is >= 0 and <= 59 &&
+                int.TryParse(cronParts[1], out int cronHour) && cronHour is >= 0 and <= 23 &&
+                cronParts[2] == "*" && cronParts[3] == "*")
+            {
+                string dow = cronParts[4];
+                if (dow == "*")
+                {
+                    normalizedSchedule = $"daily {cronHour:D2}:{cronMin:D2}";
+                    nextRunAt = NextOccurrenceForDays(now, cronHour, cronMin, AllDays);
+                    return true;
+                }
+                if (dow is "1-5" or "MON-FRI" or "mon-fri")
+                {
+                    normalizedSchedule = $"weekdays {cronHour:D2}:{cronMin:D2}";
+                    nextRunAt = NextOccurrenceForDays(now, cronHour, cronMin, WeekdayDays);
+                    return true;
+                }
+                if (dow is "0,6" or "6,0" or "6,7" or "SAT,SUN" or "sat,sun")
+                {
+                    normalizedSchedule = $"weekends {cronHour:D2}:{cronMin:D2}";
+                    nextRunAt = NextOccurrenceForDays(now, cronHour, cronMin, WeekendDays);
+                    return true;
+                }
+                if (int.TryParse(dow, out int dowNum) && dowNum is >= 0 and <= 7)
+                {
+                    DayOfWeek targetDay = (DayOfWeek)(dowNum % 7);
+                    normalizedSchedule = $"{targetDay.ToString().ToLowerInvariant()}s {cronHour:D2}:{cronMin:D2}";
+                    nextRunAt = NextOccurrenceForDays(now, cronHour, cronMin, [targetDay]);
+                    return true;
+                }
+            }
+
+            // 3. Natural language recurring schedules with HH:mm (or HH.mm)
+            var timeMatch = Regex.Match(lower, @"\b(?:kl\.?\s*|at\s+)?(?<h>\d{1,2})[:.](?<m>\d{2})\b");
+            if (!timeMatch.Success) return false;
+
+            if (!int.TryParse(timeMatch.Groups["h"].Value, out int hour) || hour is < 0 or > 23 ||
+                !int.TryParse(timeMatch.Groups["m"].Value, out int minute) || minute is < 0 or > 59)
+            {
+                return false;
+            }
+
+            if (Regex.IsMatch(lower, @"\b(weekdays?|vardag(ar)?|mån-fre|mon-fri)\b"))
+            {
+                normalizedSchedule = $"weekdays {hour:D2}:{minute:D2}";
+                nextRunAt = NextOccurrenceForDays(now, hour, minute, WeekdayDays);
+                return true;
+            }
+
+            if (Regex.IsMatch(lower, @"\b(weekends?|helg(er)?|lör-sön|sat-sun)\b"))
+            {
+                normalizedSchedule = $"weekends {hour:D2}:{minute:D2}";
+                nextRunAt = NextOccurrenceForDays(now, hour, minute, WeekendDays);
+                return true;
+            }
+
+            if (Regex.IsMatch(lower, @"\b(daily|every\s+day|dagligen|varje\s+dag)\b"))
+            {
+                normalizedSchedule = $"daily {hour:D2}:{minute:D2}";
+                nextRunAt = NextOccurrenceForDays(now, hour, minute, AllDays);
+                return true;
+            }
+
+            DayOfWeek? specificDay = ParseDayOfWeekToken(lower);
+            if (specificDay.HasValue)
+            {
+                normalizedSchedule = $"{specificDay.Value.ToString().ToLowerInvariant()}s {hour:D2}:{minute:D2}";
+                nextRunAt = NextOccurrenceForDays(now, hour, minute, [specificDay.Value]);
+                return true;
+            }
+
+            return false;
+        }
+
+        private static readonly DayOfWeek[] AllDays =
+        [
+            DayOfWeek.Sunday, DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday,
+            DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday
+        ];
+
+        private static readonly DayOfWeek[] WeekdayDays =
+        [
+            DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday
+        ];
+
+        private static readonly DayOfWeek[] WeekendDays =
+        [
+            DayOfWeek.Saturday, DayOfWeek.Sunday
+        ];
+
+        private static DayOfWeek? ParseDayOfWeekToken(string lower)
+        {
+            if (Regex.IsMatch(lower, @"\b(mondays?|måndag(ar)?)\b")) return DayOfWeek.Monday;
+            if (Regex.IsMatch(lower, @"\b(tuesdays?|tisdag(ar)?)\b")) return DayOfWeek.Tuesday;
+            if (Regex.IsMatch(lower, @"\b(wednesdays?|onsdag(ar)?)\b")) return DayOfWeek.Wednesday;
+            if (Regex.IsMatch(lower, @"\b(thursdays?|torsdag(ar)?)\b")) return DayOfWeek.Thursday;
+            if (Regex.IsMatch(lower, @"\b(fridays?|fredag(ar)?)\b")) return DayOfWeek.Friday;
+            if (Regex.IsMatch(lower, @"\b(saturdays?|lördag(ar)?)\b")) return DayOfWeek.Saturday;
+            if (Regex.IsMatch(lower, @"\b(sundays?|söndag(ar)?)\b")) return DayOfWeek.Sunday;
+            return null;
+        }
+
+        private static DateTimeOffset NextOccurrenceForDays(DateTimeOffset now, int hour, int minute, DayOfWeek[] allowedDays)
+        {
+            for (int dayOffset = 0; dayOffset <= 7; dayOffset++)
+            {
+                var date = now.Date.AddDays(dayOffset);
+                if (!allowedDays.Contains(date.DayOfWeek)) continue;
+
+                var candidate = new DateTimeOffset(date.Year, date.Month, date.Day, hour, minute, 0, now.Offset);
+                if (candidate > now)
+                {
+                    return candidate;
+                }
+            }
+
+            return now.AddDays(1);
+        }
+
+        public (bool Success, string Message, SlimeScheduledTask? Task) AddScheduledTask(
+            string scheduleText,
+            string prompt,
+            string? name = null,
+            string threadId = "General",
+            DateTimeOffset? nowOverride = null)
+        {
+            if (string.IsNullOrWhiteSpace(prompt))
+                return (false, "Scheduled task prompt cannot be empty.", null);
+
+            if (!TryParseTaskSchedule(scheduleText, out string normalized, out var nextRunAt, nowOverride))
+                return (false, $"Could not parse schedule '{scheduleText}'. Use e.g. 'weekdays 08:30', 'daily 09:00', 'fridays 15:00', 'every 2h', or '30 8 * * 1-5'.", null);
+
+            string cleanPrompt = prompt.Trim();
+            string cleanName = string.IsNullOrWhiteSpace(name)
+                ? (cleanPrompt.Length > 40 ? cleanPrompt[..37].TrimEnd() + "..." : cleanPrompt)
+                : name.Trim();
+
+            var tasks = LoadScheduledTasks();
+            var task = new SlimeScheduledTask
+            {
+                Id = Guid.NewGuid().ToString("N")[..8],
+                Name = cleanName,
+                Schedule = normalized,
+                Prompt = cleanPrompt,
+                ThreadId = string.IsNullOrWhiteSpace(threadId) ? "General" : threadId,
+                NextRunAt = nextRunAt,
+                Enabled = true
+            };
+
+            tasks.Add(task);
+            SaveScheduledTasks(tasks);
+            return (true, $"Scheduled '{task.Name}' ({task.Schedule}, next run {task.NextRunAt:yyyy-MM-dd HH:mm}).", task);
+        }
+
+        public List<SlimeScheduledTask> GetScheduledTasks()
+        {
+            return LoadScheduledTasks()
+                .OrderBy(t => t.NextRunAt)
+                .ToList();
+        }
+
+        public (bool Success, string Message) DeleteScheduledTask(string target)
+        {
+            if (string.IsNullOrWhiteSpace(target))
+                return (false, "Specify a scheduled task ID or name keyword to delete.");
+
+            string needle = target.Trim();
+            var tasks = LoadScheduledTasks();
+            var match = tasks.FirstOrDefault(t => string.Equals(t.Id, needle, StringComparison.OrdinalIgnoreCase))
+                        ?? tasks.FirstOrDefault(t =>
+                            t.Name.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                            t.Prompt.Contains(needle, StringComparison.OrdinalIgnoreCase));
+
+            if (match == null)
+                return (false, $"No scheduled task matched '{needle}'.");
+
+            tasks.Remove(match);
+            SaveScheduledTasks(tasks);
+            return (true, $"Deleted scheduled task '{match.Name}' ({match.Id}).");
+        }
+
+        public List<SlimeScheduledTask> PopDueScheduledTasks(DateTimeOffset? nowOverride = null, int maxToPop = 1)
+        {
+            var now = nowOverride ?? DateTimeOffset.Now;
+            var all = LoadScheduledTasks();
+            var due = all
+                .Where(t => t.Enabled && t.NextRunAt <= now)
+                .OrderBy(t => t.NextRunAt)
+                .Take(Math.Max(1, maxToPop))
+                .ToList();
+
+            if (due.Count == 0) return [];
+
+            foreach (var task in due)
+            {
+                task.LastRunAt = now;
+                if (TryParseTaskSchedule(task.Schedule, out _, out var nextRun, now))
+                {
+                    task.NextRunAt = nextRun;
+                }
+                else
+                {
+                    task.Enabled = false;
+                }
+            }
+
+            SaveScheduledTasks(all);
             return due;
         }
 

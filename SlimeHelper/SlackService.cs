@@ -143,6 +143,67 @@ namespace SlimeHelper
         }
 
         /// <summary>
+        /// Posts a message (or thread reply when <paramref name="threadTs"/> is provided) to a Slack channel
+        /// via https://slack.com/api/chat.postMessage.
+        /// </summary>
+        public async Task<(bool Ok, string Message)> PostMessageAsync(
+            string channel,
+            string text,
+            string? threadTs = null,
+            string? token = null)
+        {
+            string? resolved = ResolveToken(token);
+            if (string.IsNullOrWhiteSpace(resolved))
+                return (false, "No Slack token configured.");
+
+            if (string.IsNullOrWhiteSpace(channel))
+                return (false, "Channel ID or name is required.");
+
+            if (string.IsNullOrWhiteSpace(text))
+                return (false, "Message text cannot be empty.");
+
+            try
+            {
+                var payload = new Dictionary<string, object>
+                {
+                    ["channel"] = channel.Trim(),
+                    ["text"] = text.Trim()
+                };
+                if (!string.IsNullOrWhiteSpace(threadTs))
+                {
+                    payload["thread_ts"] = threadTs.Trim();
+                }
+
+                using var request = new HttpRequestMessage(HttpMethod.Post, "https://slack.com/api/chat.postMessage");
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", resolved);
+                request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+
+                using var response = await _httpClient.SendAsync(request);
+                string body = await response.Content.ReadAsStringAsync();
+                if (!response.IsSuccessStatusCode)
+                {
+                    return (false, $"Slack HTTP {(int)response.StatusCode}: {body}");
+                }
+
+                using var doc = JsonDocument.Parse(body);
+                var root = doc.RootElement;
+                bool ok = root.TryGetProperty("ok", out var okProp) && okProp.GetBoolean();
+                if (!ok)
+                {
+                    string err = root.TryGetProperty("error", out var errProp) ? (errProp.GetString() ?? "unknown_error") : "unknown_error";
+                    return (false, $"Slack API error: {err}");
+                }
+
+                string ts = root.TryGetProperty("ts", out var tsProp) ? (tsProp.GetString() ?? "") : "";
+                return (true, $"Sent Slack message to {channel.Trim()}" + (!string.IsNullOrEmpty(ts) ? $" (ts: {ts})" : "") + ".");
+            }
+            catch (Exception ex)
+            {
+                return (false, $"Slack send failed: {ex.Message}");
+            }
+        }
+
+        /// <summary>
         /// Finds all @mentions and Direct Messages from the last <paramref name="lookbackHours"/> hours
         /// that the authenticated user has NOT replied to (or marked with an acknowledgment reaction).
         /// Works with both User Tokens (xoxp-...) and Bot Tokens (xoxb-...).

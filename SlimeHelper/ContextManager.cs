@@ -20,6 +20,7 @@ namespace SlimeHelper
         public string ResponseLanguage { get; set; } = "Auto";
         public bool AutoStartWithWindows { get; set; } = false;
         public bool AllowDesktopRoaming { get; set; } = true;
+        public bool RequireApprovalForSensitiveActions { get; set; } = true;
 
         public static string GetPrimarySettingsPath()
         {

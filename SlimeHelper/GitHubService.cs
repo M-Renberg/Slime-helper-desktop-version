@@ -436,6 +436,54 @@ namespace SlimeHelper
             }
         }
 
+        /// <summary>
+        /// Posts a conversation comment on a GitHub Pull Request (via the Issues Comments REST endpoint).
+        /// </summary>
+        public async Task<(bool Ok, string Message)> CommentOnPullRequestAsync(
+            string owner,
+            string repo,
+            int prNumber,
+            string body,
+            string? token = null)
+        {
+            string resolvedToken = ResolveToken(token);
+            if (string.IsNullOrWhiteSpace(resolvedToken))
+                return (false, "No GitHub token configured or detected.");
+
+            if (prNumber <= 0)
+                return (false, "Pull Request number must be a positive integer.");
+
+            if (string.IsNullOrWhiteSpace(body))
+                return (false, "Comment body cannot be empty.");
+
+            try
+            {
+                string url = $"repos/{owner}/{repo}/issues/{prNumber}/comments";
+                using var request = new HttpRequestMessage(HttpMethod.Post, url);
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", resolvedToken);
+                request.Content = new StringContent(
+                    JsonSerializer.Serialize(new { body = body.Trim() }),
+                    Encoding.UTF8,
+                    "application/json");
+
+                using var response = await _httpClient.SendAsync(request);
+                UpdateRateLimitHeaders(response.Headers);
+
+                if (response.IsSuccessStatusCode)
+                {
+                    return (true, $"Posted comment on {owner}/{repo}#{prNumber}.");
+                }
+
+                string errBody = await response.Content.ReadAsStringAsync();
+                if (errBody.Length > 300) errBody = errBody[..300] + "...";
+                return (false, $"GitHub API returned {(int)response.StatusCode} {response.ReasonPhrase}: {errBody}");
+            }
+            catch (Exception ex)
+            {
+                return (false, $"GitHub comment failed: {ex.Message}");
+            }
+        }
+
         public async Task<List<GitHubWorkflowRun>> GetLatestRunsAsync(string owner, string repo, string? branch = null, int limit = 5, string? token = null)
         {
             string resolvedToken = ResolveToken(token);

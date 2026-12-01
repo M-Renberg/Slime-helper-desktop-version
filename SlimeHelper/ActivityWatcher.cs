@@ -500,7 +500,13 @@ namespace SlimeHelper
         /// Refreshes the foreground window check right before capturing, then captures the last active
         /// external window (or the primary screen in physical pixels if no external window bounds are available) as PNG bytes.
         /// </summary>
-        public (byte[]? PngBytes, int Width, int Height, string WindowLabel) CaptureLastActiveWindowPng()
+        public (byte[]? PngBytes, int Width, int Height, string WindowLabel) CaptureLastActiveWindowPng() =>
+            CaptureScreenPng(fullScreen: false);
+
+        /// <summary>
+        /// Captures either the last active external window or the full primary screen in physical pixels as PNG bytes.
+        /// </summary>
+        public (byte[]? PngBytes, int Width, int Height, string WindowLabel) CaptureScreenPng(bool fullScreen = false)
         {
             CheckForegroundWindowContext();
 
@@ -512,7 +518,8 @@ namespace SlimeHelper
             int height = physScreenH > 0 ? physScreenH : (int)System.Windows.SystemParameters.PrimaryScreenHeight;
             string label = "Desktop Screen";
 
-            if (LastExternalWindowHandle != IntPtr.Zero &&
+            if (!fullScreen &&
+                LastExternalWindowHandle != IntPtr.Zero &&
                 !IsIconic(LastExternalWindowHandle) &&
                 GetWindowRect(LastExternalWindowHandle, out var rect))
             {
