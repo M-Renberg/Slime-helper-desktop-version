@@ -411,6 +411,7 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
                         <!-- Text input -->
@@ -471,9 +472,22 @@
                                 Click="AttachImageButton_Click"
                                 ToolTip="Attach image from clipboard or file (Ctrl+V also works)"/>
 
+                        <!-- Push-to-Talk Voice Button -->
+                        <Button x:Name="PushToTalkButton"
+                                Grid.Column="3"
+                                Width="38"
+                                Height="38"
+                                Margin="6,0,0,0"
+                                Style="{StaticResource WindowBtnStyle}"
+                                Background="#262A3E"
+                                Content="🎙️"
+                                FontSize="14"
+                                Click="PushToTalkButton_Click"
+                                ToolTip="Push-to-Talk: click to start/stop voice recording"/>
+
                         <!-- Send Button -->
                         <Button x:Name="SendButton"
-                                Grid.Column="3"
+                                Grid.Column="4"
                                 Width="44"
                                 Height="38"
                                 Margin="6,0,0,0"

@@ -69,18 +69,20 @@ Den här filen sammanfattar nästa steg för att utveckla Slime till en ännu st
 
 ---
 
-## Fas 4 – Närvaro Överallt
+## Fas 4 – Närvaro Överallt ✅
 
-### 4.1 Mobilkanal (Telegram- eller Discord-brygga)
-- **Mål:** Kunna chatta med sin lokala Slime från mobilen när man är borta från datorn.
-- **Funktioner:**
-  - Lättviktig bot-adapter kopplad till samma `ProcessAiRequest`-motor och säkerhetsregler (allowlist på eget användar-ID).
+### 4.1 Mobilkanal (Discord-brygga) ✅
+- **Mål:** Kunna chatta med sin lokala Slime från Discord (mobil eller desktop) när man är borta från datorn.
+- **Implementerat:**
+  - `DiscordBridgeService.cs`: Beroendefri Discord Gateway v10 (`ClientWebSocket` + REST) med heartbeat, automatisk återanslutning, delning av långa svar (>1 900 tecken) och strikt allowlist på eget användar-ID (`DiscordAllowedUserId`).
+  - Stöder både DM och `@mention` i servrar, kopplat direkt till `MainWindow.ProcessAiRequest`.
+  - Inställningar i `SlimeSettings`: `DiscordBridgeEnabled`, `DiscordBotToken` (eller `DISCORD_BOT_TOKEN` env var), `DiscordAllowedUserId`.
 
-### 4.2 Röststöd (Push-to-Talk & TTS)
+### 4.2 Röststöd (Push-to-Talk & TTS) ✅
 - **Mål:** Utnyttja Slimes unika styrka som levande skrivbordskompis.
-- **Funktioner:**
-  - Global Push-to-Talk-snabbknapp för tal-till-text.
-  - Valfri text-till-tal (TTS) synkad med Slimes prat-animationer.
+- **Implementerat:**
+  - `VoiceService.cs`: Beroendefri mikrofoninspelning via Win32 `winmm.dll` (WAV) + inbyggd Windows SAPI Text-to-Speech (`SAPI.SpVoice`, styrs via `VoiceTtsEnabled` i `SlimeSettings`).
+  - Ny **🎙️ Push-to-Talk**-knapp i `ChatWindow.xaml` som spelar in och skickar röstmeddelandet direkt till Slime.
 
 ---
 

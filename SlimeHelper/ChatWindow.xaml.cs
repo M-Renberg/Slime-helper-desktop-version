@@ -1460,6 +1460,47 @@ namespace SlimeHelper
             SnapActiveWindowToAttachment();
         }
 
+        private void PushToTalkButton_Click(object sender, RoutedEventArgs e)
+        {
+            var voice = _mainWindow.VoiceService;
+            if (!voice.IsRecording)
+            {
+                var (ok, err) = voice.StartRecording();
+                if (!ok)
+                {
+                    AddSystemMessage($"⚠️ Could not start microphone recording: {err}");
+                    return;
+                }
+
+                PushToTalkButton.Content = "⏹️";
+                PushToTalkButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#C62828"));
+                AddSystemMessage("🎙️ Recording voice message... Click ⏹️ when done.");
+            }
+            else
+            {
+                var (wavBytes, err) = voice.StopRecordingAndGetWavBytes();
+                PushToTalkButton.Content = "🎙️";
+                PushToTalkButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#262A3E"));
+
+                if (wavBytes == null || wavBytes.Length == 0)
+                {
+                    AddSystemMessage($"⚠️ Voice recording cancelled: {err}");
+                    return;
+                }
+
+                var audioAttachment = new AiImageAttachment(
+                    "audio/wav",
+                    Convert.ToBase64String(wavBytes),
+                    $"Voice Message ({wavBytes.Length / 1024} KB)");
+
+                AddSystemMessage("🎙️ Sending voice message to Slime...");
+                _mainWindow.ProcessAiRequest(
+                    "Listen to my attached voice message and respond to it naturally.",
+                    requestedThread: CurrentThread,
+                    images: [audioAttachment]);
+            }
+        }
+
         private void SnapActiveWindowToAttachment()
         {
             try

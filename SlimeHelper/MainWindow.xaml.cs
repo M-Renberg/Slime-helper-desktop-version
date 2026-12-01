@@ -63,6 +63,8 @@ namespace SlimeHelper
         // Slack Watcher
         private readonly SlackWatcher _slackWatcher = new();
         private readonly McpClientService _mcpClient = new();
+        private readonly DiscordBridgeService _discordBridge = new();
+        public VoiceService VoiceService { get; } = new();
         public SlackWatcher SlackWatcher => _slackWatcher;
 
         //new
@@ -232,7 +234,12 @@ namespace SlimeHelper
             InitializeComponent();
 
             // Thread-safe Human-in-the-Loop confirmation dialog before Slime runs checks, commits, or sensitive actions
-            Closed += (_, _) => _mcpClient.Dispose();
+            Closed += (_, _) =>
+            {
+                _mcpClient.Dispose();
+                _discordBridge.Dispose();
+                VoiceService.Dispose();
+            };
             SlimeToolManager.ConfirmRun = (title, message) =>
             {
                 bool ShowPrompt() =>
@@ -1795,9 +1802,59 @@ namespace SlimeHelper
             {
                 System.Diagnostics.Debug.WriteLine($"Startup alerts check error: {ex.Message}");
             }
+
+            StartDiscordBridgeIfConfigured();
         }
 
-        public async void ProcessAiRequest(string prompt, string? cliRequestId = null, string? workingDir = null, string? requestedThread = null, string source = "App", IReadOnlyList<AiImageAttachment>? images = null)
+        public void StartDiscordBridgeIfConfigured()
+        {
+            var settings = LoadFullSettings();
+            if (!settings.DiscordBridgeEnabled)
+            {
+                _discordBridge.Stop();
+                return;
+            }
+
+            string? token = DiscordBridgeService.ResolveToken(settings.DiscordBotToken);
+            if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(settings.DiscordAllowedUserId))
+            {
+                return;
+            }
+
+            _discordBridge.Start(
+                token,
+                settings.DiscordAllowedUserId,
+                onAuthorizedMessageAsync: async (channelId, messageText) =>
+                {
+                    var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (_isAiBusy)
+                        {
+                            tcs.TrySetResult("Slime is currently busy with another task on your desktop. Try again in a moment!");
+                            return;
+                        }
+                        ProcessAiRequest(
+                            messageText,
+                            source: "Discord",
+                            onCompleted: reply => tcs.TrySetResult(reply));
+                    });
+                    return await tcs.Task;
+                },
+                onStatus: status =>
+                {
+                    Dispatcher.InvokeAsync(() => _chatWindow?.AddSystemMessage($"🤖 {status}"));
+                });
+        }
+
+        public async void ProcessAiRequest(
+            string prompt,
+            string? cliRequestId = null,
+            string? workingDir = null,
+            string? requestedThread = null,
+            string source = "App",
+            IReadOnlyList<AiImageAttachment>? images = null,
+            Action<string>? onCompleted = null)
         {
             isInteracting = true;
             _isAiBusy = true;
@@ -2291,6 +2348,11 @@ namespace SlimeHelper
                 }
                 AiResponseReceived?.Invoke(activeThread, cleanResponse);
                 WriteCliResponse(cliRequestId, cliText);
+                onCompleted?.Invoke(cleanResponse);
+                if (settings.VoiceTtsEnabled && !string.IsNullOrWhiteSpace(cleanResponse))
+                {
+                    VoiceService.SpeakAsync(cleanResponse);
+                }
                 ShowSlimeReaction("IDLE", "");
                 PlaySounds("Idle.wav");
             }
@@ -2300,6 +2362,7 @@ namespace SlimeHelper
                 SpeechBubble.Visibility = IsChatOpen ? Visibility.Collapsed : Visibility.Visible;
                 AiErrorOccurred?.Invoke(ex.Message);
                 WriteCliResponse(cliRequestId, SpeechText.Text, true);
+                onCompleted?.Invoke(SpeechText.Text);
                 TriggerTalkingForText(SpeechText.Text, "ERROR");
                 ShowSlimeReaction("ERROR", "");
                 SpeechText.Foreground = Brushes.Red;

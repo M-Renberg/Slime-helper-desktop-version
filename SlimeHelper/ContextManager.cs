@@ -29,6 +29,10 @@ namespace SlimeHelper
         public bool AutoStartWithWindows { get; set; } = false;
         public bool AllowDesktopRoaming { get; set; } = true;
         public bool RequireApprovalForSensitiveActions { get; set; } = true;
+        public bool DiscordBridgeEnabled { get; set; } = false;
+        public string DiscordBotToken { get; set; } = "";
+        public string DiscordAllowedUserId { get; set; } = "";
+        public bool VoiceTtsEnabled { get; set; } = false;
         public List<McpServerConfig> McpServers { get; set; } = new();
 
         public static string GetPrimarySettingsPath()
