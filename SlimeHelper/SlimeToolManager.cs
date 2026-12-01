@@ -1213,6 +1213,65 @@ namespace SlimeHelper
                 },
                 RegexOptions.IgnoreCase);
 
+            // On-Demand Markdown Skills: LIST_SKILLS, LOAD_SKILL, SAVE_SKILL
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[LIST_SKILLS(?::\s*[^\]]*)?\]",
+                _ =>
+                {
+                    var skills = brainManager.ListSkills();
+                    if (skills.Count == 0)
+                    {
+                        localFollowUp += "\n[SKILLS]\nNo custom skills saved in SlimeBrain/skills/ yet.\n";
+                    }
+                    else
+                    {
+                        var sbSkills = new System.Text.StringBuilder();
+                        sbSkills.AppendLine($"\n[SKILLS ({skills.Count})]");
+                        foreach (var s in skills)
+                        {
+                            sbSkills.AppendLine($"- {s.Name}: {s.Description}");
+                        }
+                        localFollowUp += sbSkills.ToString();
+                    }
+                    return "\n*(I'm checking my skills catalog... 📚)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[LOAD_SKILL:\s*([^\]]+)\]",
+                m =>
+                {
+                    var (found, skillName, content) = brainManager.LoadSkill(m.Groups[1].Value.Trim());
+                    localFollowUp += found
+                        ? $"\n[SKILL LOADED: {skillName}]\n{content}\n"
+                        : $"\n[SKILL NOT FOUND]\n{content}\n";
+                    return $"\n*(I'm loading skill \"{skillName}\"... 📚)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[SAVE_SKILL:\s*([^\]]+)\]\s*([\s\S]*?)\s*\[/SAVE_SKILL\]",
+                m =>
+                {
+                    var headerParts = m.Groups[1].Value.Split('|', 2, StringSplitOptions.TrimEntries);
+                    string skillName = headerParts.Length >= 1 ? headerParts[0] : "";
+                    string skillDesc = headerParts.Length == 2 ? headerParts[1] : "";
+                    string body = m.Groups[2].Value.Trim();
+                    var (ok, msg) = brainManager.SaveSkill(skillName, skillDesc, body);
+                    if (ok)
+                    {
+                        ModificationCount++;
+                        string line = $"*(I saved skill \"{skillName}\" 📚)*";
+                        AddActivity(line);
+                        return $"\n{line}\n";
+                    }
+                    return $"\n*(I couldn't save that skill: {msg} ❌)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
             // GitHub Failure Logs Tool: GET_GH_FAILURE
             cleanResponse = Regex.Replace(
                 cleanResponse,

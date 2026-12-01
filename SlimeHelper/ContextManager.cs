@@ -5,6 +5,14 @@ using System.Text.RegularExpressions;
 
 namespace SlimeHelper
 {
+    public class McpServerConfig
+    {
+        public string Name { get; set; } = "";
+        public string Command { get; set; } = "";
+        public string Arguments { get; set; } = "";
+        public bool Enabled { get; set; } = true;
+    }
+
     public class SlimeSettings
     {
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -21,6 +29,7 @@ namespace SlimeHelper
         public bool AutoStartWithWindows { get; set; } = false;
         public bool AllowDesktopRoaming { get; set; } = true;
         public bool RequireApprovalForSensitiveActions { get; set; } = true;
+        public List<McpServerConfig> McpServers { get; set; } = new();
 
         public static string GetPrimarySettingsPath()
         {

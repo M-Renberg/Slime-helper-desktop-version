@@ -253,20 +253,41 @@ namespace SlimeHelper
         }
 
         /// <summary>
-        /// Searches memory nodes by keywords, tags, or repo filter.
+        /// Searches memory nodes using IDF-weighted token matching, prefix/stem matching,
+        /// and character trigram similarity so related memories surface even with inflections or minor typos.
         /// </summary>
         public List<MemoryNode> SearchNodes(string query, string? repoTag = null, int limit = 5)
         {
             if (Nodes.Count == 0) return new List<MemoryNode>();
 
-            var tokens = (query ?? "").Split(new[] { ' ', ',', ';', '.', '!', '?' }, StringSplitOptions.RemoveEmptyEntries)
+            var tokens = (query ?? "").Split(new[] { ' ', ',', ';', '.', '!', '?', ':', '/', '-', '_' }, StringSplitOptions.RemoveEmptyEntries)
                                      .Where(t => t.Length > 2)
                                      .Select(t => t.ToLowerInvariant())
+                                     .Distinct()
                                      .ToList();
 
             string? normRepo = !string.IsNullOrWhiteSpace(repoTag) ? NormalizeTag(repoTag) : null;
+            var queryTrigrams = BuildTrigrams((query ?? "").ToLowerInvariant());
 
-            var scored = new List<(MemoryNode Node, int Score)>();
+            // Precompute document frequencies for IDF weighting
+            int docCount = Math.Max(1, Nodes.Count);
+            var docFreq = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var token in tokens)
+            {
+                int df = 0;
+                foreach (var n in Nodes)
+                {
+                    if (n.Key.Contains(token, StringComparison.OrdinalIgnoreCase) ||
+                        n.Content.Contains(token, StringComparison.OrdinalIgnoreCase) ||
+                        n.Tags.Any(t => t.Contains(token, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        df++;
+                    }
+                }
+                docFreq[token] = df;
+            }
+
+            var scored = new List<(MemoryNode Node, double Score)>();
 
             foreach (var node in Nodes)
             {
@@ -277,28 +298,45 @@ namespace SlimeHelper
                     continue;
                 }
 
-                int tokenScore = 0;
+                double relevance = 0;
                 string contentLower = node.Content.ToLowerInvariant();
                 string keyLower = node.Key.ToLowerInvariant();
+                string combinedLower = $"{keyLower} {string.Join(" ", node.Tags).ToLowerInvariant()} {contentLower}";
 
                 foreach (var token in tokens)
                 {
-                    if (keyLower.Contains(token)) tokenScore += 4;
-                    if (node.Tags.Any(t => t.ToLowerInvariant().Contains(token))) tokenScore += 3;
-                    if (contentLower.Contains(token)) tokenScore += 2;
+                    double idf = Math.Log(1.0 + (double)docCount / (1.0 + docFreq[token]));
+                    if (keyLower.Contains(token)) relevance += 4.0 * idf;
+                    if (node.Tags.Any(t => t.ToLowerInvariant().Contains(token))) relevance += 3.0 * idf;
+                    if (contentLower.Contains(token)) relevance += 2.0 * idf;
+                    else if (token.Length >= 5 && combinedLower.Contains(token[..Math.Min(token.Length - 1, 5)]))
+                    {
+                        // Light stem/prefix fallback (e.g. "databas" <-> "databaser", "deploy" <-> "deployment")
+                        relevance += 1.0 * idf;
+                    }
                 }
 
-                if (tokens.Count > 0 && tokenScore == 0)
+                // Trigram Dice similarity captures fuzzy/morphological overlap even when exact substrings miss
+                if (queryTrigrams.Count >= 3)
+                {
+                    double trigramSim = TrigramDiceSimilarity(queryTrigrams, BuildTrigrams(combinedLower));
+                    if (trigramSim >= 0.16)
+                    {
+                        relevance += trigramSim * 6.0;
+                    }
+                }
+
+                if (tokens.Count > 0 && relevance <= 0.01)
                 {
                     continue;
                 }
 
-                int score = tokenScore + Math.Clamp(node.Importance, 1, 5);
+                double score = relevance + Math.Clamp(node.Importance, 1, 5) * 0.6;
 
                 if (!string.IsNullOrEmpty(normRepo) && !string.IsNullOrEmpty(node.RelatedRepoOrTag)
                     && string.Equals(NormalizeTag(node.RelatedRepoOrTag), normRepo, StringComparison.OrdinalIgnoreCase))
                 {
-                    score += 5;
+                    score += 3.5;
                 }
 
                 scored.Add((node, score));
@@ -306,7 +344,7 @@ namespace SlimeHelper
 
             // Boost 1-hop connected neighbors of high-scoring matched nodes so related context surfaces naturally
             var directKeys = new HashSet<string>(scored.Select(s => NormalizeKey(s.Node.Key)), StringComparer.OrdinalIgnoreCase);
-            var neighborAdditions = new List<(MemoryNode Node, int Score)>();
+            var neighborAdditions = new List<(MemoryNode Node, double Score)>();
 
             foreach (var (matchedNode, matchedScore) in scored.ToList())
             {
@@ -319,7 +357,7 @@ namespace SlimeHelper
                     if (targetNode != null)
                     {
                         directKeys.Add(tgtKey);
-                        neighborAdditions.Add((targetNode, Math.Max(1, matchedScore / 2)));
+                        neighborAdditions.Add((targetNode, Math.Max(0.5, matchedScore * 0.5)));
                     }
                 }
             }
@@ -330,6 +368,31 @@ namespace SlimeHelper
                          .Select(s => s.Node)
                          .Take(limit)
                          .ToList();
+        }
+
+        private static HashSet<string> BuildTrigrams(string text)
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            if (string.IsNullOrWhiteSpace(text)) return set;
+            string norm = " " + text.Trim() + " ";
+            if (norm.Length < 3) return set;
+            int cap = Math.Min(norm.Length - 2, 400);
+            for (int i = 0; i < cap; i++)
+            {
+                set.Add(norm.Substring(i, 3));
+            }
+            return set;
+        }
+
+        private static double TrigramDiceSimilarity(HashSet<string> a, HashSet<string> b)
+        {
+            if (a.Count == 0 || b.Count == 0) return 0;
+            int overlap = 0;
+            foreach (var gram in a)
+            {
+                if (b.Contains(gram)) overlap++;
+            }
+            return (2.0 * overlap) / (a.Count + b.Count);
         }
 
         /// <summary>

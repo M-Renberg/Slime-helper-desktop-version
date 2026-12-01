@@ -7,7 +7,7 @@ namespace SlimeHelper
         // --- Native Function Calling (Tool Declarations, Conversion & Execution) ---
 
         private static readonly Regex StreamingTagStripRegex = new(
-            @"\[(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|SCHEDULE_TASK|LIST_SCHEDULED_TASKS|DELETE_SCHEDULED_TASK|CAPTURE_SCREEN|GET_GH_FAILURE|GET_OPEN_PRS|COMMENT_GH_PR|GET_SLACK_UNANSWERED|GET_SLACK_MENTIONS|SEND_SLACK|RUN_COMMAND|SEARCH_WEB|FETCH_URL|ADD_WAITING|LIST_WAITING|RESOLVE_WAITING|MEETING_PREP|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
+            @"\[(?:SAVE_NOTE|SAVE_SKILL|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|SAVE_SKILL|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|SCHEDULE_TASK|LIST_SCHEDULED_TASKS|DELETE_SCHEDULED_TASK|LIST_SKILLS|LOAD_SKILL|CAPTURE_SCREEN|GET_GH_FAILURE|GET_OPEN_PRS|COMMENT_GH_PR|GET_SLACK_UNANSWERED|GET_SLACK_MENTIONS|SEND_SLACK|RUN_COMMAND|SEARCH_WEB|FETCH_URL|ADD_WAITING|LIST_WAITING|RESOLVE_WAITING|MEETING_PREP|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
             RegexOptions.IgnoreCase);
 
         /// <summary>
@@ -175,6 +175,32 @@ namespace SlimeHelper
                         ["target"] = new("string", "What to capture: 'active_window' (default) or 'full_screen'.", ["active_window", "full_screen"])
                     },
                     []),
+
+                new(
+                    "list_skills",
+                    "List all reusable Markdown skills stored in SlimeBrain/skills/.",
+                    new Dictionary<string, AiToolParameter>(),
+                    []),
+
+                new(
+                    "load_skill",
+                    "Load the full Markdown instructions of an on-demand skill from SlimeBrain/skills/ when a task matches that skill.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["name"] = new("string", "The skill name to load.")
+                    },
+                    ["name"]),
+
+                new(
+                    "save_skill",
+                    "Create or update a reusable Markdown skill in SlimeBrain/skills/ so Slime can load those instructions on demand in future conversations.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["name"] = new("string", "Short skill name (e.g. 'pr-review' or 'morning-briefing')."),
+                        ["description"] = new("string", "One-sentence description of when to use this skill."),
+                        ["instructions"] = new("string", "Detailed Markdown instructions for the skill.")
+                    },
+                    ["name", "instructions"]),
 
                 new(
                     "get_github_failure_logs",
@@ -552,6 +578,22 @@ namespace SlimeHelper
                         sb.AppendLine(string.IsNullOrWhiteSpace(target)
                             ? "[CAPTURE_SCREEN: active_window]"
                             : $"[CAPTURE_SCREEN: {target}]");
+                        break;
+                    }
+                    case "list_skills":
+                        sb.AppendLine("[LIST_SKILLS]");
+                        break;
+                    case "load_skill":
+                    case "read_skill":
+                        sb.AppendLine($"[LOAD_SKILL: {Arg(call, "name", "skill")}]");
+                        break;
+                    case "save_skill":
+                    case "create_skill":
+                    {
+                        string sName = Arg(call, "name", "skill");
+                        string sDesc = Arg(call, "description");
+                        string sBody = Arg(call, "instructions", "content");
+                        sb.AppendLine($"[SAVE_SKILL: {sName} | {sDesc}]\n{sBody}\n[/SAVE_SKILL]");
                         break;
                     }
                     case "get_github_failure_logs":

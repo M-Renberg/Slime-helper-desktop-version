@@ -47,24 +47,25 @@ Den här filen sammanfattar nästa steg för att utveckla Slime till en ännu st
 
 ---
 
-## Fas 3 – Utbyggbarhet & Smartare Minne
+## Fas 3 – Utbyggbarhet & Smartare Minne ✅
 
-### 3.1 MCP-klientstöd (Model Context Protocol)
+### 3.1 MCP-klientstöd (Model Context Protocol) ✅
 - **Mål:** Kunna koppla in externa verktyg (Notion, Linear, Jira, databaser, webbläsarautomation m.m.) utan att hårdkoda varje integration i C#.
-- **Funktioner:**
-  - Konfiguration för MCP-servrar i `SlimeSettings`.
-  - Dynamisk inläsning av externa verktygsdefinitioner in i `IAiProvider`.
+- **Implementerat:**
+  - `McpServerConfig` och `McpServers`-lista i `SlimeSettings` (`ContextManager.cs`).
+  - Lättviktig stdio JSON-RPC 2.0-klient (`McpClientService.cs`) med `initialize`, `tools/list` och `tools/call` som automatiskt exponerar externa MCP-verktyg som `mcp__<server>__<tool>` i både Gemini och Claude, och städar upp processer vid avslut.
 
-### 3.2 Markdown-baserade Skills (On-Demand)
+### 3.2 Markdown-baserade Skills (On-Demand) ✅
 - **Mål:** Minska promptstorlek och öka precisionen genom att bara ladda specialinstruktioner när uppgiften kräver det.
-- **Funktioner:**
-  - En `skills/`-mapp i `SlimeBrain` där varje skill har en kort beskrivning och detaljerade instruktioner som läses in först vid behov.
+- **Implementerat:**
+  - `SlimeBrain/skills/` med YAML-frontmatterstöd (`ListSkills`, `LoadSkill`, `SaveSkill`, `BuildSkillsCatalogSummary` i `SlimeBrainManager.cs`).
+  - Endast en lättviktig katalog skickas i systemprompten; fulla instruktioner laddas först vid behov via verktygen `list_skills`, `load_skill` och `save_skill`.
 
-### 3.3 Automatisk tråd-komprimering & semantiskt minne (RAG)
-- **Mål:** Förhindra att Slime tappar kontext efter `MaxHistoryMessagesPerThread = 24` och förbättra sökning i Obsidian/minnesgrafen.
-- **Funktioner:**
-  - **Auto-compaction:** Sammanfatta äldre meddelanden till `_threadSummaries` automatiskt innan de klipps bort.
-  - **Semantisk sökning:** Lättviktigt lokalt vektorindex (t.ex. SQLite + embeddings) för `search_notes` och `recall_memory`.
+### 3.3 Automatisk tråd-komprimering & smartare minnessökning ✅
+- **Mål:** Förhindra att Slime tappar kontext efter `MaxHistoryMessagesPerThread = 24` och förbättra sökning i minnesgrafen.
+- **Implementerat:**
+  - **Förbättrad auto-compaction:** `AppendToThreadSummary` i `SlimeBrainManager.cs` kapar nu hela äldre punktrader (upp till 1 800 tecken) i stället för att klippa mitt i meningar, plus `SetThreadSummary` för framtida AI-komprimering.
+  - **Semantisk/fuzzy minnessökning:** `SlimeMemory.SearchNodes` rankar nu med IDF-viktade tokens, lätt ordstamsmatchning (svenska/engelska böjningar) och tecken-trigram-likhet (Dice) tillsammans med 1-hopp grafgrannar.
 
 ---
 

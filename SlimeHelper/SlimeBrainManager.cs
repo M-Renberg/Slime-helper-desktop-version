@@ -41,6 +41,11 @@ namespace SlimeHelper
         public bool Enabled { get; set; } = true;
     }
 
+    public sealed record SlimeSkillSummary(
+        string Name,
+        string Description,
+        string FilePath);
+
     public class SlimeBrainManager
     {
         private string _brainRootPath = "";
@@ -48,6 +53,7 @@ namespace SlimeHelper
         private string _reposFolder = "";
         private string _memoryFolder = "";
         private string _subjectsFolder = ""; // FIX 1: Lade till variabeln här!
+        private string _skillsFolder = "";
         private string _profilePath = "";
         private string _historyPath = "";
         private string _threadSummariesPath = "";
@@ -212,6 +218,7 @@ namespace SlimeHelper
             _reposFolder = Path.Combine(_brainRootPath, "repos");
             _memoryFolder = Path.Combine(_brainRootPath, "memory");
             _subjectsFolder = Path.Combine(_brainRootPath, "Subjects");
+            _skillsFolder = Path.Combine(_brainRootPath, "skills");
 
             _profilePath = Path.Combine(_userFolder, "profile.json");
             _historyPath = Path.Combine(_memoryFolder, "chat_history.json");
@@ -228,6 +235,7 @@ namespace SlimeHelper
             Directory.CreateDirectory(_reposFolder);
             Directory.CreateDirectory(_memoryFolder);
             Directory.CreateDirectory(_subjectsFolder);
+            Directory.CreateDirectory(_skillsFolder);
 
             if (!File.Exists(RepoMapPath))
             {
@@ -291,15 +299,21 @@ namespace SlimeHelper
             if (string.IsNullOrWhiteSpace(clean)) return;
 
             string oneLine = clean.Replace("\r", " ").Replace("\n", " ").Trim();
-            if (oneLine.Length > 140) oneLine = oneLine[..137] + "...";
-            string entry = $"{evicted.Role}: {oneLine}";
+            if (oneLine.Length > 180) oneLine = oneLine[..177] + "...";
+            string entry = $"- {evicted.Role}: {oneLine}";
 
             if (_threadSummaries.TryGetValue(threadId, out var existing) && !string.IsNullOrWhiteSpace(existing))
             {
-                string combined = existing + " | " + entry;
-                if (combined.Length > 900)
+                string combined = existing.TrimEnd() + "\n" + entry;
+                if (combined.Length > 1800)
                 {
-                    combined = "..." + combined[^890..];
+                    // Trim whole oldest lines rather than slicing mid-sentence
+                    var lines = combined.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
+                    while (lines.Count > 3 && string.Join("\n", lines).Length > 1800)
+                    {
+                        lines.RemoveAt(0);
+                    }
+                    combined = string.Join("\n", lines);
                 }
                 _threadSummaries[threadId] = combined;
             }
@@ -307,6 +321,13 @@ namespace SlimeHelper
             {
                 _threadSummaries[threadId] = entry;
             }
+        }
+
+        public void SetThreadSummary(string threadId, string compactedSummary)
+        {
+            if (string.IsNullOrWhiteSpace(threadId) || string.IsNullOrWhiteSpace(compactedSummary)) return;
+            _threadSummaries[threadId] = compactedSummary.Trim();
+            SaveThreadSummaries();
         }
 
         private void SaveThreadSummaries()
@@ -1531,6 +1552,142 @@ namespace SlimeHelper
 
             SaveScheduledTasks(all);
             return due;
+        }
+
+        // --- ON-DEMAND MARKDOWN SKILLS (SlimeBrain/skills/) ---
+
+        public List<SlimeSkillSummary> ListSkills()
+        {
+            var results = new List<SlimeSkillSummary>();
+            if (string.IsNullOrWhiteSpace(_skillsFolder) || !Directory.Exists(_skillsFolder))
+                return results;
+
+            var files = new List<string>();
+            try
+            {
+                files.AddRange(Directory.GetFiles(_skillsFolder, "*.md", SearchOption.TopDirectoryOnly));
+                foreach (var dir in Directory.GetDirectories(_skillsFolder))
+                {
+                    string skillMd = Path.Combine(dir, "SKILL.md");
+                    if (File.Exists(skillMd)) files.Add(skillMd);
+                }
+            }
+            catch { }
+
+            foreach (var file in files.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    string content = File.ReadAllText(file);
+                    string fallbackName = Path.GetFileName(file).Equals("SKILL.md", StringComparison.OrdinalIgnoreCase)
+                        ? Path.GetFileName(Path.GetDirectoryName(file) ?? "skill")
+                        : Path.GetFileNameWithoutExtension(file);
+
+                    var (name, desc) = ParseSkillMetadata(content, fallbackName);
+                    results.Add(new SlimeSkillSummary(name, desc, file));
+                }
+                catch { }
+            }
+
+            return results.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static (string Name, string Description) ParseSkillMetadata(string content, string fallbackName)
+        {
+            string name = fallbackName;
+            string description = "";
+
+            if (content.StartsWith("---"))
+            {
+                int endIdx = content.IndexOf("\n---", 3, StringComparison.Ordinal);
+                if (endIdx > 3)
+                {
+                    string fm = content[3..endIdx];
+                    var nameMatch = Regex.Match(fm, @"^name:\s*(.+)$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+                    var descMatch = Regex.Match(fm, @"^description:\s*(.+)$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+                    if (nameMatch.Success) name = nameMatch.Groups[1].Value.Trim().Trim('"', '\'');
+                    if (descMatch.Success) description = descMatch.Groups[1].Value.Trim().Trim('"', '\'');
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(description))
+            {
+                foreach (var rawLine in content.Split('\n'))
+                {
+                    string line = rawLine.Trim();
+                    if (string.IsNullOrWhiteSpace(line) || line.StartsWith("---") || line.StartsWith("#")) continue;
+                    description = line.Length > 140 ? line[..137] + "..." : line;
+                    break;
+                }
+            }
+
+            return (name, string.IsNullOrWhiteSpace(description) ? "Custom Slime skill" : description);
+        }
+
+        public (bool Found, string Name, string Content) LoadSkill(string skillName)
+        {
+            if (string.IsNullOrWhiteSpace(skillName))
+                return (false, "", "Specify a skill name to load.");
+
+            string needle = skillName.Trim();
+            var skills = ListSkills();
+            var match = skills.FirstOrDefault(s => string.Equals(s.Name, needle, StringComparison.OrdinalIgnoreCase))
+                        ?? skills.FirstOrDefault(s => s.Name.Contains(needle, StringComparison.OrdinalIgnoreCase));
+
+            if (match == null || !File.Exists(match.FilePath))
+                return (false, needle, $"No skill named '{needle}' was found in SlimeBrain/skills/.");
+
+            try
+            {
+                string content = File.ReadAllText(match.FilePath);
+                if (content.Length > 12000) content = content[..12000] + "\n... [truncated]";
+                return (true, match.Name, content);
+            }
+            catch (Exception ex)
+            {
+                return (false, match.Name, $"Failed to read skill '{match.Name}': {ex.Message}");
+            }
+        }
+
+        public (bool Success, string Message) SaveSkill(string skillName, string description, string instructions)
+        {
+            if (string.IsNullOrWhiteSpace(skillName) || string.IsNullOrWhiteSpace(instructions))
+                return (false, "Both skill name and instructions are required.");
+
+            string slug = Regex.Replace(skillName.Trim().ToLowerInvariant(), @"[^a-z0-9_-]+", "-").Trim('-');
+            if (string.IsNullOrWhiteSpace(slug))
+                return (false, "Skill name must contain letters or digits.");
+
+            try
+            {
+                Directory.CreateDirectory(_skillsFolder);
+                string filePath = Path.Combine(_skillsFolder, $"{slug}.md");
+                string cleanDesc = string.IsNullOrWhiteSpace(description) ? $"Instructions for {skillName.Trim()}" : description.Trim();
+                string doc =
+                    $"---\nname: {slug}\ndescription: {cleanDesc}\n---\n\n" +
+                    instructions.Trim() + "\n";
+
+                File.WriteAllText(filePath, doc);
+                return (true, $"Saved skill '{slug}' to SlimeBrain/skills/{slug}.md.");
+            }
+            catch (Exception ex)
+            {
+                return (false, $"Failed to save skill: {ex.Message}");
+            }
+        }
+
+        public string BuildSkillsCatalogSummary()
+        {
+            var skills = ListSkills();
+            if (skills.Count == 0) return "";
+
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("[Available On-Demand Skills (call load_skill to read full instructions when relevant)]");
+            foreach (var s in skills)
+            {
+                sb.AppendLine($"- {s.Name}: {s.Description}");
+            }
+            return sb.ToString().TrimEnd();
         }
 
         // --- AUTOMATIC BACKGROUND MEMORY EXTRACTION (Auto-Memory) ---

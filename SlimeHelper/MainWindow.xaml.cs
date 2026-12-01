@@ -62,6 +62,7 @@ namespace SlimeHelper
 
         // Slack Watcher
         private readonly SlackWatcher _slackWatcher = new();
+        private readonly McpClientService _mcpClient = new();
         public SlackWatcher SlackWatcher => _slackWatcher;
 
         //new
@@ -231,6 +232,7 @@ namespace SlimeHelper
             InitializeComponent();
 
             // Thread-safe Human-in-the-Loop confirmation dialog before Slime runs checks, commits, or sensitive actions
+            Closed += (_, _) => _mcpClient.Dispose();
             SlimeToolManager.ConfirmRun = (title, message) =>
             {
                 bool ShowPrompt() =>
@@ -1999,6 +2001,13 @@ namespace SlimeHelper
                     systemBuilder.AppendLine(threadSummary);
                 }
 
+                string skillsCatalog = _brainManager.BuildSkillsCatalogSummary();
+                if (!string.IsNullOrWhiteSpace(skillsCatalog))
+                {
+                    systemBuilder.AppendLine();
+                    systemBuilder.AppendLine(skillsCatalog);
+                }
+
                 // Build structured multi-turn conversation history so the model gets clean user/assistant/tool roles
                 var conversationTurns = new List<AiConversationTurn>();
                 foreach (var histMsg in _brainManager.GetHistoryMessages(activeThread).TakeLast(14))
@@ -2019,6 +2028,11 @@ namespace SlimeHelper
                 conversationTurns.Add(AiConversationTurn.User(userTurnBuilder.ToString(), images));
 
                 var nativeTools = SlimeToolManager.GetNativeTools(activeThread, targetRepoPath);
+                if (settings.McpServers != null && settings.McpServers.Count > 0)
+                {
+                    var mcpTools = await _mcpClient.GetToolsAsync(settings.McpServers);
+                    if (mcpTools.Count > 0) nativeTools.AddRange(mcpTools);
+                }
                 string systemContext = systemBuilder.ToString();
 
                 SlimeToolManager.ResetModificationCount();
@@ -2087,6 +2101,7 @@ namespace SlimeHelper
                 followUpPrompt = await ExecutePendingSlackQueriesAsync(followUpPrompt);
                 followUpPrompt = await ExecutePendingSlackSendsAsync(followUpPrompt);
                 followUpPrompt = await ExecutePendingShellCommandsAsync(followUpPrompt, targetRepoPath);
+                followUpPrompt = await ExecuteMcpToolCallsAsync(agentResp, followUpPrompt);
                 followUpPrompt = ExecutePendingScreenCaptures(followUpPrompt, out var pendingCapturedImages);
 
                 // If the model invoked a native tool (e.g. edit_file or remember) without providing any spoken reply yet,
@@ -2241,6 +2256,7 @@ namespace SlimeHelper
                     followUpPrompt = await ExecutePendingSlackQueriesAsync(followUpPrompt);
                     followUpPrompt = await ExecutePendingSlackSendsAsync(followUpPrompt);
                     followUpPrompt = await ExecutePendingShellCommandsAsync(followUpPrompt, targetRepoPath);
+                    followUpPrompt = await ExecuteMcpToolCallsAsync(agentResp, followUpPrompt);
                     followUpPrompt = ExecutePendingScreenCaptures(followUpPrompt, out pendingCapturedImages);
 
                     if (string.IsNullOrEmpty(followUpPrompt) &&
@@ -2777,6 +2793,21 @@ namespace SlimeHelper
                 }
             }
 
+            return sb.ToString();
+        }
+
+        private async Task<string> ExecuteMcpToolCallsAsync(AiAgentResponse agentResp, string followUpPrompt)
+        {
+            var mcpCalls = agentResp.ToolCalls.Where(tc => McpClientService.IsMcpToolName(tc.Name)).ToList();
+            if (mcpCalls.Count == 0) return followUpPrompt;
+
+            var sb = new System.Text.StringBuilder(followUpPrompt);
+            sb.AppendLine("\n[MCP TOOL RESULTS]");
+            foreach (var call in mcpCalls)
+            {
+                string result = await _mcpClient.CallToolAsync(call.Name, call.Arguments);
+                sb.AppendLine($"Tool `{call.Name}`:\n{result}");
+            }
             return sb.ToString();
         }
 
