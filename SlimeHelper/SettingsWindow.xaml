@@ -35,6 +35,18 @@
             <Setter Property="Padding" Value="12,6"/>
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Foreground" Value="#111111"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="#111111"/>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="#1A1D2B"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="10,6"/>
+        </Style>
     </Window.Resources>
 
     <Grid Margin="16">
@@ -164,6 +176,10 @@
                     <ListBox x:Name="McpListBox" Grid.Row="1" Background="#141724" Foreground="#E6E9F5" BorderBrush="#353B55" Margin="0,0,0,10"/>
 
                     <Grid Grid.Row="2" Margin="0,0,0,10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="110"/>
                             <ColumnDefinition Width="120"/>
@@ -171,11 +187,15 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="McpNameBox" Grid.Column="0" Margin="0,0,6,0" ToolTip="Server name (e.g. filesystem)"/>
-                        <TextBox x:Name="McpCmdBox" Grid.Column="1" Margin="0,0,6,0" ToolTip="Command (e.g. npx)"/>
-                        <TextBox x:Name="McpArgsBox" Grid.Column="2" Margin="0,0,6,0" ToolTip="Arguments (e.g. -y @modelcontextprotocol/server-filesystem .)"/>
-                        <Button Grid.Column="3" Content="Add" Margin="0,0,6,0" Click="AddMcpServer_Click"/>
-                        <Button Grid.Column="4" Content="Remove" Click="RemoveMcpServer_Click"/>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Name" FontSize="11" Foreground="#9AA3C2" Margin="2,0,0,2"/>
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="Command" FontSize="11" Foreground="#9AA3C2" Margin="2,0,0,2"/>
+                        <TextBlock Grid.Row="0" Grid.Column="2" Text="Arguments" FontSize="11" Foreground="#9AA3C2" Margin="2,0,0,2"/>
+
+                        <TextBox x:Name="McpNameBox" Grid.Row="1" Grid.Column="0" Margin="0,0,6,0" ToolTip="Server name (e.g. filesystem)"/>
+                        <TextBox x:Name="McpCmdBox" Grid.Row="1" Grid.Column="1" Margin="0,0,6,0" ToolTip="Command (e.g. npx)"/>
+                        <TextBox x:Name="McpArgsBox" Grid.Row="1" Grid.Column="2" Margin="0,0,6,0" ToolTip="Arguments (e.g. -y @modelcontextprotocol/server-filesystem .)"/>
+                        <Button Grid.Row="1" Grid.Column="3" Content="Add" Margin="0,0,6,0" Click="AddMcpServer_Click"/>
+                        <Button Grid.Row="1" Grid.Column="4" Content="Remove" Click="RemoveMcpServer_Click"/>
                     </Grid>
 
                     <StackPanel Grid.Row="3" Orientation="Horizontal">

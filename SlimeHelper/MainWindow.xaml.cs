@@ -1838,6 +1838,11 @@ namespace SlimeHelper
                 if (DiscordBridgeMenuItem != null) DiscordBridgeMenuItem.IsChecked = settings.DiscordBridgeEnabled;
                 if (VoiceTtsMenuItem != null) VoiceTtsMenuItem.IsChecked = settings.VoiceTtsEnabled;
                 if (ApprovalGateMenuItem != null) ApprovalGateMenuItem.IsChecked = settings.RequireApprovalForSensitiveActions;
+
+                _allowDesktopRoaming = settings.AllowDesktopRoaming;
+                if (RoamingMenuItem != null) RoamingMenuItem.IsChecked = _allowDesktopRoaming;
+                SlimeToolManager.CurrentObsidianVaultPath = settings.ObsidianVaultPath ?? "";
+                SlimeToolManager.CurrentReposRootPath = settings.ReposRootPath ?? "";
             }
             catch { }
         }
@@ -1906,10 +1911,10 @@ namespace SlimeHelper
             if (!VoiceService.IsRecording)
             {
                 var settings = LoadFullSettings();
-                if (string.Equals(settings.SelectedProvider, "Claude", StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase))
                 {
-                    ShowTempMessage("Push-to-Talk requires Gemini provider!", "UNSURE", 4);
-                    _chatWindow?.AddSystemMessage("⚠️ Push-to-Talk voice messages require Gemini.");
+                    ShowTempMessage("Push-to-Talk voice requires Gemini provider!", "UNSURE", 4);
+                    _chatWindow?.AddSystemMessage($"⚠️ Push-to-Talk voice messages require Gemini (current provider: {settings.SelectedProvider}).");
                     return;
                 }
 
@@ -3342,9 +3347,15 @@ namespace SlimeHelper
                 }
 
                 var settings = LoadFullSettings();
-                IAiProvider provider = GetAiProvider(settings.SelectedProvider);
-                string apiKey = (settings.SelectedProvider == "Claude") ? settings.ClaudeKey : settings.GeminiKey;
-                if (string.IsNullOrWhiteSpace(apiKey) || apiKey == "Enter your Key here!")
+                IAiProvider provider = GetAiProvider(settings.SelectedProvider, settings);
+                string apiKey = settings.SelectedProvider.ToLowerInvariant() switch
+                {
+                    "claude" => settings.ClaudeKey,
+                    "openai" or "custom" or "ollama" => settings.OpenAiCompatibleApiKey,
+                    _ => settings.GeminiKey
+                };
+                bool requiresKey = provider is not OpenAiCompatibleProvider openAi || !openAi.IsLocalEndpoint;
+                if (requiresKey && (string.IsNullOrWhiteSpace(apiKey) || apiKey == "Enter your Key here!"))
                 {
                     throw new InvalidOperationException($"Missing API Key for {settings.SelectedProvider}. Check settings!");
                 }
