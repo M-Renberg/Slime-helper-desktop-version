@@ -91,6 +91,7 @@ namespace SlimeHelper
         };
 
         private string RepoMapPath => Path.Combine(_reposFolder, "repo_map.json");
+        public string SkillsFolderPath => _skillsFolder;
 
         // Används av testerna (SlimeHelper.Checks): lägger hela hjärnan i en egen mapp så att
         // tester aldrig rör den riktiga hjärnan eller Obsidian-valvet.
@@ -276,6 +277,8 @@ namespace SlimeHelper
             Directory.CreateDirectory(_memoryFolder);
             Directory.CreateDirectory(_subjectsFolder);
             Directory.CreateDirectory(_skillsFolder);
+
+            SeedDefaultSkillsIfEmpty();
 
             if (!File.Exists(RepoMapPath))
             {
@@ -1586,6 +1589,36 @@ namespace SlimeHelper
         }
 
         // --- ON-DEMAND MARKDOWN SKILLS (SlimeBrain/skills/) ---
+
+        private void SeedDefaultSkillsIfEmpty()
+        {
+            if (string.IsNullOrWhiteSpace(_skillsFolder) || !Directory.Exists(_skillsFolder)) return;
+            try
+            {
+                if (Directory.GetFiles(_skillsFolder, "*.md", SearchOption.AllDirectories).Length > 0)
+                    return;
+
+                SaveSkill(
+                    "morning-briefing",
+                    "Compile a concise weekday morning briefing covering calendar, open PRs, unanswered Slack messages, and today's daily note.",
+                    "# Morning Briefing Skill\n\n" +
+                    "When asked for a morning briefing:\n" +
+                    "1. Call `get_calendar_events` (days: 1) to check today's meetings.\n" +
+                    "2. Call `get_open_prs` and `get_slack_unanswered` (hours: 24) for pending team items.\n" +
+                    "3. Call `get_daily_note` and `get_todos` to surface top priorities.\n" +
+                    "4. Present a scannable bullet-point summary with the 3 most important actions first.");
+
+                SaveSkill(
+                    "pr-review",
+                    "Structured code review checklist for inspecting diffs, risks, and missing tests in a repository.",
+                    "# PR Review Skill\n\n" +
+                    "When asked to review changes or a PR:\n" +
+                    "1. Run `git_status` and `git_diff` to inspect modified files.\n" +
+                    "2. Check for concurrency/thread-safety bugs, unhandled errors, security/path issues, and resource leaks.\n" +
+                    "3. Group findings by severity (High / Medium / Low) with exact file names and concrete fixes.");
+            }
+            catch { }
+        }
 
         public List<SlimeSkillSummary> ListSkills()
         {

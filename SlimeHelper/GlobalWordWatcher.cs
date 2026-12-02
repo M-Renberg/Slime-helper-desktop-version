@@ -20,6 +20,12 @@ namespace SlimeHelper
         /// </summary>
         public static event Action? OnGlobalKeyActivity;
 
+        /// <summary>
+        /// Fired when the user presses Ctrl+Alt+V globally to toggle Push-to-Talk voice recording.
+        /// </summary>
+        public static event Action? OnPushToTalkHotkey;
+        private static DateTime _lastPttHotkeyAt = DateTime.MinValue;
+
         public static bool IsHookActive => _hookID != IntPtr.Zero;
 
         public GlobalWordWatcher()
@@ -45,14 +51,31 @@ namespace SlimeHelper
             {
                 OnGlobalKeyActivity?.Invoke();
 
-                if (wParam == (IntPtr)0x0100) // WM_KEYDOWN
+                if (wParam == (IntPtr)0x0100 || wParam == (IntPtr)0x0104) // WM_KEYDOWN or WM_SYSKEYDOWN
                 {
                     int vkCode = Marshal.ReadInt32(lParam);
-                    char keyChar = KeyCodeToChar(vkCode);
 
-                    if (keyChar != '\0')
+                    // Global Push-to-Talk hotkey: Ctrl+Alt+V (VK_V = 0x56, VK_CONTROL = 0x11, VK_MENU = 0x12)
+                    if (vkCode == 0x56 &&
+                        (GetAsyncKeyState(0x11) & 0x8000) != 0 &&
+                        (GetAsyncKeyState(0x12) & 0x8000) != 0)
                     {
-                        Instance?.ProcessChar(keyChar);
+                        if ((DateTime.UtcNow - _lastPttHotkeyAt).TotalMilliseconds >= 450)
+                        {
+                            _lastPttHotkeyAt = DateTime.UtcNow;
+                            OnPushToTalkHotkey?.Invoke();
+                        }
+                        return CallNextHookEx(_hookID, nCode, wParam, lParam);
+                    }
+
+                    if (wParam == (IntPtr)0x0100)
+                    {
+                        char keyChar = KeyCodeToChar(vkCode);
+
+                        if (keyChar != '\0')
+                        {
+                            Instance?.ProcessChar(keyChar);
+                        }
                     }
                 }
             }

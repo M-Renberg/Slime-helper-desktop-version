@@ -132,6 +132,30 @@
                         </MenuItem.Icon>
                     </MenuItem>
                 </MenuItem>
+
+                <Separator/>
+
+                <MenuItem Header="Discord Bridge">
+                    <MenuItem.Icon>
+                        <TextBlock Text="🤖"/>
+                    </MenuItem.Icon>
+                    <MenuItem x:Name="DiscordBridgeMenuItem" Header="Enable Discord Bridge" IsCheckable="True" Click="OnToggleDiscordBridgeClick"/>
+                    <MenuItem Header="Set Discord Bot Token..." Click="OnSetDiscordTokenClick">
+                        <MenuItem.Icon>
+                            <TextBlock Text="🔑"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+                    <MenuItem Header="Set Allowed Discord User ID..." Click="OnSetDiscordUserIdClick">
+                        <MenuItem.Icon>
+                            <TextBlock Text="👤"/>
+                        </MenuItem.Icon>
+                    </MenuItem>
+                </MenuItem>
+
+                <Separator/>
+
+                <MenuItem x:Name="VoiceTtsMenuItem" Header="Voice TTS (Read Replies Aloud)" IsCheckable="True" Click="OnToggleVoiceTtsClick"/>
+                <MenuItem x:Name="ApprovalGateMenuItem" Header="Require Approval for Sensitive Actions" IsCheckable="True" Click="OnToggleApprovalGateClick"/>
             </MenuItem>
 
             <Separator/>

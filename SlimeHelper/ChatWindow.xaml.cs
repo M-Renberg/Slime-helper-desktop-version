@@ -271,6 +271,12 @@ namespace SlimeHelper
                     "• /commit [optional message] — Inspect changes & create a local Git commit (with confirmation)\n" +
                     "• /remind <when> | <message> — Set a persistent reminder (e.g. /remind 20m | Check PR 874)\n" +
                     "• /reminders — List active upcoming reminders\n" +
+                    "• /cron [list|add <schedule> | <prompt>|del <id>] — Manage recurring scheduled tasks & briefings\n" +
+                    "• /skills [list|open] — List on-demand Markdown skills or open the skills folder\n" +
+                    "• /mcp [list|add <name> <cmd> [args]|remove <name>] — Manage external MCP servers\n" +
+                    "• /discord [status|on|off|token <token>|user <id>] — Configure the Discord mobile bridge\n" +
+                    "• /tts [on|off|status] — Toggle Voice Text-to-Speech replies\n" +
+                    "• /approval [on|off|status] — Toggle Human-in-the-Loop approval prompts\n" +
                     "• /compact — Roll older thread messages into a compact summary\n" +
                     "• /clear — Clear current chat screen\n" +
                     "• /todo — List all open '- [ ]' To-Do items from slime_notes.md and Obsidian\n" +
@@ -288,7 +294,7 @@ namespace SlimeHelper
                     "• /gh log <run_id> — View failure logs for a workflow run\n" +
                     "• /gh fix — Diagnose the latest failed CI workflow run and propose a fix\n" +
                     "• /pr <title> [branch] — Create a GitHub Pull Request to main\n\n" +
-                    "✨ Tip: Press Ctrl+V to paste a screenshot or click 📷 to attach an image!");
+                    "✨ Tip: Press Ctrl+V to paste a screenshot, click 🎙️ or press Ctrl+Alt+V globally for Push-to-Talk!");
                 return;
             }
 
@@ -549,6 +555,260 @@ namespace SlimeHelper
                 var (whenPart, msgPart) = SlimeBrainManager.SplitReminderCommand(remainder);
                 var (ok, resMsg, _) = _brainManager.AddReminder(whenPart, msgPart, CurrentThread);
                 AddSystemMessage(ok ? $"⏰ {resMsg}" : $"❌ {resMsg}");
+                return;
+            }
+
+            if (lower == "/cron" || lower.StartsWith("/cron "))
+            {
+                string arg = cmd.Length > 5 ? cmd[5..].Trim() : "list";
+                string argLower = arg.ToLowerInvariant();
+
+                if (argLower == "list" || string.IsNullOrWhiteSpace(arg))
+                {
+                    var tasks = _brainManager.GetScheduledTasks();
+                    if (tasks.Count == 0)
+                    {
+                        AddSystemMessage("⏰ No recurring scheduled tasks yet. Try `/cron add weekdays 08:30 | Give me a morning briefing`.");
+                    }
+                    else
+                    {
+                        var sb = new System.Text.StringBuilder($"⏰ Scheduled Tasks ({tasks.Count}):\n\n");
+                        foreach (var t in tasks)
+                        {
+                            sb.AppendLine($"• `{t.Id}` **{t.Name}** ({t.Schedule}, next: {t.NextRunAt:yyyy-MM-dd HH:mm}, thread: {t.ThreadId})\n  → {t.Prompt}");
+                        }
+                        AddSystemMessage(sb.ToString().TrimEnd());
+                    }
+                    return;
+                }
+
+                if (argLower.StartsWith("del ") || argLower.StartsWith("delete ") || argLower.StartsWith("remove "))
+                {
+                    string target = arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries)[1].Trim();
+                    var (ok, msg) = _brainManager.DeleteScheduledTask(target);
+                    AddSystemMessage(ok ? $"✅ {msg}" : $"⚠️ {msg}");
+                    return;
+                }
+
+                if (argLower.StartsWith("add "))
+                {
+                    string rest = arg[4..].Trim();
+                    var parts = rest.Split('|', 3, StringSplitOptions.TrimEntries);
+                    string sched = parts.Length >= 1 ? parts[0] : "";
+                    string name = parts.Length == 3 ? parts[1] : "";
+                    string taskPrompt = parts.Length == 3 ? parts[2] : (parts.Length == 2 ? parts[1] : "");
+                    var (ok, msg, _) = _brainManager.AddScheduledTask(sched, taskPrompt, name, CurrentThread);
+                    AddSystemMessage(ok ? $"✅ {msg}" : $"⚠️ {msg}");
+                    return;
+                }
+
+                AddSystemMessage("Usage: `/cron list`, `/cron add <schedule> | <prompt>`, or `/cron del <id>`.");
+                return;
+            }
+
+            if (lower == "/skills" || lower.StartsWith("/skills "))
+            {
+                string arg = cmd.Length > 7 ? cmd[7..].Trim().ToLowerInvariant() : "list";
+                if (arg == "open")
+                {
+                    string folder = _brainManager.SkillsFolderPath;
+                    if (!string.IsNullOrWhiteSpace(folder))
+                    {
+                        Directory.CreateDirectory(folder);
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = folder,
+                            UseShellExecute = true
+                        });
+                        AddSystemMessage($"📚 Opened skills folder: `{folder}`");
+                    }
+                    return;
+                }
+
+                var skills = _brainManager.ListSkills();
+                if (skills.Count == 0)
+                {
+                    AddSystemMessage($"📚 No skills found in `{_brainManager.SkillsFolderPath}`. Use `/skills open` to add `.md` skills.");
+                }
+                else
+                {
+                    var sb = new System.Text.StringBuilder($"📚 On-Demand Skills ({skills.Count}):\n\n");
+                    foreach (var s in skills)
+                    {
+                        sb.AppendLine($"• **{s.Name}** — {s.Description}");
+                    }
+                    sb.AppendLine("\nTip: Use `/skills open` to view or edit skill Markdown files.");
+                    AddSystemMessage(sb.ToString().TrimEnd());
+                }
+                return;
+            }
+
+            if (lower == "/mcp" || lower.StartsWith("/mcp "))
+            {
+                string arg = cmd.Length > 4 ? cmd[4..].Trim() : "list";
+                string argLower = arg.ToLowerInvariant();
+                var settings = _mainWindow.LoadFullSettings();
+                settings.McpServers ??= new();
+
+                if (argLower == "list" || string.IsNullOrWhiteSpace(arg))
+                {
+                    if (settings.McpServers.Count == 0)
+                    {
+                        AddSystemMessage("🔌 No MCP servers configured. Add one with `/mcp add <name> <command> [args]`.");
+                    }
+                    else
+                    {
+                        var sb = new System.Text.StringBuilder($"🔌 Configured MCP Servers ({settings.McpServers.Count}):\n\n");
+                        foreach (var srv in settings.McpServers)
+                        {
+                            sb.AppendLine($"• **{srv.Name}** ({(srv.Enabled ? "enabled" : "disabled")}) — `{srv.Command} {srv.Arguments}`");
+                        }
+                        AddSystemMessage(sb.ToString().TrimEnd());
+                    }
+                    return;
+                }
+
+                if (argLower.StartsWith("add "))
+                {
+                    var tokens = arg[4..].Trim().Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length < 2)
+                    {
+                        AddSystemMessage("Usage: `/mcp add <name> <command> [arguments]`");
+                        return;
+                    }
+                    string name = tokens[0].Trim();
+                    string command = tokens[1].Trim();
+                    string arguments = tokens.Length >= 3 ? tokens[2].Trim() : "";
+                    settings.McpServers.RemoveAll(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+                    settings.McpServers.Add(new McpServerConfig { Name = name, Command = command, Arguments = arguments, Enabled = true });
+                    _mainWindow.SaveFullSettings(settings);
+                    AddSystemMessage($"✅ Saved MCP server **{name}** (`{command} {arguments}`).");
+                    return;
+                }
+
+                if (argLower.StartsWith("remove ") || argLower.StartsWith("del "))
+                {
+                    string target = arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries)[1].Trim();
+                    int removed = settings.McpServers.RemoveAll(s => string.Equals(s.Name, target, StringComparison.OrdinalIgnoreCase));
+                    _mainWindow.SaveFullSettings(settings);
+                    AddSystemMessage(removed > 0 ? $"✅ Removed MCP server **{target}**." : $"⚠️ No MCP server named '{target}' found.");
+                    return;
+                }
+
+                AddSystemMessage("Usage: `/mcp list`, `/mcp add <name> <command> [args]`, or `/mcp remove <name>`.");
+                return;
+            }
+
+            if (lower == "/discord" || lower.StartsWith("/discord "))
+            {
+                string arg = cmd.Length > 8 ? cmd[8..].Trim() : "status";
+                string argLower = arg.ToLowerInvariant();
+                var settings = _mainWindow.LoadFullSettings();
+
+                if (argLower == "status")
+                {
+                    bool hasToken = !string.IsNullOrWhiteSpace(DiscordBridgeService.ResolveToken(settings.DiscordBotToken));
+                    bool hasUser = !string.IsNullOrWhiteSpace(settings.DiscordAllowedUserId);
+                    AddSystemMessage(
+                        $"🤖 Discord Bridge Status:\n" +
+                        $"• Enabled: {(settings.DiscordBridgeEnabled ? "Yes" : "No")}\n" +
+                        $"• Connected: {(_mainWindow.IsDiscordBridgeRunning ? "Running" : "Stopped")}\n" +
+                        $"• Bot Token: {(hasToken ? "Configured" : "Not set")}\n" +
+                        $"• Allowed User ID: {(hasUser ? settings.DiscordAllowedUserId : "Not set")}\n\n" +
+                        "Commands: `/discord token <bot_token>`, `/discord user <your_user_id>`, `/discord on`, `/discord off`");
+                    return;
+                }
+
+                if (argLower == "on" || argLower == "enable")
+                {
+                    settings.DiscordBridgeEnabled = true;
+                    _mainWindow.SaveFullSettings(settings);
+                    _mainWindow.StartDiscordBridgeIfConfigured();
+                    _mainWindow.RefreshPhase5MenuChecks();
+                    AddSystemMessage("✅ Discord bridge enabled. Make sure both token and allowed user ID are set.");
+                    return;
+                }
+
+                if (argLower == "off" || argLower == "disable")
+                {
+                    settings.DiscordBridgeEnabled = false;
+                    _mainWindow.SaveFullSettings(settings);
+                    _mainWindow.StartDiscordBridgeIfConfigured();
+                    _mainWindow.RefreshPhase5MenuChecks();
+                    AddSystemMessage("🛑 Discord bridge disabled.");
+                    return;
+                }
+
+                if (argLower.StartsWith("token "))
+                {
+                    settings.DiscordBotToken = arg[6..].Trim();
+                    _mainWindow.SaveFullSettings(settings);
+                    _mainWindow.StartDiscordBridgeIfConfigured();
+                    AddSystemMessage("✅ Discord bot token saved.");
+                    return;
+                }
+
+                if (argLower.StartsWith("user "))
+                {
+                    settings.DiscordAllowedUserId = arg[5..].Trim();
+                    _mainWindow.SaveFullSettings(settings);
+                    _mainWindow.StartDiscordBridgeIfConfigured();
+                    AddSystemMessage($"✅ Discord allowed user ID set to `{settings.DiscordAllowedUserId}`.");
+                    return;
+                }
+
+                AddSystemMessage("Usage: `/discord status`, `/discord on|off`, `/discord token <token>`, `/discord user <user_id>`.");
+                return;
+            }
+
+            if (lower == "/tts" || lower.StartsWith("/tts "))
+            {
+                string arg = cmd.Length > 4 ? cmd[4..].Trim().ToLowerInvariant() : "status";
+                var settings = _mainWindow.LoadFullSettings();
+                if (arg is "on" or "enable")
+                {
+                    settings.VoiceTtsEnabled = true;
+                    _mainWindow.SaveFullSettings(settings);
+                    _mainWindow.RefreshPhase5MenuChecks();
+                    AddSystemMessage("🔊 Voice TTS enabled — Slime will read replies aloud.");
+                }
+                else if (arg is "off" or "disable")
+                {
+                    settings.VoiceTtsEnabled = false;
+                    _mainWindow.SaveFullSettings(settings);
+                    _mainWindow.VoiceService.StopSpeaking();
+                    _mainWindow.RefreshPhase5MenuChecks();
+                    AddSystemMessage("🔇 Voice TTS disabled.");
+                }
+                else
+                {
+                    AddSystemMessage($"🔊 Voice TTS is currently **{(settings.VoiceTtsEnabled ? "ON" : "OFF")}**. Use `/tts on` or `/tts off`.");
+                }
+                return;
+            }
+
+            if (lower == "/approval" || lower.StartsWith("/approval "))
+            {
+                string arg = cmd.Length > 9 ? cmd[9..].Trim().ToLowerInvariant() : "status";
+                var settings = _mainWindow.LoadFullSettings();
+                if (arg is "on" or "enable")
+                {
+                    settings.RequireApprovalForSensitiveActions = true;
+                    _mainWindow.SaveFullSettings(settings);
+                    _mainWindow.RefreshPhase5MenuChecks();
+                    AddSystemMessage("🔒 Human-in-the-Loop approval prompts are **ON**.");
+                }
+                else if (arg is "off" or "disable")
+                {
+                    settings.RequireApprovalForSensitiveActions = false;
+                    _mainWindow.SaveFullSettings(settings);
+                    _mainWindow.RefreshPhase5MenuChecks();
+                    AddSystemMessage("⚠️ Optional approval prompts (Calendar/MCP) are **OFF**. (Slack sends, PR comments, git commit, and shell commands still require approval.)");
+                }
+                else
+                {
+                    AddSystemMessage($"🔒 Approval prompts are currently **{(settings.RequireApprovalForSensitiveActions ? "ON" : "OFF")}**. Use `/approval on` or `/approval off`.");
+                }
                 return;
             }
 

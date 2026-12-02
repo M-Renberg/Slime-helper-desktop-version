@@ -86,6 +86,24 @@ Den här filen sammanfattar nästa steg för att utveckla Slime till en ännu st
 
 ---
 
+## Fas 5 – Sista milen (UX, Slash-kommandon & Startpaket) ✅
+
+### 5.1 Slash-kommandon & inställningsmeny ✅
+- **Mål:** Kunna konfigurera och styra alla nya funktioner direkt från chatten eller högerklicksmenyn utan att redigera `slime_settings.json` manuellt.
+- **Implementerat:**
+  - Slash-kommandon i `ChatWindow`: `/discord`, `/tts`, `/cron`, `/skills`, `/mcp`, `/approval` + uppdaterad `/help`.
+  - Högerklicksmeny i `MainWindow.xaml`: *Discord Bridge* (Enable/Disable, Set Token, Set Allowed User ID), *Voice TTS* och *Require Approval for Sensitive Actions*.
+
+### 5.2 Startpaket för Skills ✅
+- **Mål:** Ge användaren 2 färdiga exempel-skills (`morning-briefing.md`, `pr-review.md`) i `SlimeBrain/skills/` när mappen initieras tom.
+- **Implementerat:** `SeedDefaultSkillsIfEmpty()` i `SlimeBrainManager.cs`.
+
+### 5.3 Global Push-to-Talk-snabbknapp (`Ctrl+Alt+V`) ✅
+- **Mål:** Kunna starta/stoppa röstinspelning till Slime från vilket fönster som helst på datorn.
+- **Implementerat:** `GlobalWordWatcher.OnPushToTalkHotkey` (`Ctrl+Alt+V` med debounce) kopplat till `MainWindow.ToggleGlobalPushToTalk()`.
+
+---
+
 ## Parkerade idéer (Backlog)
 
 ### Lokal LLM-integration (t.ex. Qwen 3.5 4B via Ollama)

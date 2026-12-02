@@ -481,6 +481,8 @@ namespace SlimeHelper
             SetupCommandWatcher();
             ShowSlimeReaction("IDLE", "");
             RunStatusCheck();
+            RefreshPhase5MenuChecks();
+            GlobalWordWatcher.OnPushToTalkHotkey += OnGlobalPushToTalkHotkey;
 
             Closed += (s, e) => DisposeAllServices();
         }
@@ -491,6 +493,7 @@ namespace SlimeHelper
             if (_servicesDisposed) return;
             _servicesDisposed = true;
 
+            GlobalWordWatcher.OnPushToTalkHotkey -= OnGlobalPushToTalkHotkey;
             try { _cliCommandWatcher?.Dispose(); } catch { }
             try { _gitHubWatcher.Dispose(); } catch { }
             try { _slackWatcher.Dispose(); } catch { }
@@ -1806,6 +1809,125 @@ namespace SlimeHelper
             }
 
             StartDiscordBridgeIfConfigured();
+        }
+
+        public bool IsDiscordBridgeRunning => _discordBridge.IsRunning;
+
+        public void RefreshPhase5MenuChecks()
+        {
+            try
+            {
+                var settings = LoadFullSettings();
+                if (DiscordBridgeMenuItem != null) DiscordBridgeMenuItem.IsChecked = settings.DiscordBridgeEnabled;
+                if (VoiceTtsMenuItem != null) VoiceTtsMenuItem.IsChecked = settings.VoiceTtsEnabled;
+                if (ApprovalGateMenuItem != null) ApprovalGateMenuItem.IsChecked = settings.RequireApprovalForSensitiveActions;
+            }
+            catch { }
+        }
+
+        private void OnToggleDiscordBridgeClick(object sender, RoutedEventArgs e)
+        {
+            var settings = LoadFullSettings();
+            settings.DiscordBridgeEnabled = DiscordBridgeMenuItem.IsChecked;
+            SaveFullSettings(settings);
+            StartDiscordBridgeIfConfigured();
+            ShowTempMessage(
+                settings.DiscordBridgeEnabled ? "Discord bridge enabled!" : "Discord bridge disabled.",
+                "NOTES",
+                4);
+        }
+
+        private void OnSetDiscordTokenClick(object sender, RoutedEventArgs e)
+        {
+            var settings = LoadFullSettings();
+            string input = SlimeInputDialog.Show("Discord Bridge Token", "Enter your Discord Bot Token:", settings.DiscordBotToken);
+            if (string.IsNullOrWhiteSpace(input)) return;
+            settings.DiscordBotToken = input.Trim();
+            SaveFullSettings(settings);
+            StartDiscordBridgeIfConfigured();
+            ShowTempMessage("Discord bot token saved!", "CUTE", 4);
+        }
+
+        private void OnSetDiscordUserIdClick(object sender, RoutedEventArgs e)
+        {
+            var settings = LoadFullSettings();
+            string input = SlimeInputDialog.Show("Discord Allowed User ID", "Enter your numeric Discord User ID (allowlist):", settings.DiscordAllowedUserId);
+            if (string.IsNullOrWhiteSpace(input)) return;
+            settings.DiscordAllowedUserId = input.Trim();
+            SaveFullSettings(settings);
+            StartDiscordBridgeIfConfigured();
+            ShowTempMessage($"Discord allowlist set to {settings.DiscordAllowedUserId}!", "CUTE", 4);
+        }
+
+        private void OnToggleVoiceTtsClick(object sender, RoutedEventArgs e)
+        {
+            var settings = LoadFullSettings();
+            settings.VoiceTtsEnabled = VoiceTtsMenuItem.IsChecked;
+            SaveFullSettings(settings);
+            if (!settings.VoiceTtsEnabled) VoiceService.StopSpeaking();
+            ShowTempMessage(settings.VoiceTtsEnabled ? "Voice TTS enabled!" : "Voice TTS disabled.", "NOTES", 3);
+        }
+
+        private void OnToggleApprovalGateClick(object sender, RoutedEventArgs e)
+        {
+            var settings = LoadFullSettings();
+            settings.RequireApprovalForSensitiveActions = ApprovalGateMenuItem.IsChecked;
+            SaveFullSettings(settings);
+            ShowTempMessage(
+                settings.RequireApprovalForSensitiveActions ? "Approval prompts enabled!" : "Optional approval prompts disabled.",
+                "NOTES",
+                3);
+        }
+
+        private void OnGlobalPushToTalkHotkey()
+        {
+            Dispatcher.InvokeAsync(ToggleGlobalPushToTalk);
+        }
+
+        private void ToggleGlobalPushToTalk()
+        {
+            if (!VoiceService.IsRecording)
+            {
+                var settings = LoadFullSettings();
+                if (string.Equals(settings.SelectedProvider, "Claude", StringComparison.OrdinalIgnoreCase))
+                {
+                    ShowTempMessage("Push-to-Talk requires Gemini provider!", "UNSURE", 4);
+                    _chatWindow?.AddSystemMessage("⚠️ Push-to-Talk voice messages require Gemini.");
+                    return;
+                }
+
+                var (ok, err) = VoiceService.StartRecording();
+                if (!ok)
+                {
+                    ShowTempMessage($"Mic error: {err}", "ERROR", 4);
+                    return;
+                }
+
+                PlaySounds("Poke.wav");
+                ShowTempMessage("🎙️ Listening... press Ctrl+Alt+V again to send!", "THINKING", 15);
+                _chatWindow?.AddSystemMessage("🎙️ Global Push-to-Talk recording... Press Ctrl+Alt+V again to send.");
+            }
+            else
+            {
+                var (wavBytes, err) = VoiceService.StopRecordingAndGetWavBytes();
+                if (wavBytes == null || wavBytes.Length == 0)
+                {
+                    ShowTempMessage($"Voice cancelled: {err}", "UNSURE", 3);
+                    return;
+                }
+
+                var audioAttachment = new AiImageAttachment(
+                    "audio/wav",
+                    Convert.ToBase64String(wavBytes),
+                    $"Voice Message ({wavBytes.Length / 1024} KB)");
+
+                string activeThread = _chatWindow?.CurrentThread ?? "General";
+                _chatWindow?.AddSystemMessage("🎙️ Sending voice message to Slime...");
+                ProcessAiRequest(
+                    "Listen to my attached voice message and respond to it naturally.",
+                    requestedThread: activeThread,
+                    images: [audioAttachment]);
+            }
         }
 
         public void StartDiscordBridgeIfConfigured()
