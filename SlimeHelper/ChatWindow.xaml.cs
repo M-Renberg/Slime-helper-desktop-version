@@ -1530,13 +1530,17 @@ namespace SlimeHelper
 
             Dispatcher.Invoke(() =>
             {
-                if (!thread.Equals(CurrentThread, StringComparison.OrdinalIgnoreCase)) return;
+                bool sameThread = thread.Equals(CurrentThread, StringComparison.OrdinalIgnoreCase);
+                // If user asked about a bound repo from General, MainWindow routes to #repo — still show the live reply!
+                if (!sameThread && !IsBusy && _streamingMessage == null) return;
+
+                string senderLabel = sameThread ? "Slime" : $"Slime ({thread})";
 
                 if (_streamingMessage == null || !Messages.Contains(_streamingMessage))
                 {
                     _streamingMessage = new ChatUiMessage
                     {
-                        Sender = "Slime",
+                        Sender = senderLabel,
                         Text = partialText,
                         IsUser = false,
                         Timestamp = DateTime.Now.ToString("HH:mm")
@@ -1556,11 +1560,14 @@ namespace SlimeHelper
         {
             Dispatcher.Invoke(() =>
             {
+                bool wasWaiting = IsBusy || _streamingMessage != null;
                 IsBusy = false;
                 StatusBanner.Visibility = Visibility.Collapsed;
 
-                if (thread.Equals(CurrentThread, StringComparison.OrdinalIgnoreCase))
+                bool sameThread = thread.Equals(CurrentThread, StringComparison.OrdinalIgnoreCase);
+                if (sameThread || wasWaiting)
                 {
+                    string senderLabel = sameThread ? "Slime" : $"Slime ({thread})";
                     if (_streamingMessage != null && Messages.Contains(_streamingMessage))
                     {
                         _streamingMessage.Text = response;
@@ -1570,11 +1577,16 @@ namespace SlimeHelper
                     {
                         Messages.Add(new ChatUiMessage
                         {
-                            Sender = "Slime",
+                            Sender = senderLabel,
                             Text = response,
                             IsUser = false,
                             Timestamp = DateTime.Now.ToString("HH:mm")
                         });
+                    }
+
+                    if (!sameThread)
+                    {
+                        RefreshThreads();
                     }
 
                     ScrollToBottom();

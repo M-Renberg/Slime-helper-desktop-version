@@ -219,7 +219,7 @@
                                   Height="24"
                                   FontSize="11"
                                   Background="#242738"
-                                  Foreground="#E2E8F0"
+                                  Foreground="#111111"
                                   BorderBrush="#383D56"
                                   SelectionChanged="ThreadComboBox_SelectionChanged"/>
                     </StackPanel>
@@ -294,17 +294,12 @@
                                                Margin="0,2,0,6"
                                                HorizontalAlignment="Left"/>
 
-                                        <!-- Message Content (Selectable) -->
-                                        <TextBox Text="{Binding Text, Mode=OneWay}"
-                                                 Foreground="{Binding TextColor}"
-                                                 FontSize="13"
-                                                 FontFamily="Segoe UI"
-                                                 IsReadOnly="True"
-                                                 TextWrapping="Wrap"
-                                                 Background="Transparent"
-                                                 BorderThickness="0"
-                                                 Padding="0"
-                                                 Cursor="Arrow"/>
+                                        <!-- Message Content (Markdown rendered) -->
+                                        <TextBlock local:MarkdownHelper.Markdown="{Binding Text, Mode=OneWay}"
+                                                   Foreground="{Binding TextColor}"
+                                                   FontSize="13"
+                                                   FontFamily="Segoe UI"
+                                                   TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
                             </Grid>
