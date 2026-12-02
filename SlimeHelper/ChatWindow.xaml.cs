@@ -258,6 +258,7 @@ namespace SlimeHelper
                 AddSystemMessage(
                     "💡 Slime Assistant Commands:\n\n" +
                     "• /help — Show this help text\n" +
+                    "• /settings (or /setup) — Open the unified Setup Wizard & Settings window\n" +
                     "• /brief — Show daily briefing (Calendar, To-Dos, Waiting-On, Dirty Repos, CI & Mood)\n" +
                     "• /plan — Let Slime timebox & plan your day around your meetings and open To-Dos\n" +
                     "• /week — 7-day executive overview of meetings, priorities, reminders & Waiting-On\n" +
@@ -295,6 +296,12 @@ namespace SlimeHelper
                     "• /gh fix — Diagnose the latest failed CI workflow run and propose a fix\n" +
                     "• /pr <title> [branch] — Create a GitHub Pull Request to main\n\n" +
                     "✨ Tip: Press Ctrl+V to paste a screenshot, click 🎙️ or press Ctrl+Alt+V globally for Push-to-Talk!");
+                return;
+            }
+
+            if (lower == "/settings" || lower == "/setup")
+            {
+                _mainWindow.OpenSettingsWindow();
                 return;
             }
 

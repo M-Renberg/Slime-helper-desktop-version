@@ -1,0 +1,194 @@
+<Window x:Class="SlimeHelper.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Slime Setup &amp; Settings"
+        Width="660"
+        Height="560"
+        WindowStartupLocation="CenterScreen"
+        Background="#161822"
+        Foreground="#E6E9F5"
+        ResizeMode="CanResizeWithGrip">
+    <Window.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#D8DDF0"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#1E2233"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#353B55"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="CaretBrush" Value="#82AAFF"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#E6E9F5"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Margin" Value="0,6,0,6"/>
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#2A3048"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#3E4668"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="✨ Slime Assistant — Setup &amp; Settings" FontSize="18" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+            <TextBlock Text="Configure your AI brain, integrations, Discord mobile bridge, voice, and MCP servers in one place."
+                       FontSize="12" Foreground="#9AA3C2" Margin="0,3,0,0"/>
+        </StackPanel>
+
+        <!-- Tabs -->
+        <TabControl Grid.Row="1" Background="#1B1E2E" BorderBrush="#313650">
+            <!-- Tab 1: AI Brain -->
+            <TabItem Header="🧠 AI Brain">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="Active AI Provider" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="ProviderCombo" Height="32" Margin="0,0,0,12">
+                            <ComboBoxItem Content="Gemini" Tag="Gemini"/>
+                            <ComboBoxItem Content="Claude" Tag="Claude"/>
+                            <ComboBoxItem Content="OpenAI / Custom / Ollama" Tag="OpenAI"/>
+                        </ComboBox>
+
+                        <TextBlock Text="Gemini API Key" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="GeminiKeyBox" Margin="0,0,0,10"/>
+
+                        <TextBlock Text="Claude API Key" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="ClaudeKeyBox" Margin="0,0,0,12"/>
+
+                        <Border Background="#141724" BorderBrush="#2C314A" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="OpenAI-Compatible Endpoint (OpenAI, OpenRouter, DeepSeek, Groq, Ollama)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <WrapPanel Margin="0,0,0,8">
+                                    <Button Content="Preset: OpenAI" Margin="0,0,6,4" Click="PresetOpenAi_Click"/>
+                                    <Button Content="Preset: OpenRouter" Margin="0,0,6,4" Click="PresetOpenRouter_Click"/>
+                                    <Button Content="Preset: DeepSeek" Margin="0,0,6,4" Click="PresetDeepSeek_Click"/>
+                                    <Button Content="Preset: Ollama (Local)" Margin="0,0,6,4" Click="PresetOllama_Click"/>
+                                </WrapPanel>
+                                <TextBlock Text="Base URL" FontSize="12" Foreground="#9AA3C2"/>
+                                <TextBox x:Name="OpenAiBaseUrlBox" Margin="0,2,0,8"/>
+                                <TextBlock Text="Model Name" FontSize="12" Foreground="#9AA3C2"/>
+                                <TextBox x:Name="OpenAiModelBox" Margin="0,2,0,8"/>
+                                <TextBlock Text="API Key (optional for localhost / Ollama)" FontSize="12" Foreground="#9AA3C2"/>
+                                <TextBox x:Name="OpenAiKeyBox" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="Reply Language" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="LanguageCombo" Height="32" Width="200" HorizontalAlignment="Left">
+                            <ComboBoxItem Content="Auto"/>
+                            <ComboBoxItem Content="Swedish"/>
+                            <ComboBoxItem Content="English"/>
+                        </ComboBox>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 2: Integrations & Discord -->
+            <TabItem Header="🔌 Integrations">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="Obsidian Vault Path" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="ObsidianPathBox" Margin="0,0,0,10"/>
+
+                        <TextBlock Text="Repositories Root Path" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="ReposPathBox" Margin="0,0,0,10"/>
+
+                        <TextBlock Text="GitHub Token (or leave empty to auto-detect from gh CLI)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="GitHubTokenBox" Margin="0,0,0,10"/>
+
+                        <TextBlock Text="Slack Token (xoxp-... or xoxb-...)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="SlackTokenBox" Margin="0,0,0,12"/>
+
+                        <Border Background="#141724" BorderBrush="#2C314A" BorderThickness="1" CornerRadius="6" Padding="10">
+                            <StackPanel>
+                                <TextBlock Text="🤖 Discord Mobile Bridge" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <CheckBox x:Name="DiscordEnabledCheck" Content="Enable Discord Bridge (requires Message Content Intent in Discord Developer Portal)"/>
+                                <TextBlock Text="Discord Bot Token" FontSize="12" Foreground="#9AA3C2"/>
+                                <TextBox x:Name="DiscordTokenBox" Margin="0,2,0,8"/>
+                                <TextBlock Text="Allowed Discord User ID (strict allowlist — only this user can talk to Slime)" FontSize="12" Foreground="#9AA3C2"/>
+                                <TextBox x:Name="DiscordUserIdBox" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 3: Voice & Safety -->
+            <TabItem Header="🛡️ Voice &amp; Safety">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="Voice &amp; Audio" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <CheckBox x:Name="VoiceTtsCheck" Content="Enable Voice TTS (Windows SAPI reads Slime's replies aloud)"/>
+                        <TextBlock Text="Tip: Press Ctrl+Alt+V anywhere on Windows (or click 🎙️ in Chat) to toggle Push-to-Talk voice recording."
+                                   FontSize="12" Foreground="#9AA3C2" TextWrapping="Wrap" Margin="0,2,0,14"/>
+
+                        <TextBlock Text="Security &amp; Human-in-the-Loop" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <CheckBox x:Name="ApprovalGateCheck" Content="Require explicit approval prompts for Google Calendar &amp; external MCP tools"/>
+                        <TextBlock Text="Note: Local git commits, Slack sends, GitHub PR comments, and terminal commands ALWAYS require explicit approval."
+                                   FontSize="12" Foreground="#9AA3C2" TextWrapping="Wrap" Margin="0,2,0,14"/>
+
+                        <TextBlock Text="Desktop Behavior" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <CheckBox x:Name="RoamingCheck" Content="Allow Slime to roam freely on the desktop"/>
+                        <CheckBox x:Name="AutoStartCheck" Content="Start Slime automatically with Windows"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 4: MCP & Skills -->
+            <TabItem Header="🧩 MCP &amp; Skills">
+                <Grid Margin="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Text="Configured stdio MCP Servers" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+                    <ListBox x:Name="McpListBox" Grid.Row="1" Background="#141724" Foreground="#E6E9F5" BorderBrush="#353B55" Margin="0,0,0,10"/>
+
+                    <Grid Grid.Row="2" Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="110"/>
+                            <ColumnDefinition Width="120"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="McpNameBox" Grid.Column="0" Margin="0,0,6,0" ToolTip="Server name (e.g. filesystem)"/>
+                        <TextBox x:Name="McpCmdBox" Grid.Column="1" Margin="0,0,6,0" ToolTip="Command (e.g. npx)"/>
+                        <TextBox x:Name="McpArgsBox" Grid.Column="2" Margin="0,0,6,0" ToolTip="Arguments (e.g. -y @modelcontextprotocol/server-filesystem .)"/>
+                        <Button Grid.Column="3" Content="Add" Margin="0,0,6,0" Click="AddMcpServer_Click"/>
+                        <Button Grid.Column="4" Content="Remove" Click="RemoveMcpServer_Click"/>
+                    </Grid>
+
+                    <StackPanel Grid.Row="3" Orientation="Horizontal">
+                        <Button Content="📚 Open SlimeBrain/skills/ Folder" Click="OpenSkillsFolder_Click"/>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Footer -->
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="Cancel" Width="90" Margin="0,0,8,0" Click="Cancel_Click"/>
+            <Button Content="Save &amp; Apply" Width="120" Background="#3B82F6" BorderBrush="#60A5FA" FontWeight="SemiBold" Click="Save_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

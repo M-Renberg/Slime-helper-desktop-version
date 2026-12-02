@@ -1813,11 +1813,28 @@ namespace SlimeHelper
 
         public bool IsDiscordBridgeRunning => _discordBridge.IsRunning;
 
+        public void OpenSettingsWindow()
+        {
+            var dlg = new SettingsWindow(this, _brainManager) { Owner = this };
+            if (dlg.ShowDialog() == true)
+            {
+                ShowTempMessage("Settings saved and applied!", "CUTE", 4);
+            }
+        }
+
+        private void OnOpenSettingsWindowClick(object sender, RoutedEventArgs e)
+        {
+            OpenSettingsWindow();
+        }
+
         public void RefreshPhase5MenuChecks()
         {
             try
             {
                 var settings = LoadFullSettings();
+                if (GeminiCheck != null) GeminiCheck.IsChecked = string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase);
+                if (ClaudeCheck != null) ClaudeCheck.IsChecked = string.Equals(settings.SelectedProvider, "Claude", StringComparison.OrdinalIgnoreCase);
+                if (OpenAiCheck != null) OpenAiCheck.IsChecked = string.Equals(settings.SelectedProvider, "OpenAI", StringComparison.OrdinalIgnoreCase);
                 if (DiscordBridgeMenuItem != null) DiscordBridgeMenuItem.IsChecked = settings.DiscordBridgeEnabled;
                 if (VoiceTtsMenuItem != null) VoiceTtsMenuItem.IsChecked = settings.VoiceTtsEnabled;
                 if (ApprovalGateMenuItem != null) ApprovalGateMenuItem.IsChecked = settings.RequireApprovalForSensitiveActions;
@@ -2011,12 +2028,18 @@ namespace SlimeHelper
             try
             {
                 var settings = LoadFullSettings();
-                IAiProvider provider = GetAiProvider(settings.SelectedProvider);
-                string apiKey = (settings.SelectedProvider == "Claude") ? settings.ClaudeKey : settings.GeminiKey;
-
-                if (string.IsNullOrWhiteSpace(apiKey) || apiKey == "Enter your Key here!")
+                IAiProvider provider = GetAiProvider(settings.SelectedProvider, settings);
+                string apiKey = settings.SelectedProvider.ToLowerInvariant() switch
                 {
-                    throw new InvalidOperationException($"Missing API Key for {settings.SelectedProvider}. Check settings!");
+                    "claude" => settings.ClaudeKey,
+                    "openai" or "custom" or "ollama" => settings.OpenAiCompatibleApiKey,
+                    _ => settings.GeminiKey
+                };
+
+                bool requiresKey = provider is not OpenAiCompatibleProvider openAi || !openAi.IsLocalEndpoint;
+                if (requiresKey && (string.IsNullOrWhiteSpace(apiKey) || apiKey == "Enter your Key here!"))
+                {
+                    throw new InvalidOperationException($"Missing API Key for {settings.SelectedProvider}. Open Settings & Setup Wizard to configure it!");
                 }
 
                 // 1. Vilken konversationstråd är vi i? 
@@ -2521,11 +2544,14 @@ namespace SlimeHelper
             StartInteractionTimer(displayTime);
         }
 
-        public static IAiProvider GetAiProvider(string providerName)
+        public static IAiProvider GetAiProvider(string providerName, SlimeSettings? settings = null)
         {
-            return providerName.ToLowerInvariant() switch
+            return (providerName ?? "Gemini").ToLowerInvariant() switch
             {
                 "claude" => new ClaudeProvider(),
+                "openai" or "custom" or "ollama" => new OpenAiCompatibleProvider(
+                    settings?.OpenAiCompatibleBaseUrl,
+                    settings?.OpenAiCompatibleModel),
                 _ => new GeminiProvider()
             };
         }
@@ -2537,11 +2563,9 @@ namespace SlimeHelper
                 string selectedProvider = item.Tag?.ToString() ?? "Gemini";
                 var config = LoadFullSettings();
                 config.SelectedProvider = selectedProvider;
-                string json = JsonSerializer.Serialize(config, JsonOptions);
-                File.WriteAllText(settingsPath, json);
+                SaveFullSettings(config);
 
-                GeminiCheck.IsChecked = (selectedProvider == "Gemini");
-                ClaudeCheck.IsChecked = (selectedProvider == "Claude");
+                RefreshPhase5MenuChecks();
 
                 ShowTempMessage($"Brain switched to {selectedProvider}!", "CUTE", 3);
             }

@@ -9,11 +9,15 @@ namespace SlimeHelper
             "Never write lines that begin with \"System:\", \"Slime:\" or \"User:\" - the application adds those itself. " +
             "Never use emojis in what you say.";
 
+        private static bool RequiresApiKey(IAiProvider provider) =>
+            provider is not OpenAiCompatibleProvider openAi || !openAi.IsLocalEndpoint;
+
         public static async Task<string> AskSlime(string userPrompt, IAiProvider provider, string apiKey)
         {
-            if (string.IsNullOrEmpty(apiKey) ||
-                apiKey == "Enter your key here!" ||
-                apiKey == "Enter your Key here!")
+            if (RequiresApiKey(provider) &&
+                (string.IsNullOrEmpty(apiKey) ||
+                 apiKey == "Enter your key here!" ||
+                 apiKey == "Enter your Key here!"))
             {
                 return "My brain is empty! Please set my API Key in the settings menu first.";
             }
@@ -43,9 +47,10 @@ namespace SlimeHelper
             Action<string>? onTextDelta = null,
             CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrEmpty(apiKey) ||
-                apiKey == "Enter your key here!" ||
-                apiKey == "Enter your Key here!")
+            if (RequiresApiKey(provider) &&
+                (string.IsNullOrEmpty(apiKey) ||
+                 apiKey == "Enter your key here!" ||
+                 apiKey == "Enter your Key here!"))
             {
                 return new AiAgentResponse("My brain is empty! Please set my API Key in the settings menu first.", [], IsError: true);
             }

@@ -104,6 +104,26 @@ Den här filen sammanfattar nästa steg för att utveckla Slime till en ännu st
 
 ---
 
+## Fas 6 – Delbarhet & Flexibilitet (Setup Wizard & BYO LLM) ✅
+
+### 6.1 Generell `OpenAiCompatibleProvider` ✅
+- **Mål:** Med en enda provider låsa upp OpenAI, OpenRouter, DeepSeek, Groq och lokal Ollama/LM Studio (BYO Endpoint + Modell + API-nyckel).
+- **Implementerat:** `OpenAiCompatibleProvider.cs` med SSE-streaming, native tool calling, bildbilagor och tillåten tom API-nyckel mot `localhost`/`127.0.0.1`.
+
+### 6.2 Samlat `SettingsWindow` / Setup Wizard ✅
+- **Mål:** Ett snyggt mörkt inställningsfönster i samma stil som `ChatWindow` med flikar för **AI Brain**, **Integrations (Obsidian, Repos, GitHub, Slack, Discord)**, **Voice & Safety** och **MCP & Skills**, samt `/settings`-kommando och enkel onboarding för nya användare.
+- **Implementerat:** `SettingsWindow.xaml` + `SettingsWindow.xaml.cs` med 1-klickspresets (OpenAI, OpenRouter, DeepSeek, Ollama), öppnas via *Settings -> Setup Wizard & All Settings...* eller `/settings` (`/setup`).
+
+---
+
+## Fas 7 – Naturlig AI-röst (Framtida)
+
+### 7.1 Slime pratar tillbaka med egen karaktärsröst
+- **Mål:** Uppgradera från grundläggande Windows SAPI-TTS till en naturlig, uttrycksfull AI-röst som passar Slimes personlighet och synkar med hennes prat-animationer.
+- **Tänkbara motorer:** Gemini TTS / ElevenLabs / OpenAI TTS eller snabb lokal neural TTS (t.ex. Kokoro / Piper) med röstval och hastighet/tonhöjd i `SettingsWindow`.
+
+---
+
 ## Parkerade idéer (Backlog)
 
 ### Lokal LLM-integration (t.ex. Qwen 3.5 4B via Ollama)

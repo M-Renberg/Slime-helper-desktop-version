@@ -66,12 +66,21 @@
                     <TextBlock Text="⚙️"/>
                 </MenuItem.Icon>
 
+                <MenuItem Header="Setup Wizard &amp; All Settings..." Click="OnOpenSettingsWindowClick" FontWeight="SemiBold">
+                    <MenuItem.Icon>
+                        <TextBlock Text="✨"/>
+                    </MenuItem.Icon>
+                </MenuItem>
+
+                <Separator/>
+
                 <MenuItem Header="AI Brain">
                     <MenuItem.Icon>
                         <TextBlock Text="🧠"/>
                     </MenuItem.Icon>
                     <MenuItem Header="Gemini" Click="OnProviderChangeClick" Tag="Gemini" IsCheckable="True" x:Name="GeminiCheck"/>
                     <MenuItem Header="Claude" Click="OnProviderChangeClick" Tag="Claude" IsCheckable="True" x:Name="ClaudeCheck"/>
+                    <MenuItem Header="OpenAI / Custom / Ollama" Click="OnProviderChangeClick" Tag="OpenAI" IsCheckable="True" x:Name="OpenAiCheck"/>
                 </MenuItem>
 
                 <Separator/>
