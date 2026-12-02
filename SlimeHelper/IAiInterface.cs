@@ -237,6 +237,7 @@ namespace SlimeHelper
         {
             if (prompt.StartsWith("remember that ", StringComparison.OrdinalIgnoreCase))
             {
+                _memory = AiMemoryStorage.Load();
                 string fact = prompt[14..].Trim();
                 _memory.AddOrUpdateNode(new MemoryNode
                 {
@@ -749,6 +750,7 @@ namespace SlimeHelper
         {
             if (prompt.StartsWith("remember that ", StringComparison.OrdinalIgnoreCase))
             {
+                _memory = AiMemoryStorage.Load();
                 string fact = prompt[14..].Trim();
                 _memory.AddOrUpdateNode(new MemoryNode
                 {

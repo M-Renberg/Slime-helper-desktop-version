@@ -235,12 +235,6 @@ namespace SlimeHelper
             InitializeComponent();
 
             // Thread-safe Human-in-the-Loop confirmation dialog before Slime runs checks, commits, or sensitive actions
-            Closed += (_, _) =>
-            {
-                _mcpClient.Dispose();
-                _discordBridge.Dispose();
-                VoiceService.Dispose();
-            };
             SlimeToolManager.ConfirmRun = (title, message) =>
             {
                 bool ShowPrompt() =>
@@ -488,14 +482,24 @@ namespace SlimeHelper
             ShowSlimeReaction("IDLE", "");
             RunStatusCheck();
 
-            Closed += (s, e) =>
-            {
-                _gitHubWatcher.Dispose();
-                _slackWatcher.Dispose();
-                _wordWatcher.Dispose();
-                _activityWatcher.Dispose();
-                _codeWatcher.Dispose();
-            };
+            Closed += (s, e) => DisposeAllServices();
+        }
+
+        private bool _servicesDisposed;
+        private void DisposeAllServices()
+        {
+            if (_servicesDisposed) return;
+            _servicesDisposed = true;
+
+            try { _cliCommandWatcher?.Dispose(); } catch { }
+            try { _gitHubWatcher.Dispose(); } catch { }
+            try { _slackWatcher.Dispose(); } catch { }
+            try { _wordWatcher.Dispose(); } catch { }
+            try { _activityWatcher.Dispose(); } catch { }
+            try { _codeWatcher.Dispose(); } catch { }
+            try { _mcpClient.Dispose(); } catch { }
+            try { _discordBridge.Dispose(); } catch { }
+            try { VoiceService.Dispose(); } catch { }
         }
 
         // --- SMARTA TIMERS FÖR MEDDELANDEN ---
@@ -823,10 +827,7 @@ namespace SlimeHelper
 
         private void CloseApp(object sender, RoutedEventArgs e)
         {
-            _gitHubWatcher.Dispose();
-            _wordWatcher.Dispose();
-            _activityWatcher.Dispose();
-            _codeWatcher.Dispose();
+            DisposeAllServices();
             Application.Current.Shutdown();
         }
 
@@ -1860,6 +1861,18 @@ namespace SlimeHelper
             IReadOnlyList<AiImageAttachment>? images = null,
             Action<string>? onCompleted = null)
         {
+            if (_isAiBusy)
+            {
+                const string busyMsg = "Slime is already busy with another request. Please wait a moment and try again.";
+                WriteCliResponse(cliRequestId, busyMsg, true);
+                onCompleted?.Invoke(busyMsg);
+                if (string.Equals(source, "ChatWindow", StringComparison.OrdinalIgnoreCase))
+                {
+                    _chatWindow?.AddSystemMessage($"⏳ {busyMsg}");
+                }
+                return;
+            }
+
             isInteracting = true;
             _isAiBusy = true;
             _activeRequestSource = string.IsNullOrWhiteSpace(source) ? "App" : source;

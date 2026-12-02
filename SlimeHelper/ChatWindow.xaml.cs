@@ -53,15 +53,15 @@ namespace SlimeHelper
             _gitHubWatcher = gitHubWatcher;
             _gitHubService = gitHubWatcher?.Service ?? new GitHubService();
 
-            // Subscribe to MainWindow AI pipeline events
+            // Subscribe to MainWindow AI pipeline events (unsubscribed cleanly in OnClosed)
             _mainWindow.AiStatusChanged += OnAiStatusChanged;
             _mainWindow.AiStreamChunkReceived += OnAiStreamChunkReceived;
             _mainWindow.AiResponseReceived += OnAiResponseReceived;
             _mainWindow.AiErrorOccurred += OnAiErrorOccurred;
             _mainWindow.AiUserMessageReceived += OnAiUserMessageReceived;
-            _mainWindow.FocusTimerCompleted += msg => Dispatcher.Invoke(() => AddSystemMessage($"⏱️ {msg}"));
-            _mainWindow.ReminderTriggered += msg => Dispatcher.Invoke(() => AddSystemMessage($"⏰ Reminder: {msg}"));
-            _mainWindow.MoodChanged += mem => Dispatcher.Invoke(() => UpdateMoodUI(mem));
+            _mainWindow.FocusTimerCompleted += OnFocusTimerCompleted;
+            _mainWindow.ReminderTriggered += OnReminderTriggered;
+            _mainWindow.MoodChanged += OnMoodChanged;
 
             UpdateMoodUI(_mainWindow.GetCurrentMoodMemory());
             RefreshThreads();
@@ -72,6 +72,28 @@ namespace SlimeHelper
                 InputTextBox.Focus();
                 ScrollToBottom();
             };
+        }
+
+        private void OnFocusTimerCompleted(string msg) =>
+            Dispatcher.InvokeAsync(() => { if (IsLoaded) AddSystemMessage($"⏱️ {msg}"); });
+
+        private void OnReminderTriggered(string msg) =>
+            Dispatcher.InvokeAsync(() => { if (IsLoaded) AddSystemMessage($"⏰ Reminder: {msg}"); });
+
+        private void OnMoodChanged(SlimeMemory mem) =>
+            Dispatcher.InvokeAsync(() => { if (IsLoaded) UpdateMoodUI(mem); });
+
+        protected override void OnClosed(EventArgs e)
+        {
+            _mainWindow.AiStatusChanged -= OnAiStatusChanged;
+            _mainWindow.AiStreamChunkReceived -= OnAiStreamChunkReceived;
+            _mainWindow.AiResponseReceived -= OnAiResponseReceived;
+            _mainWindow.AiErrorOccurred -= OnAiErrorOccurred;
+            _mainWindow.AiUserMessageReceived -= OnAiUserMessageReceived;
+            _mainWindow.FocusTimerCompleted -= OnFocusTimerCompleted;
+            _mainWindow.ReminderTriggered -= OnReminderTriggered;
+            _mainWindow.MoodChanged -= OnMoodChanged;
+            base.OnClosed(e);
         }
 
         public void SelectThread(string threadName)
@@ -166,55 +188,64 @@ namespace SlimeHelper
 
         private async void SendMessage()
         {
-            string input = InputTextBox.Text.Trim();
-            if ((string.IsNullOrWhiteSpace(input) && _pendingAttachment == null) || IsBusy) return;
-
-            InputTextBox.Text = "";
-            PlaceholderText.Visibility = Visibility.Visible;
-
-            // Handle Slash Commands when no image is attached
-            if (input.StartsWith("/") && _pendingAttachment == null)
+            try
             {
-                await HandleCommandAsync(input);
-                return;
+                string input = InputTextBox.Text.Trim();
+                if ((string.IsNullOrWhiteSpace(input) && _pendingAttachment == null) || IsBusy) return;
+
+                InputTextBox.Text = "";
+                PlaceholderText.Visibility = Visibility.Visible;
+
+                // Handle Slash Commands when no image is attached
+                if (input.StartsWith("/") && _pendingAttachment == null)
+                {
+                    await HandleCommandAsync(input);
+                    return;
+                }
+
+                var attached = _pendingAttachment;
+                var attachedImgSource = _pendingPreviewImage;
+                ClearPendingAttachment();
+
+                string effectivePrompt = string.IsNullOrWhiteSpace(input)
+                    ? "Analyze this screenshot/image and explain what you see or any issues shown."
+                    : input;
+
+                // Normal AI Message
+                Messages.Add(new ChatUiMessage
+                {
+                    Sender = "You",
+                    Text = effectivePrompt,
+                    IsUser = true,
+                    Timestamp = DateTime.Now.ToString("HH:mm"),
+                    AttachedImage = attachedImgSource
+                });
+
+                ScrollToBottom();
+
+                IsBusy = true;
+                StatusTextBlock.Text = "Hmm... let me think...";
+                StatusBanner.Visibility = Visibility.Visible;
+
+                // Determine workingDir from bound repo if available
+                string? workingDir = null;
+                var repoMap = _brainManager.GetBoundRepos();
+                if (repoMap.TryGetValue(CurrentThread, out var boundPath))
+                {
+                    workingDir = boundPath;
+                }
+
+                List<AiImageAttachment>? images = attached != null ? [attached] : null;
+
+                // Pass source "ChatWindow" to avoid duplicate user echo
+                _mainWindow.ProcessAiRequest(effectivePrompt, workingDir: workingDir, requestedThread: CurrentThread, source: "ChatWindow", images: images);
             }
-
-            var attached = _pendingAttachment;
-            var attachedImgSource = _pendingPreviewImage;
-            ClearPendingAttachment();
-
-            string effectivePrompt = string.IsNullOrWhiteSpace(input)
-                ? "Analyze this screenshot/image and explain what you see or any issues shown."
-                : input;
-
-            // Normal AI Message
-            Messages.Add(new ChatUiMessage
+            catch (Exception ex)
             {
-                Sender = "You",
-                Text = effectivePrompt,
-                IsUser = true,
-                Timestamp = DateTime.Now.ToString("HH:mm"),
-                AttachedImage = attachedImgSource
-            });
-
-            ScrollToBottom();
-
-            IsBusy = true;
-            StatusTextBlock.Text = "Hmm... let me think...";
-            StatusBanner.Visibility = Visibility.Visible;
-
-            // Determine workingDir from bound repo if available
-            string? workingDir = null;
-            var repoMap = _brainManager.GetBoundRepos();
-            if (repoMap.TryGetValue(CurrentThread, out var boundPath))
-            {
-                workingDir = boundPath;
+                IsBusy = false;
+                StatusBanner.Visibility = Visibility.Collapsed;
+                AddSystemMessage($"⚠️ Could not send message: {ex.Message}");
             }
-
-            List<AiImageAttachment>? images = attached != null ? [attached] : null;
-
-            // Pass source "ChatWindow" to avoid duplicate user echo
-            _mainWindow.ProcessAiRequest(effectivePrompt, workingDir: workingDir, requestedThread: CurrentThread, source: "ChatWindow", images: images);
         }
 
         private async Task HandleCommandAsync(string commandText)

@@ -68,6 +68,20 @@ namespace SlimeHelper
         private Dictionary<string, string> _threadSummaries = new(StringComparer.OrdinalIgnoreCase);
 
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+        private readonly object _fileIoLock = new();
+
+        private void WriteFileAtomically(string path, string content)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            lock (_fileIoLock)
+            {
+                string? dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                string tmp = path + ".tmp";
+                File.WriteAllText(tmp, content);
+                File.Move(tmp, path, overwrite: true);
+            }
+        }
 
         // Tål kommentarer och trailing commas (gamla repo_map.json hade en //-kommentar)
         private static readonly JsonSerializerOptions ReadOptions = new()
@@ -360,10 +374,7 @@ namespace SlimeHelper
         {
             try
             {
-                if (!string.IsNullOrEmpty(_threadSummariesPath))
-                {
-                    File.WriteAllText(_threadSummariesPath, JsonSerializer.Serialize(_threadSummaries, JsonOptions));
-                }
+                WriteFileAtomically(_threadSummariesPath, JsonSerializer.Serialize(_threadSummaries, JsonOptions));
             }
             catch { }
         }
@@ -392,7 +403,7 @@ namespace SlimeHelper
 
             try
             {
-                File.WriteAllText(_historyPath, JsonSerializer.Serialize(_chatHistory, JsonOptions));
+                WriteFileAtomically(_historyPath, JsonSerializer.Serialize(_chatHistory, JsonOptions));
                 SaveThreadSummaries();
             }
             catch { }
@@ -427,7 +438,7 @@ namespace SlimeHelper
                     rolledAny = true;
                 }
 
-                File.WriteAllText(_historyPath, JsonSerializer.Serialize(_chatHistory, JsonOptions));
+                WriteFileAtomically(_historyPath, JsonSerializer.Serialize(_chatHistory, JsonOptions));
                 if (rolledAny)
                 {
                     SaveThreadSummaries();
@@ -521,7 +532,7 @@ namespace SlimeHelper
 
         private void SaveRepoMap(Dictionary<string, string> map)
         {
-            File.WriteAllText(RepoMapPath, JsonSerializer.Serialize(map, JsonOptions));
+            WriteFileAtomically(RepoMapPath, JsonSerializer.Serialize(map, JsonOptions));
         }
 
         /// <summary>
@@ -953,8 +964,8 @@ namespace SlimeHelper
             try
             {
                 string json = JsonSerializer.Serialize(memory, JsonOptions);
-                File.WriteAllText(_memoryBankPath, json);
-                File.WriteAllText(_profilePath, json);
+                WriteFileAtomically(_memoryBankPath, json);
+                WriteFileAtomically(_profilePath, json);
             }
             catch { }
         }
@@ -1148,10 +1159,7 @@ namespace SlimeHelper
         {
             try
             {
-                if (!string.IsNullOrEmpty(_remindersPath))
-                {
-                    File.WriteAllText(_remindersPath, JsonSerializer.Serialize(reminders, JsonOptions));
-                }
+                WriteFileAtomically(_remindersPath, JsonSerializer.Serialize(reminders, JsonOptions));
             }
             catch { }
         }
@@ -1318,10 +1326,7 @@ namespace SlimeHelper
         {
             try
             {
-                if (!string.IsNullOrEmpty(_scheduledTasksPath))
-                {
-                    File.WriteAllText(_scheduledTasksPath, JsonSerializer.Serialize(tasks, JsonOptions));
-                }
+                WriteFileAtomically(_scheduledTasksPath, JsonSerializer.Serialize(tasks, JsonOptions));
             }
             catch { }
         }
@@ -1806,7 +1811,7 @@ namespace SlimeHelper
             {
                 if (!string.IsNullOrEmpty(_waitingOnPath))
                 {
-                    File.WriteAllText(_waitingOnPath, JsonSerializer.Serialize(items, JsonOptions));
+                    WriteFileAtomically(_waitingOnPath, JsonSerializer.Serialize(items, JsonOptions));
                 }
             }
             catch { }
