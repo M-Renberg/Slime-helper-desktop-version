@@ -165,11 +165,10 @@ namespace SlimeHelper
 
     public class GeminiProvider : IAiProvider
     {
-        public const string DefaultModel = "gemini-3.8-flash";
+        public const string DefaultModel = "gemini-2.5-flash";
 
         public static readonly string[] FallbackModels =
         [
-            "gemini-3.8-flash",
             "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
             "gemini-2.0-flash"
@@ -229,7 +228,7 @@ namespace SlimeHelper
             if (wasFallback)
             {
                 _preferredModel = model;
-                _preferredModelUntil = DateTime.UtcNow.AddMinutes(3);
+                _preferredModelUntil = DateTime.UtcNow.AddMinutes(15);
             }
         }
 
@@ -702,11 +701,10 @@ namespace SlimeHelper
     // Claude Provider
     public class ClaudeProvider : IAiProvider
     {
-        public const string DefaultModel = "claude-5-5-sonnet";
+        public const string DefaultModel = "claude-3-7-sonnet-latest";
 
         public static readonly string[] FallbackModels =
         [
-            "claude-5-5-sonnet",
             "claude-3-7-sonnet-latest",
             "claude-3-5-sonnet-20241022",
             "claude-3-5-sonnet-20240620",
@@ -742,7 +740,7 @@ namespace SlimeHelper
             if (wasFallback)
             {
                 _preferredModel = model;
-                _preferredModelUntil = DateTime.UtcNow.AddMinutes(3);
+                _preferredModelUntil = DateTime.UtcNow.AddMinutes(15);
             }
         }
 

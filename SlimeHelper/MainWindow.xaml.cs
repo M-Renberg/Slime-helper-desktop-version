@@ -2393,7 +2393,10 @@ namespace SlimeHelper
                     {
                         conversationTurns.Add(AiConversationTurn.Assistant(agentResp.Text, agentResp.ToolCalls));
                         var updatedResults = agentResp.ToolCalls
-                            .Select(tc => new AiToolResult(tc.Id, tc.Name, fullToolFeedback))
+                            .Select((tc, idx) => new AiToolResult(
+                                tc.Id,
+                                tc.Name,
+                                idx == 0 ? fullToolFeedback : "See combined tool results above."))
                             .ToList();
                         conversationTurns.Add(AiConversationTurn.Tool(updatedResults));
 
