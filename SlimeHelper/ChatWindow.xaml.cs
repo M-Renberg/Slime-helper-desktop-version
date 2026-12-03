@@ -1770,6 +1770,35 @@ namespace SlimeHelper
             SnapActiveWindowToAttachment();
         }
 
+        private void CopyMessage_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string text && !string.IsNullOrEmpty(text))
+            {
+                try
+                {
+                    Clipboard.SetText(text);
+                    string orig = btn.Content?.ToString() ?? "📋";
+                    btn.Content = "✓";
+                    var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+                    timer.Tick += (_, _) =>
+                    {
+                        timer.Stop();
+                        btn.Content = orig;
+                    };
+                    timer.Start();
+                }
+                catch { }
+            }
+        }
+
+        private void ToggleMoreChips_Click(object sender, RoutedEventArgs e)
+        {
+            if (ExtraChipsPanel == null || ToggleMoreChipsButton == null) return;
+            bool expanding = ExtraChipsPanel.Visibility != Visibility.Visible;
+            ExtraChipsPanel.Visibility = expanding ? Visibility.Visible : Visibility.Collapsed;
+            ToggleMoreChipsButton.Content = expanding ? "▴ Less" : "⋯ More";
+        }
+
         private void PushToTalkButton_Click(object sender, RoutedEventArgs e)
         {
             var voice = _mainWindow.VoiceService;

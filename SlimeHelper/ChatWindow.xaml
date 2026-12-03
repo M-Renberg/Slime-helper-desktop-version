@@ -265,10 +265,11 @@
                                     </Border.Effect>
 
                                     <StackPanel>
-                                        <!-- Header: Sender and Time -->
+                                        <!-- Header: Sender, Time, and Copy -->
                                         <Grid Margin="0,0,0,4">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
 
@@ -276,13 +277,27 @@
                                                        Text="{Binding Sender}"
                                                        FontSize="11"
                                                        FontWeight="Bold"
-                                                       Foreground="#A6B0C7"/>
+                                                       Foreground="#A6B0C7"
+                                                       VerticalAlignment="Center"/>
 
                                             <TextBlock Grid.Column="1"
                                                        Text="{Binding Timestamp}"
                                                        FontSize="10"
                                                        Foreground="#6B7280"
-                                                       Margin="8,0,0,0"/>
+                                                       Margin="8,0,4,0"
+                                                       VerticalAlignment="Center"/>
+
+                                            <Button Grid.Column="2"
+                                                    Content="📋"
+                                                    Tag="{Binding Text}"
+                                                    Click="CopyMessage_Click"
+                                                    ToolTip="Copy message"
+                                                    FontSize="10"
+                                                    Padding="4,1"
+                                                    Background="Transparent"
+                                                    BorderThickness="0"
+                                                    Foreground="#8B949E"
+                                                    Cursor="Hand"/>
                                         </Grid>
 
                                         <!-- Attached Image Thumbnail (Multimodal) -->
@@ -294,12 +309,18 @@
                                                Margin="0,2,0,6"
                                                HorizontalAlignment="Left"/>
 
-                                        <!-- Message Content (Markdown rendered) -->
-                                        <TextBlock local:MarkdownHelper.Markdown="{Binding Text, Mode=OneWay}"
-                                                   Foreground="{Binding TextColor}"
-                                                   FontSize="13"
-                                                   FontFamily="Segoe UI"
-                                                   TextWrapping="Wrap"/>
+                                        <!-- Message Content (Selectable + Markdown rendered) -->
+                                        <RichTextBox local:MarkdownHelper.Markdown="{Binding Text, Mode=OneWay}"
+                                                     Foreground="{Binding TextColor}"
+                                                     FontSize="13"
+                                                     FontFamily="Segoe UI"
+                                                     IsReadOnly="True"
+                                                     IsDocumentEnabled="True"
+                                                     Background="Transparent"
+                                                     BorderThickness="0"
+                                                     Padding="0"
+                                                     Margin="0"
+                                                     SelectionBrush="#3B82F6"/>
                                     </StackPanel>
                                 </Border>
                             </Grid>
@@ -327,38 +348,40 @@
                 </StackPanel>
             </Border>
 
-            <!-- 5. Quick Command Chips -->
+            <!-- 5. Quick Command Chips (Wrapped cleanly inside window bounds) -->
             <Border Grid.Row="4"
                     Background="#191B26"
-                    Padding="12,4,12,6"
+                    Padding="10,6,10,4"
                     BorderBrush="#252839"
                     BorderThickness="0,1,0,0">
-                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                    <StackPanel Orientation="Horizontal">
-                        <Button Content="❓ /help" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/help"/>
-                        <Button Content="☀️ /brief" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/brief"/>
-                        <Button Content="🗓️ /plan" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/plan"/>
-                        <Button Content="📋 /meeting" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/meeting "/>
-                        <Button Content="⏳ /waiting" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/waiting"/>
-                        <Button Content="🏁 /eod" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/eod"/>
-                        <Button Content="📆 /week" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/week"/>
-                        <Button Content="↩️ /undo" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/undo"/>
-                        <Button Content="✅ /commit" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/commit"/>
-                        <Button Content="⏰ /remind" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/remind "/>
-                        <Button Content="🔧 /gh fix" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/gh fix"/>
-                        <Button Content="💖 /mood" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/mood"/>
-                        <Button Content="📝 /todo" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/todo"/>
-                        <Button Content="✅ /todo done" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/todo done "/>
-                        <Button Content="⏱️ /focus 25" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/focus 25"/>
-                        <Button Content="🎨 /skin" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/skin "/>
-                        <Button Content="📅 /cal" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/cal "/>
-                        <Button Content="📁 /notes" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/notes"/>
-                        <Button Content="🔗 /bind" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/bind "/>
-                        <Button Content="🐙 /gh status" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/gh status"/>
-                        <Button Content="🚀 /gh runs" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/gh runs"/>
-                        <Button Content="🔀 /pr" Style="{StaticResource PillButtonStyle}" Click="QuickChip_Click" Tag="/pr "/>
-                    </StackPanel>
-                </ScrollViewer>
+                <StackPanel>
+                    <WrapPanel Orientation="Horizontal">
+                        <Button Content="⚙️ /settings" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/settings"/>
+                        <Button Content="❓ /help" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/help"/>
+                        <Button Content="☀️ /brief" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/brief"/>
+                        <Button Content="🗓️ /plan" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/plan"/>
+                        <Button Content="📝 /todo" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/todo"/>
+                        <Button Content="⏰ /remind" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/remind "/>
+                        <Button Content="✅ /commit" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/commit"/>
+                        <Button x:Name="ToggleMoreChipsButton" Content="⋯ More" Style="{StaticResource PillButtonStyle}" Margin="0,0,0,4" Click="ToggleMoreChips_Click"/>
+                    </WrapPanel>
+                    <WrapPanel x:Name="ExtraChipsPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,2,0,0">
+                        <Button Content="📋 /meeting" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/meeting "/>
+                        <Button Content="⏳ /waiting" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/waiting"/>
+                        <Button Content="🏁 /eod" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/eod"/>
+                        <Button Content="📆 /week" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/week"/>
+                        <Button Content="⏰ /cron" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/cron list"/>
+                        <Button Content="📚 /skills" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/skills"/>
+                        <Button Content="🤖 /discord" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/discord status"/>
+                        <Button Content="🔧 /gh fix" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/gh fix"/>
+                        <Button Content="🐙 /gh status" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/gh status"/>
+                        <Button Content="🔀 /pr" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/pr "/>
+                        <Button Content="↩️ /undo" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/undo"/>
+                        <Button Content="⏱️ /focus 25" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/focus 25"/>
+                        <Button Content="📅 /cal" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/cal "/>
+                        <Button Content="📁 /notes" Style="{StaticResource PillButtonStyle}" Margin="0,0,5,4" Click="QuickChip_Click" Tag="/notes"/>
+                    </WrapPanel>
+                </StackPanel>
             </Border>
 
             <!-- 6. Input Bar -->

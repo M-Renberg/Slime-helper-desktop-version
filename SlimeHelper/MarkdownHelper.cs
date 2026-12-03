@@ -3,12 +3,13 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace SlimeHelper
 {
     /// <summary>
-    /// Lightweight zero-dependency WPF Markdown renderer for TextBlock.
+    /// Lightweight zero-dependency WPF Markdown renderer for both TextBlock and selectable RichTextBox.
     /// Supports fenced code blocks, headings, bullet lists, bold, italic, and inline code.
     /// </summary>
     public static class MarkdownHelper
@@ -34,13 +35,56 @@ namespace SlimeHelper
 
         private static void OnMarkdownChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
-            if (d is not TextBlock tb) return;
-            RenderMarkdown(tb, e.NewValue as string ?? "");
+            string markdown = e.NewValue as string ?? "";
+
+            if (d is RichTextBox rtb)
+            {
+                EnsureMouseWheelForwarding(rtb);
+                RenderMarkdownToRichTextBox(rtb, markdown);
+            }
+            else if (d is TextBlock tb)
+            {
+                tb.Inlines.Clear();
+                PopulateInlines(tb.Inlines, markdown, tb.FontSize);
+            }
         }
 
-        private static void RenderMarkdown(TextBlock tb, string markdown)
+        private static void EnsureMouseWheelForwarding(RichTextBox rtb)
         {
-            tb.Inlines.Clear();
+            rtb.PreviewMouseWheel -= ForwardMouseWheelToParent;
+            rtb.PreviewMouseWheel += ForwardMouseWheelToParent;
+        }
+
+        private static void ForwardMouseWheelToParent(object sender, MouseWheelEventArgs e)
+        {
+            if (e.Handled || sender is not UIElement el) return;
+            e.Handled = true;
+            var parentEvent = new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+            {
+                RoutedEvent = UIElement.MouseWheelEvent,
+                Source = sender
+            };
+            (VisualTreeHelper.GetParent(el) as UIElement)?.RaiseEvent(parentEvent);
+        }
+
+        private static void RenderMarkdownToRichTextBox(RichTextBox rtb, string markdown)
+        {
+            var doc = new FlowDocument
+            {
+                PagePadding = new Thickness(0),
+                FontFamily = rtb.FontFamily,
+                FontSize = rtb.FontSize,
+                Foreground = rtb.Foreground
+            };
+
+            var para = new Paragraph { Margin = new Thickness(0) };
+            PopulateInlines(para.Inlines, markdown, rtb.FontSize);
+            doc.Blocks.Add(para);
+            rtb.Document = doc;
+        }
+
+        private static void PopulateInlines(InlineCollection inlines, string markdown, double baseFontSize)
+        {
             if (string.IsNullOrEmpty(markdown)) return;
 
             string[] lines = markdown.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
@@ -57,17 +101,17 @@ namespace SlimeHelper
                     continue;
                 }
 
-                if (tb.Inlines.Count > 0)
+                if (inlines.Count > 0)
                 {
-                    tb.Inlines.Add(new LineBreak());
+                    inlines.Add(new LineBreak());
                 }
 
                 if (inCodeBlock)
                 {
-                    tb.Inlines.Add(new Run(line)
+                    inlines.Add(new Run(line)
                     {
                         FontFamily = MonoFont,
-                        FontSize = Math.Max(11, tb.FontSize - 1),
+                        FontSize = Math.Max(11, baseFontSize - 1),
                         Foreground = CodeForeground,
                         Background = CodeBackground
                     });
@@ -79,14 +123,13 @@ namespace SlimeHelper
                 if (headingMatch.Success)
                 {
                     int level = headingMatch.Groups[1].Value.Length;
-                    double size = level == 1 ? tb.FontSize + 3 : (level == 2 ? tb.FontSize + 2 : tb.FontSize + 1);
-                    var run = new Run(headingMatch.Groups[2].Value.Trim())
+                    double size = level == 1 ? baseFontSize + 3 : (level == 2 ? baseFontSize + 2 : baseFontSize + 1);
+                    inlines.Add(new Run(headingMatch.Groups[2].Value.Trim())
                     {
                         FontWeight = FontWeights.SemiBold,
                         FontSize = size,
                         Foreground = HeadingForeground
-                    };
-                    tb.Inlines.Add(run);
+                    });
                     continue;
                 }
 
@@ -95,45 +138,45 @@ namespace SlimeHelper
                 if (bulletMatch.Success)
                 {
                     string indent = bulletMatch.Groups[1].Value.Length >= 2 ? "    " : "";
-                    tb.Inlines.Add(new Run(indent + "• "));
-                    AppendInlineFormatted(tb, bulletMatch.Groups[2].Value);
+                    inlines.Add(new Run(indent + "• "));
+                    AppendInlineFormatted(inlines, bulletMatch.Groups[2].Value, baseFontSize);
                     continue;
                 }
 
-                AppendInlineFormatted(tb, line);
+                AppendInlineFormatted(inlines, line, baseFontSize);
             }
         }
 
-        private static void AppendInlineFormatted(TextBlock tb, string text)
+        private static void AppendInlineFormatted(InlineCollection inlines, string text, double baseFontSize)
         {
             int lastIdx = 0;
             foreach (Match m in InlineTokenRegex.Matches(text))
             {
                 if (m.Index > lastIdx)
                 {
-                    tb.Inlines.Add(new Run(text[lastIdx..m.Index]));
+                    inlines.Add(new Run(text[lastIdx..m.Index]));
                 }
 
                 if (m.Groups["code"].Success)
                 {
-                    tb.Inlines.Add(new Run(" " + m.Groups["code"].Value + " ")
+                    inlines.Add(new Run(" " + m.Groups["code"].Value + " ")
                     {
                         FontFamily = MonoFont,
-                        FontSize = Math.Max(11, tb.FontSize - 1),
+                        FontSize = Math.Max(11, baseFontSize - 1),
                         Foreground = CodeForeground,
                         Background = CodeBackground
                     });
                 }
                 else if (m.Groups["bold"].Success)
                 {
-                    tb.Inlines.Add(new Run(m.Groups["bold"].Value)
+                    inlines.Add(new Run(m.Groups["bold"].Value)
                     {
                         FontWeight = FontWeights.Bold
                     });
                 }
                 else if (m.Groups["italic"].Success)
                 {
-                    tb.Inlines.Add(new Run(m.Groups["italic"].Value)
+                    inlines.Add(new Run(m.Groups["italic"].Value)
                     {
                         FontStyle = FontStyles.Italic
                     });
@@ -144,7 +187,7 @@ namespace SlimeHelper
 
             if (lastIdx < text.Length)
             {
-                tb.Inlines.Add(new Run(text[lastIdx..]));
+                inlines.Add(new Run(text[lastIdx..]));
             }
         }
     }
