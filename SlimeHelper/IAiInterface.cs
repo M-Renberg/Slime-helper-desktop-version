@@ -165,13 +165,13 @@ namespace SlimeHelper
 
     public class GeminiProvider : IAiProvider
     {
-        public const string DefaultModel = "gemini-2.5-flash";
+        public const string DefaultModel = "gemini-3.8-flash";
 
         public static readonly string[] FallbackModels =
         [
+            "gemini-3.8-flash",
             "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
-            "gemini-2.0-flash"
+            "gemini-2.5-flash-lite"
         ];
 
         private static string? _preferredModel;

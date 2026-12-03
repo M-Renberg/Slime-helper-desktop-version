@@ -2234,6 +2234,33 @@ namespace SlimeHelper
                     systemBuilder.AppendLine(skillsCatalog);
                 }
 
+                // Carry over recent turns if the user switched threads mid-conversation (e.g. General -> @bam or #repo)
+                if (!string.IsNullOrWhiteSpace(requestedThread) &&
+                    !requestedThread.Equals(activeThread, StringComparison.OrdinalIgnoreCase))
+                {
+                    var recentSourceMsgs = _brainManager.GetHistoryMessages(requestedThread)
+                        .Where(m => m.Role.Equals("User", StringComparison.OrdinalIgnoreCase) ||
+                                    m.Role.Equals("Slime", StringComparison.OrdinalIgnoreCase))
+                        .TakeLast(4)
+                        .ToList();
+
+                    if (recentSourceMsgs.Count > 0)
+                    {
+                        systemBuilder.AppendLine($"\n[Recent Context from {requestedThread} (previous messages before switching to {activeThread})]");
+                        foreach (var m in recentSourceMsgs)
+                        {
+                            string txt = m.Role.Equals("Slime", StringComparison.OrdinalIgnoreCase)
+                                ? SlimeToolManager.RemoveStatusLines(m.Content)
+                                : m.Content;
+                            if (!string.IsNullOrWhiteSpace(txt))
+                            {
+                                if (txt.Length > 500) txt = txt[..500] + "...";
+                                systemBuilder.AppendLine($"{m.Role}: {txt}");
+                            }
+                        }
+                    }
+                }
+
                 // Build structured multi-turn conversation history so the model gets clean user/assistant/tool roles
                 var conversationTurns = new List<AiConversationTurn>();
                 foreach (var histMsg in _brainManager.GetHistoryMessages(activeThread).TakeLast(14))

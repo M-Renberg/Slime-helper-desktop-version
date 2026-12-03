@@ -672,7 +672,17 @@ namespace SlimeHelper
                 }
 
                 // Tillåt AI:n att skapa undermappar via filnamnet (t.ex. "settings/info.md")
+                // Strip redundant leading tag folder prefix (e.g. "@BAM/file.md" or "bam/file.md" when already saving in Subjects/bam/)
                 string cleanRelativePath = filename.Replace('\\', '/').TrimStart('/');
+                if (!tag.Equals("General", StringComparison.OrdinalIgnoreCase))
+                {
+                    string rawTag = tag.Trim();
+                    string bareTag = rawTag.TrimStart('@', '#').Trim();
+                    if (!string.IsNullOrEmpty(rawTag) && cleanRelativePath.StartsWith(rawTag + "/", StringComparison.OrdinalIgnoreCase))
+                        cleanRelativePath = cleanRelativePath[(rawTag.Length + 1)..];
+                    else if (!string.IsNullOrEmpty(bareTag) && cleanRelativePath.StartsWith(bareTag + "/", StringComparison.OrdinalIgnoreCase))
+                        cleanRelativePath = cleanRelativePath[(bareTag.Length + 1)..];
+                }
                 string fullPath = Path.GetFullPath(Path.Combine(baseDir, cleanRelativePath));
 
                 // Säkerhet: Hoppa inte ur minnesmappen med ../

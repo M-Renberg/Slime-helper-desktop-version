@@ -735,7 +735,7 @@ namespace SlimeHelper
             "Never announce an action instead of doing it. If you cannot or should not make the change, say so plainly and explain why.]";
 
         public const string NothingChangedNoToolsWarning =
-            "*(⚠ Nothing was saved or changed: the General chat has no tools. Mention a repo or an @subject so I can work with files and memory.)*";
+            "*(⚠ Nothing was saved or changed yet — clarify where to save it, or mention a #repo / @subject if it belongs to a specific project.)*";
 
         public const string NothingChangedRequestNote =
             "[SYSTEM NOTE: The user asked for a change, but the application wrote NOTHING. That change does NOT exist.]";
