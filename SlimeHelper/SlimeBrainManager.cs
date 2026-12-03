@@ -1259,12 +1259,13 @@ namespace SlimeHelper
 
         public (bool Success, string Message, SlimeReminder? Reminder) AddReminder(
             string whenText,
-            string reminderText,
+            string? reminderText,
             string threadId = "General",
             DateTimeOffset? nowOverride = null)
         {
-            if (string.IsNullOrWhiteSpace(reminderText))
-                return (false, "Reminder message cannot be empty.", null);
+            string cleanMessage = string.IsNullOrWhiteSpace(reminderText)
+                ? "Reminder"
+                : reminderText.Trim();
 
             if (!TryParseReminderDueTime(whenText, out var dueAt, nowOverride))
                 return (false, $"Could not parse reminder time '{whenText}'. Use e.g. '20m', '1h 30m', '14:30', or 'tomorrow 09:00'.", null);
@@ -1273,7 +1274,7 @@ namespace SlimeHelper
             var reminder = new SlimeReminder
             {
                 Id = Guid.NewGuid().ToString("N")[..8],
-                Message = reminderText.Trim(),
+                Message = cleanMessage,
                 DueAt = dueAt,
                 ThreadId = string.IsNullOrWhiteSpace(threadId) ? "General" : threadId,
                 Fired = false

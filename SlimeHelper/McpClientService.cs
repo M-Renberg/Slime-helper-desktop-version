@@ -46,9 +46,10 @@ namespace SlimeHelper
                     if (_initialized && IsAlive) return;
                     DisposeProcess();
 
+                    string resolvedCommand = ResolveWindowsCommand(Config.Command);
                     var psi = new ProcessStartInfo
                     {
-                        FileName = Config.Command,
+                        FileName = resolvedCommand,
                         Arguments = Config.Arguments ?? "",
                         RedirectStandardInput = true,
                         RedirectStandardOutput = true,
@@ -235,6 +236,19 @@ namespace SlimeHelper
                 };
                 await _process.StandardInput.WriteLineAsync(notif.ToJsonString().AsMemory(), ct);
                 await _process.StandardInput.FlushAsync(ct);
+            }
+
+            private static string ResolveWindowsCommand(string command)
+            {
+                string trimmed = (command ?? "").Trim();
+                if (OperatingSystem.IsWindows())
+                {
+                    if (trimmed.Equals("npx", StringComparison.OrdinalIgnoreCase)) return "npx.cmd";
+                    if (trimmed.Equals("npm", StringComparison.OrdinalIgnoreCase)) return "npm.cmd";
+                    if (trimmed.Equals("pnpm", StringComparison.OrdinalIgnoreCase)) return "pnpm.cmd";
+                    if (trimmed.Equals("yarn", StringComparison.OrdinalIgnoreCase)) return "yarn.cmd";
+                }
+                return trimmed;
             }
 
             private void DisposeProcess()

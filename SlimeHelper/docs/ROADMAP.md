@@ -122,17 +122,17 @@ Den här filen sammanfattar nästa steg för att utveckla Slime till en ännu st
 - **Mål:** Uppgradera från grundläggande Windows SAPI-TTS till en naturlig, uttrycksfull AI-röst som passar Slimes personlighet och synkar med hennes prat-animationer.
 - **Tänkbara motorer:** Gemini TTS / ElevenLabs / OpenAI TTS eller snabb lokal neural TTS (t.ex. Kokoro / Piper) med röstval och hastighet/tonhöjd i `SettingsWindow`.
 
-### 7.2 Standard-MCP-servrar "out of the box" (To-Do)
-- **Mål:** Skapa/paketera ett standardpaket med MCP-servrar som följer med Slime från start (eller kan slås på med 1 klick i `SettingsWindow`), t.ex. `context7` (dokumentation), `playwright` (webbläsarautomation) och/eller en egen lättviktig Slime-MCP-server.
-- **Detalj att inkludera:** Automatisk upplösning av `npx` → `npx.cmd` på Windows i `McpClientService.cs` samt 1-klicks-presets i `SettingsWindow`.
+### 7.2 Standard-MCP-servrar "out of the box" ✅
+- **Mål:** Skapa/paketera ett standardpaket med MCP-servrar som följer med Slime från start (eller kan slås på med 1 klick i `SettingsWindow`), t.ex. `context7` (dokumentation) och `playwright` (webbläsarautomation).
+- **Implementerat:** Automatisk upplösning av `npx`/`npm`/`pnpm`/`yarn` → `*.cmd` på Windows i `McpClientService.cs` samt 1-klicks-presets (*Context7* & *Playwright*) i `SettingsWindow`.
 
-### 7.3 Default-meddelande för påminnelser (To-Do)
-- **Mål:** Om användaren bara anger en tid (t.ex. *"set a reminder at 15:28"* eller `/remind 15:28`) utan meddelande ska påminnelsen ändå sättas direkt med ett default-meddelande (t.ex. `"Reminder"` / `"Timer"`), i stället för att kräva ett extra svar.
-- **Berörda delar:** `SlimeBrainManager.AddReminder`, `SlimeToolManager.cs` (`[REMIND_ME]`), `SlimeToolManager.Native.cs` (`set_reminder` med valfri `message`-parameter).
+### 7.3 Default-meddelande för påminnelser ✅
+- **Mål:** Om användaren bara anger en tid (t.ex. *"set a reminder at 15:28"* eller `/remind 15:28`) utan meddelande ska påminnelsen ändå sättas direkt med ett default-meddelande (`"Reminder"`).
+- **Implementerat:** `SlimeBrainManager.AddReminder`, `[REMIND_ME]` i `SlimeToolManager.cs` och valfri `message`-parameter på `set_reminder` i `SlimeToolManager.Native.cs`.
 
-### 7.4 Lokal fil- & mappsökning på datorn (To-Do)
-- **Mål:** Ge Slime ett generellt, säkert sökverktyg (`find_on_pc` / `search_computer`) som kan leta efter både **mappar och filer** utanför bundna repos (t.ex. i `ReposRootPath`, `Documents`, `Desktop`, `Downloads` eller valfri angiven rotmapp).
-- **Säkerhet & prestanda:** Hoppa över känsliga system-/hemlighetsmappar (`.ssh`, `.aws`, `.gnupg`, `Windows`, `AppData\Local\Temp`), maxdjup + max antal träffar, och valfri 1-klicksöppning i Utforskaren.
+### 7.4 Lokal fil- & mappsökning på datorn ✅
+- **Mål:** Ge Slime ett generellt, säkert sökverktyg (`find_on_pc`) som kan leta efter både **mappar och filer** utanför bundna repos.
+- **Implementerat:** `find_on_pc` i `SlimeToolManager.Native.cs` + `SlimeToolManager.ExecuteFindOnPc` (söker i Repos, Obsidian, Documents, Desktop, Downloads eller angiven rot, hoppar över system-/hemlighetsmappar och känsliga filer, med djup-, antal- och tidsgräns).
 
 ---
 

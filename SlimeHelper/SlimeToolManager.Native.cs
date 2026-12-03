@@ -7,7 +7,7 @@ namespace SlimeHelper
         // --- Native Function Calling (Tool Declarations, Conversion & Execution) ---
 
         private static readonly Regex StreamingTagStripRegex = new(
-            @"\[(?:SAVE_NOTE|SAVE_SKILL|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|SAVE_SKILL|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|SCHEDULE_TASK|LIST_SCHEDULED_TASKS|DELETE_SCHEDULED_TASK|LIST_SKILLS|LOAD_SKILL|CAPTURE_SCREEN|GET_GH_FAILURE|GET_OPEN_PRS|COMMENT_GH_PR|GET_SLACK_UNANSWERED|GET_SLACK_MENTIONS|SEND_SLACK|RUN_COMMAND|SEARCH_WEB|FETCH_URL|ADD_WAITING|LIST_WAITING|RESOLVE_WAITING|MEETING_PREP|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
+            @"\[(?:SAVE_NOTE|SAVE_SKILL|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|SAVE_SKILL|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|SCHEDULE_TASK|LIST_SCHEDULED_TASKS|DELETE_SCHEDULED_TASK|LIST_SKILLS|LOAD_SKILL|FIND_ON_PC|CAPTURE_SCREEN|GET_GH_FAILURE|GET_OPEN_PRS|COMMENT_GH_PR|GET_SLACK_UNANSWERED|GET_SLACK_MENTIONS|SEND_SLACK|RUN_COMMAND|SEARCH_WEB|FETCH_URL|ADD_WAITING|LIST_WAITING|RESOLVE_WAITING|MEETING_PREP|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
             RegexOptions.IgnoreCase);
 
         /// <summary>
@@ -127,13 +127,13 @@ namespace SlimeHelper
 
                 new(
                     "set_reminder",
-                    "Set a persistent reminder or timer that pops up on the user's desktop when due.",
+                    "Set a persistent reminder or timer that pops up on the user's desktop when due. If the user does not specify a message, still set the reminder with the default message 'Reminder'.",
                     new Dictionary<string, AiToolParameter>
                     {
                         ["when"] = new("string", "When to trigger the reminder: relative duration (e.g. '20m', '1h 30m', '45 min') or time/date (e.g. '14:30', 'today 16:00', 'tomorrow 09:00')."),
-                        ["message"] = new("string", "What to remind the user about.")
+                        ["message"] = new("string", "Optional reminder text (defaults to 'Reminder' if omitted).")
                     },
-                    ["when", "message"]),
+                    ["when"]),
 
                 new(
                     "list_reminders",
@@ -175,6 +175,17 @@ namespace SlimeHelper
                         ["target"] = new("string", "What to capture: 'active_window' (default) or 'full_screen'.", ["active_window", "full_screen"])
                     },
                     []),
+
+                new(
+                    "find_on_pc",
+                    "Search the user's local computer for folders or files by name (across Repos, Documents, Desktop, Downloads, or a specific folder path). Safe read-only search that skips system and secret folders.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["query"] = new("string", "Folder or file name substring to search for (case-insensitive, e.g. 'slime-girl' or 'invoice')."),
+                        ["kind"] = new("string", "What to match: 'all' (default), 'folder', or 'file'.", ["all", "folder", "file"]),
+                        ["root"] = new("string", "Optional search root: 'auto' (default: Repos + Documents + Desktop + Downloads), 'repos', 'documents', 'desktop', 'downloads', or an explicit directory path.")
+                    },
+                    ["query"]),
 
                 new(
                     "list_skills",
@@ -545,6 +556,7 @@ namespace SlimeHelper
                     {
                         string when = Arg(call, "when", "time", "duration");
                         string msg = Arg(call, "message", "text");
+                        if (string.IsNullOrWhiteSpace(msg)) msg = "Reminder";
                         sb.AppendLine($"[REMIND_ME: {when} | {msg}]");
                         break;
                     }
@@ -578,6 +590,19 @@ namespace SlimeHelper
                         sb.AppendLine(string.IsNullOrWhiteSpace(target)
                             ? "[CAPTURE_SCREEN: active_window]"
                             : $"[CAPTURE_SCREEN: {target}]");
+                        break;
+                    }
+                    case "find_on_pc":
+                    case "search_computer":
+                    case "find_folder":
+                    {
+                        string q = Arg(call, "query", "name", "pattern");
+                        string kind = Arg(call, "kind", "type");
+                        if (string.IsNullOrWhiteSpace(kind)) kind = "all";
+                        string root = Arg(call, "root", "path", "folder");
+                        sb.AppendLine(string.IsNullOrWhiteSpace(root)
+                            ? $"[FIND_ON_PC: {q} | {kind}]"
+                            : $"[FIND_ON_PC: {q} | {kind} | {root}]");
                         break;
                     }
                     case "list_skills":

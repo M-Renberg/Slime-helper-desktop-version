@@ -115,6 +115,32 @@ namespace SlimeHelper
             OpenAiModelBox.Text = "qwen3.5:4b";
         }
 
+        private void AddPresetContext7_Click(object sender, RoutedEventArgs e)
+        {
+            _mcpServers.RemoveAll(s => string.Equals(s.Name, "context7", StringComparison.OrdinalIgnoreCase));
+            _mcpServers.Add(new McpServerConfig
+            {
+                Name = "context7",
+                Command = "npx.cmd",
+                Arguments = "-y @upstash/context7-mcp",
+                Enabled = true
+            });
+            RefreshMcpList();
+        }
+
+        private void AddPresetPlaywright_Click(object sender, RoutedEventArgs e)
+        {
+            _mcpServers.RemoveAll(s => string.Equals(s.Name, "playwright", StringComparison.OrdinalIgnoreCase));
+            _mcpServers.Add(new McpServerConfig
+            {
+                Name = "playwright",
+                Command = "npx.cmd",
+                Arguments = "-y @playwright/mcp@latest",
+                Enabled = true
+            });
+            RefreshMcpList();
+        }
+
         private void AddMcpServer_Click(object sender, RoutedEventArgs e)
         {
             string name = McpNameBox.Text.Trim();

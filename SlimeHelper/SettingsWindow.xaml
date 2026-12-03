@@ -171,7 +171,13 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" Text="Configured stdio MCP Servers" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                    <StackPanel Grid.Row="0" Margin="0,0,0,6">
+                        <TextBlock Text="Configured stdio MCP Servers" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <WrapPanel>
+                            <Button Content="+ Preset: Context7 (Docs)" Margin="0,0,6,4" Click="AddPresetContext7_Click"/>
+                            <Button Content="+ Preset: Playwright (Browser)" Margin="0,0,6,4" Click="AddPresetPlaywright_Click"/>
+                        </WrapPanel>
+                    </StackPanel>
 
                     <ListBox x:Name="McpListBox" Grid.Row="1" Background="#141724" Foreground="#E6E9F5" BorderBrush="#353B55" Margin="0,0,0,10"/>
 

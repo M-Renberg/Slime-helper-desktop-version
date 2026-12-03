@@ -195,6 +195,138 @@ namespace SlimeHelper
             return false;
         }
 
+        private static readonly HashSet<string> PcSearchSkippedDirs = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".git", ".ssh", ".aws", ".gnupg", ".vs", "node_modules", "bin", "obj",
+            "packages", "__pycache__", ".venv", "venv", "Windows", "Program Files",
+            "Program Files (x86)", "ProgramData", "AppData", "$Recycle.Bin", "System Volume Information"
+        };
+
+        /// <summary>
+        /// Safely searches common user folders (or an explicit root directory) for folders and/or files
+        /// matching <paramref name="query"/> with strict depth, result count, and time limits.
+        /// </summary>
+        public static string ExecuteFindOnPc(string query, string kind = "all", string rootArg = "auto")
+        {
+            string needle = (query ?? "").Trim();
+            if (needle.Length < 2)
+                return "[FIND_ON_PC]\nPlease provide a search query of at least 2 characters.";
+
+            bool matchFolders = kind is "all" or "folder" or "folders" or "dir" or "directory";
+            bool matchFiles = kind is "all" or "file" or "files";
+            if (!matchFolders && !matchFiles) { matchFolders = true; matchFiles = true; }
+
+            var roots = new List<string>();
+            string rootLower = (rootArg ?? "auto").Trim().ToLowerInvariant();
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+            if (rootLower is "" or "auto")
+            {
+                if (!string.IsNullOrWhiteSpace(CurrentReposRootPath) && Directory.Exists(CurrentReposRootPath))
+                    roots.Add(CurrentReposRootPath);
+                if (!string.IsNullOrWhiteSpace(CurrentObsidianVaultPath) && Directory.Exists(CurrentObsidianVaultPath))
+                    roots.Add(CurrentObsidianVaultPath);
+                roots.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+                roots.Add(Environment.GetFolderPath(Environment.SpecialFolder.Desktop));
+                string downloads = Path.Combine(userProfile, "Downloads");
+                if (Directory.Exists(downloads)) roots.Add(downloads);
+            }
+            else if (rootLower == "repos")
+            {
+                if (!string.IsNullOrWhiteSpace(CurrentReposRootPath) && Directory.Exists(CurrentReposRootPath))
+                    roots.Add(CurrentReposRootPath);
+                else if (Directory.Exists(Path.Combine(userProfile, "repos")))
+                    roots.Add(Path.Combine(userProfile, "repos"));
+            }
+            else if (rootLower == "documents") roots.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+            else if (rootLower == "desktop") roots.Add(Environment.GetFolderPath(Environment.SpecialFolder.Desktop));
+            else if (rootLower == "downloads") roots.Add(Path.Combine(userProfile, "Downloads"));
+            else if (!string.IsNullOrWhiteSpace(rootArg) && Directory.Exists(rootArg.Trim())) roots.Add(rootArg.Trim());
+            else return $"[FIND_ON_PC]\nSearch root '{rootArg}' does not exist.";
+
+            var distinctRoots = roots
+                .Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r))
+                .Select(Path.GetFullPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (distinctRoots.Count == 0)
+                return "[FIND_ON_PC]\nNo valid directories available to search.";
+
+            var matches = new List<string>();
+            var sw = Stopwatch.StartNew();
+            const int maxResults = 30;
+            const int maxDepth = 4;
+            bool timedOut = false;
+
+            foreach (var root in distinctRoots)
+            {
+                var stack = new Stack<(string Dir, int Depth)>();
+                stack.Push((root, 0));
+
+                while (stack.Count > 0 && matches.Count < maxResults)
+                {
+                    if (sw.ElapsedMilliseconds > 2500) { timedOut = true; break; }
+                    var (current, depth) = stack.Pop();
+
+                    IEnumerable<string> subDirs;
+                    try { subDirs = Directory.EnumerateDirectories(current); }
+                    catch { continue; }
+
+                    foreach (var dir in subDirs)
+                    {
+                        if (matches.Count >= maxResults || sw.ElapsedMilliseconds > 2500) break;
+                        string name = Path.GetFileName(dir);
+                        if (string.IsNullOrEmpty(name) || PcSearchSkippedDirs.Contains(name)) continue;
+
+                        if (matchFolders && name.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matches.Add($"[Folder] {dir}");
+                        }
+
+                        if (depth < maxDepth)
+                        {
+                            stack.Push((dir, depth + 1));
+                        }
+                    }
+
+                    if (matchFiles && matches.Count < maxResults)
+                    {
+                        IEnumerable<string> files;
+                        try { files = Directory.EnumerateFiles(current); }
+                        catch { continue; }
+
+                        foreach (var file in files)
+                        {
+                            if (matches.Count >= maxResults || sw.ElapsedMilliseconds > 2500) break;
+                            string fname = Path.GetFileName(file);
+                            if (string.IsNullOrEmpty(fname)) continue;
+                            if (IsSensitiveFileName(fname)) continue;
+
+                            if (fname.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                            {
+                                matches.Add($"[File] {file}");
+                            }
+                        }
+                    }
+                }
+
+                if (timedOut || matches.Count >= maxResults) break;
+            }
+
+            if (matches.Count == 0)
+            {
+                return $"[FIND_ON_PC: \"{needle}\"]\nNo matching {(kind == "all" ? "folders or files" : kind)} found in: {string.Join(", ", distinctRoots)}.";
+            }
+
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"[FIND_ON_PC: \"{needle}\" ({matches.Count} match(es))]");
+            foreach (var item in matches) sb.AppendLine($"- {item}");
+            if (matches.Count >= maxResults) sb.AppendLine("... (result limit reached; narrow your query or specify a root folder)");
+            if (timedOut) sb.AppendLine("... (search time limit reached; specify a narrower root folder for deeper results)");
+            return sb.ToString().TrimEnd();
+        }
+
         public static List<int> TakePendingSlackQueries()
         {
             lock (PendingSlackQueries)
@@ -1014,11 +1146,13 @@ namespace SlimeHelper
                 m =>
                 {
                     var parts = m.Groups[1].Value.Split('|', 2, StringSplitOptions.TrimEntries);
-                    if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1]))
+                    string whenPart = parts.Length >= 1 ? parts[0] : "";
+                    string msgPart = parts.Length >= 2 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : "Reminder";
+                    if (string.IsNullOrWhiteSpace(whenPart))
                     {
-                        return "\n*(I couldn't set that reminder: use [REMIND_ME: when | message] ❌)*\n";
+                        return "\n*(I couldn't set that reminder: use [REMIND_ME: when | optional message] ❌)*\n";
                     }
-                    var (ok, msg, reminder) = brainManager.AddReminder(parts[0], parts[1], activeThread);
+                    var (ok, msg, reminder) = brainManager.AddReminder(whenPart, msgPart, activeThread);
                     if (ok && reminder != null)
                     {
                         ModificationCount++;
@@ -1248,6 +1382,21 @@ namespace SlimeHelper
                         ? $"\n[SKILL LOADED: {skillName}]\n{content}\n"
                         : $"\n[SKILL NOT FOUND]\n{content}\n";
                     return $"\n*(I'm loading skill \"{skillName}\"... 📚)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Safe Local PC File & Folder Search: FIND_ON_PC
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[FIND_ON_PC:\s*([^\]]+)\]",
+                m =>
+                {
+                    var parts = m.Groups[1].Value.Split('|', 3, StringSplitOptions.TrimEntries);
+                    string query = parts.Length >= 1 ? parts[0] : "";
+                    string kind = parts.Length >= 2 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1].ToLowerInvariant() : "all";
+                    string rootArg = parts.Length >= 3 ? parts[2] : "auto";
+                    localFollowUp += "\n" + ExecuteFindOnPc(query, kind, rootArg) + "\n";
+                    return $"\n*(I'm searching your computer for \"{query}\"... 🔍)*\n";
                 },
                 RegexOptions.IgnoreCase);
 
