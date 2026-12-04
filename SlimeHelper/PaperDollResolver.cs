@@ -6,6 +6,16 @@ namespace SlimeHelper
     public sealed class PaperDollLayerPaths
     {
         public required string Base { get; init; }
+        public string? BackHair { get; init; }
+        public string? BaseLegs { get; init; }
+        public string? BaseChest { get; init; }
+        public string? Head { get; init; }
+        public string? ArmLeft { get; init; }
+        public string? ArmLeftPhone { get; init; }
+        public string? ArmRight { get; init; }
+        public string? ArmRightThrow { get; init; }
+        public string? HandRightThrow { get; init; }
+        public string? SlimeRightThrow { get; init; }
         public string? EyeWhite { get; init; }
         public string? Eyes { get; init; }
         public string? EyesBlink { get; init; }
@@ -67,7 +77,7 @@ namespace SlimeHelper
                 return null;
             }
 
-            string? basePath = FindLayer("base", "background merged", "background_merged");
+            string? basePath = FindLayer("base", "base-body", "base_body", "background merged", "background_merged");
             if (basePath == null) return null;
 
             var motionGroups = pngFiles
@@ -119,6 +129,16 @@ namespace SlimeHelper
             return new PaperDollLayerPaths
             {
                 Base = basePath,
+                BackHair = FindLayer("backhair", "back-hair", "back_hair"),
+                BaseLegs = FindLayer("base-legs", "base_legs", "legs"),
+                BaseChest = FindLayer("base-chest", "base_chest", "chest"),
+                Head = FindLayer("head"),
+                ArmLeft = FindLayer("arm-left", "arm_left"),
+                ArmLeftPhone = FindLayer("arm-left-phone", "arm_left_phone"),
+                ArmRight = FindLayer("arm-right", "arm_right"),
+                ArmRightThrow = FindLayer("arm-right-throw", "arm_right_throw"),
+                HandRightThrow = FindLayer("hand-right-throw", "hand_right_throw"),
+                SlimeRightThrow = FindLayer("slime-right-throw", "slime_right_throw"),
                 EyeWhite = FindLayer("eye-white", "eyewhite", "sclera"),
                 Eyes = FindLayer("eyes", "eyes-open", "eyes_open", "eyes-closed", "eyes_closed", "pupils"),
                 EyesBlink = FindLayer("eyes-blink", "blink"),

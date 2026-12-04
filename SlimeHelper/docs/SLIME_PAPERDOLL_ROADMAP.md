@@ -96,3 +96,30 @@ Den här checklistan hjälper dig att steg för steg göra om **Default (Blue)**
 - [x] **Skalat & positionerat alla 18 statens ansiktslager** exakt efter varje skins form (`Green`: skala `0.82`, centrum `(348.5, 333.5)`; `Pink`: skala `0.94`, centrum `(351.5, 348.5)`).
 - [x] **Uppdaterat `SlimeHelper.csproj`** med wildcard `<None Update="Images\**\*.png">` så alla lager kopieras automatiskt vid bygge & publish.
 - [ ] **Testa alla tre skins** i Slime via `/skin Default`, `/skin Green` och `/skin Pink`!
+
+---
+
+## 4. Paper-Doll v2.0: Göra `Girl` (och alla Paper-Dolls) mer levande – utan Live2D ✅
+
+### A. Kodbaserade lyft (gäller både `Girl` och `Default`/`Green`/`Pink`) ✅
+- [x] **Närhetszon för eye-tracking (ca 320 px radie):**
+  - Följer bara muspekaren när den är nära Slime (i stället för globalt över hela skärmen).
+  - När musen är långt borta glider blicken mjukt tillbaka till neutralt läge så hon inte stirrar stelt åt sidan medan du jobbar.
+- [x] **2.5D-Parallax på ansikte & hår (Live2D-känsla i ren WPF):**
+  - Olika djupfaktor när musen är i närhetszonen: `head`/ansikte (mjuk lutning & förskjutning), `eye-white`/`nose`/`mouth`, `eyes` (störst djup), `eyebrows`, samt `hair-left/mid/right` och `backhair` med fördröjd pendelrörelse.
+- [x] **Spontana mikro-rörelser (Saccades & dubbelblinkning) i `IDLE`:**
+  - När musen inte är nära: kastar ibland en snabb nyfiken blick åt sidan/uppåt, slumpvis dubbelblinkning, samt ögonbryn som reagerar på humör (`Happy` / `Grumpy`) och prat.
+- [x] **Organisk läppsynk:**
+  - Oregelbunden stavelserytm + mjuk `ScaleY`-variation på `mouth-open` i stället för jämn 8 Hz on/off.
+- [x] **Squish-övergång mellan states:**
+  - Kort ~140 ms *squash-and-stretch*-studs vid byte mellan t.ex. `IDLE` → `THINKING` → `HURRAY`.
+
+### B. Utökad modulär `Girl`-rigg (`Images/Girl/IDLE/Layers/`) ✅
+- [ ] **Animerade `IDLE`-effekter *(valfritt framöver)*:** 2–3 frames av små glittrande slimbubblor/droppar (`sparkle-1..3.png` eller `slimemotion-*`, som `PaperDollResolver.cs` redan stöder).
+- [x] **Utökad `Girl`-rigg (implementerad & kopplad!):**
+  - `backhair.PNG` (bakom kroppen, fördröjd pendel)
+  - `arm-left.PNG` & `arm-left-phone.PNG` — **Idle-mobilpose!** Hon plockar upp mobilen och tittar lätt ner; lägger undan den direkt när musen närmar sig eller du pratar/skriver.
+  - `base-body.PNG`, `base-legs.PNG` & `base-chest.PNG` — **Separat andningslager!** `base-chest` andas mjukt utan att benen/fötterna rör sig.
+  - `arm-right.PNG` (standard högerarm med diskret gungning)
+  - `slime-right-throw.PNG`, `arm-right-throw.PNG` & `hand-right-throw.PNG` — **Idle-slimekast!** Hon kastar upp en liten slime i luften med tyngdkraftsparabel + squash vid landning i handen, medan ögonen och huvudet följer slimen upp och ner!
+  - `head.PNG` + ansikts-/hårlager i en gemensam `PdHeadGroup` för nyfiken huvudlutning (`±4°`).

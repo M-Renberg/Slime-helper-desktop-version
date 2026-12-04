@@ -144,10 +144,22 @@ namespace SlimeHelper
         private double _currentBreathingMultiplier = 1.0;
         private int _currentMoodValue = 80;
 
-        // Paper-Doll v1.0 runtime state
+        // Paper-Doll v2.0 runtime state
         private PaperDollProfile? _activePaperDoll = null;
         private double _eyeOffsetX = 0;
         private double _eyeOffsetY = 0;
+        private double _headAngle = 0;
+        private double _headOffsetX = 0;
+        private double _headOffsetY = 0;
+        private double _eyebrowOffsetY = 0;
+        private int _idleActMode = 0; // 0 = None, 1 = Phone, 2 = SlimeThrow
+        private double _idleActStartClock = 0;
+        private DateTime _idleActEndsAt = DateTime.MinValue;
+        private DateTime _nextIdleActAt = DateTime.Now.AddSeconds(12);
+        private double _saccadeX = 0;
+        private double _saccadeY = 0;
+        private DateTime _saccadeEndsAt = DateTime.MinValue;
+        private DateTime _nextSaccadeAt = DateTime.Now.AddSeconds(6);
         private bool _isPaperDollBlinking = false;
         private int _lastMouthMode = -1; // 0 = closed, 1 = open, 2 = smile
         private int _lastOverlayFrameIdx = -1;
@@ -3659,6 +3671,16 @@ namespace SlimeHelper
             return new PaperDollProfile
             {
                 Base = baseImg,
+                BackHair = LoadOptional(paths.BackHair),
+                BaseLegs = LoadOptional(paths.BaseLegs),
+                BaseChest = LoadOptional(paths.BaseChest),
+                Head = LoadOptional(paths.Head),
+                ArmLeft = LoadOptional(paths.ArmLeft),
+                ArmLeftPhone = LoadOptional(paths.ArmLeftPhone),
+                ArmRight = LoadOptional(paths.ArmRight),
+                ArmRightThrow = LoadOptional(paths.ArmRightThrow),
+                HandRightThrow = LoadOptional(paths.HandRightThrow),
+                SlimeRightThrow = LoadOptional(paths.SlimeRightThrow),
                 EyeWhite = LoadOptional(paths.EyeWhite),
                 Eyes = LoadOptional(paths.Eyes),
                 EyesBlink = LoadOptional(paths.EyesBlink),
@@ -3688,11 +3710,21 @@ namespace SlimeHelper
             Array.Fill(_lastMotionFrameIdx, -1);
             _eyeOffsetX = 0;
             _eyeOffsetY = 0;
+            _headAngle = 0;
+            _headOffsetX = 0;
+            _headOffsetY = 0;
+            _eyebrowOffsetY = 0;
+            _idleActMode = 0;
+            _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(10, 18));
             if (PdEyesTranslate != null)
             {
                 PdEyesTranslate.X = 0;
                 PdEyesTranslate.Y = 0;
             }
+            if (PdHeadRotate != null) PdHeadRotate.Angle = 0;
+            if (PdHeadTranslate != null) { PdHeadTranslate.X = 0; PdHeadTranslate.Y = 0; }
+            if (PdEyebrowsTranslate != null) { PdEyebrowsTranslate.X = 0; PdEyebrowsTranslate.Y = 0; }
+            if (PdMouthScale != null) { PdMouthScale.ScaleX = 1; PdMouthScale.ScaleY = 1; }
 
             if (SlimeImageBack != null)
             {
@@ -3706,7 +3738,41 @@ namespace SlimeHelper
             SlimeImage.Visibility = Visibility.Collapsed;
 
             if (PaperDollHost == null) return;
+            if (PdBackHairImage != null) PdBackHairImage.Source = pd.BackHair;
+            if (PdArmLeftImage != null)
+            {
+                PdArmLeftImage.Source = pd.ArmLeft;
+                PdArmLeftImage.Visibility = pd.ArmLeft != null ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (PdArmLeftPhoneImage != null)
+            {
+                PdArmLeftPhoneImage.Source = pd.ArmLeftPhone;
+                PdArmLeftPhoneImage.Visibility = Visibility.Collapsed;
+            }
             PdBaseImage.Source = pd.Base;
+            if (PdBaseLegsImage != null) PdBaseLegsImage.Source = pd.BaseLegs;
+            if (PdBaseChestImage != null) PdBaseChestImage.Source = pd.BaseChest;
+            if (PdArmRightImage != null)
+            {
+                PdArmRightImage.Source = pd.ArmRight;
+                PdArmRightImage.Visibility = pd.ArmRight != null ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (PdSlimeThrowImage != null)
+            {
+                PdSlimeThrowImage.Source = pd.SlimeRightThrow;
+                PdSlimeThrowImage.Visibility = Visibility.Collapsed;
+            }
+            if (PdArmRightThrowImage != null)
+            {
+                PdArmRightThrowImage.Source = pd.ArmRightThrow;
+                PdArmRightThrowImage.Visibility = Visibility.Collapsed;
+            }
+            if (PdHandRightThrowImage != null)
+            {
+                PdHandRightThrowImage.Source = pd.HandRightThrow;
+                PdHandRightThrowImage.Visibility = Visibility.Collapsed;
+            }
+            if (PdHeadImage != null) PdHeadImage.Source = pd.Head;
             PdEyeWhiteImage.Source = pd.EyeWhite;
             PdEyesImage.Source = pd.Eyes;
             PdNoseImage.Source = pd.Nose;
@@ -3729,6 +3795,7 @@ namespace SlimeHelper
             if (PdMotion3Image != null) PdMotion3Image.Source = pd.MotionGroups.Count > 2 ? pd.MotionGroups[2][0] : null;
 
             PaperDollHost.Visibility = Visibility.Visible;
+            TriggerImpact(0.55);
         }
 
         private void DeactivatePaperDoll()
@@ -3756,10 +3823,19 @@ namespace SlimeHelper
         {
             if (_activePaperDoll == null || PaperDollHost == null || PaperDollHost.Visibility != Visibility.Visible) return;
 
-            // 1. Cursor Eye-Tracking (only active in IDLE so expression-specific poses keep their intended gaze)
+            bool isIdleAwake = _currentPlayingState == "IDLE" && !_isAsleep && !_isAfkSleeping;
+            bool isTalking = DateTime.Now < _talkingUntil && _currentPlayingState != "SLEEP" && !_isAsleep && !_isAfkSleeping;
+            bool isModularRig = _activePaperDoll.Head != null || _activePaperDoll.BaseChest != null;
+
+            // 1. Proximity-only Cursor Eye-Tracking (~320px radius around Slime) + 2.5D Head Parallax
             double targetEyeX = 0;
             double targetEyeY = 0;
-            if (_currentPlayingState == "IDLE" && !_isAsleep && !_isAfkSleeping && !_isPaperDollBlinking && GetCursorPos(out var cursorPt))
+            double targetHeadAngle = 0;
+            double targetHeadX = 0;
+            double targetHeadY = 0;
+            bool cursorNearSlime = false;
+
+            if (isIdleAwake && !_isPaperDollBlinking && GetCursorPos(out var cursorPt))
             {
                 try
                 {
@@ -3773,50 +3849,230 @@ namespace SlimeHelper
                     double dx = cursorPt.X - eyeScreenX;
                     double dy = cursorPt.Y - eyeScreenY;
                     double dist = Math.Sqrt(dx * dx + dy * dy);
-                    if (dist > 12.0)
+                    double proximityRadius = 320.0 * dpiX;
+
+                    if (dist <= proximityRadius && dist > 10.0)
                     {
-                        double normX = Math.Clamp(dx / 260.0, -1.0, 1.0);
-                        double normY = Math.Clamp(dy / 260.0, -1.0, 1.0);
-                        targetEyeX = normX * 2.2;
-                        targetEyeY = normY * 1.6;
+                        cursorNearSlime = true;
+                        double falloff = Math.Clamp(1.0 - (dist / proximityRadius) * 0.35, 0.35, 1.0);
+                        double normX = Math.Clamp(dx / (220.0 * dpiX), -1.0, 1.0) * falloff;
+                        double normY = Math.Clamp(dy / (220.0 * dpiY), -1.0, 1.0) * falloff;
+                        targetEyeX = normX * 2.4;
+                        targetEyeY = normY * 1.7;
+                        if (isModularRig)
+                        {
+                            targetHeadAngle = normX * 3.4;
+                            targetHeadX = normX * 1.6;
+                            targetHeadY = normY * 1.1;
+                        }
                     }
                 }
                 catch { }
             }
 
+            // 1b. Autonomous IDLE Mini-Acts (Phone check & Slime-Throw!) when cursor is away
+            bool canRunIdleAct = isIdleAwake && !isInteracting && !isTalking && !cursorNearSlime && !_isDraggingWindow && !_isRoamingHopActive;
+            bool hasPhone = _activePaperDoll.ArmLeftPhone != null;
+            bool hasThrow = _activePaperDoll.SlimeRightThrow != null && _activePaperDoll.ArmRightThrow != null;
+
+            if (!canRunIdleAct && _idleActMode != 0)
+            {
+                // User approached or started talking: immediately put phone/slime away and perk up!
+                _idleActMode = 0;
+                _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(12, 22));
+            }
+            else if (canRunIdleAct && _idleActMode == 0 && (hasPhone || hasThrow) && DateTime.Now >= _nextIdleActAt)
+            {
+                if (hasPhone && hasThrow)
+                    _idleActMode = rng.Next(0, 2) == 0 ? 1 : 2;
+                else
+                    _idleActMode = hasPhone ? 1 : 2;
+
+                _idleActStartClock = t;
+                _idleActEndsAt = DateTime.Now.AddSeconds(_idleActMode == 1 ? rng.Next(6, 11) : rng.Next(4, 7));
+            }
+            else if (_idleActMode != 0 && DateTime.Now >= _idleActEndsAt)
+            {
+                _idleActMode = 0;
+                _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(14, 26));
+            }
+
+            // Apply left arm / phone visibility & motion
+            if (PdArmLeftImage != null && PdArmLeftPhoneImage != null)
+            {
+                bool showPhone = _idleActMode == 1 && hasPhone;
+                PdArmLeftPhoneImage.Visibility = showPhone ? Visibility.Visible : Visibility.Collapsed;
+                PdArmLeftImage.Visibility = (!showPhone && _activePaperDoll.ArmLeft != null) ? Visibility.Visible : Visibility.Collapsed;
+
+                if (showPhone)
+                {
+                    if (PdArmLeftPhoneTranslate != null)
+                    {
+                        PdArmLeftPhoneTranslate.Y = Math.Sin((t - _idleActStartClock) * 2.2) * 1.2;
+                        PdArmLeftPhoneTranslate.X = Math.Sin((t - _idleActStartClock) * 1.3) * 0.6;
+                    }
+                    // Look slightly down & left toward the phone
+                    targetEyeX = -1.1;
+                    targetEyeY = 1.4;
+                    targetHeadAngle = -2.8;
+                    targetHeadY = 1.2;
+                }
+                else if (PdArmLeftRotate != null)
+                {
+                    PdArmLeftRotate.Angle = Math.Sin(t * 1.5) * 1.8 - _skewOffset * 0.35;
+                }
+            }
+
+            // Apply right arm / slime-throw visibility & real gravity parabola toss!
+            if (PdArmRightImage != null && PdSlimeThrowImage != null && PdArmRightThrowImage != null && PdHandRightThrowImage != null)
+            {
+                bool showThrow = _idleActMode == 2 && hasThrow;
+                PdSlimeThrowImage.Visibility = showThrow ? Visibility.Visible : Visibility.Collapsed;
+                PdArmRightThrowImage.Visibility = showThrow ? Visibility.Visible : Visibility.Collapsed;
+                PdHandRightThrowImage.Visibility = (showThrow && _activePaperDoll.HandRightThrow != null) ? Visibility.Visible : Visibility.Collapsed;
+                PdArmRightImage.Visibility = (!showThrow && _activePaperDoll.ArmRight != null) ? Visibility.Visible : Visibility.Collapsed;
+
+                if (showThrow)
+                {
+                    double elapsed = Math.Max(0.0, t - _idleActStartClock);
+                    const double tossCycle = 0.95; // seconds per toss & catch
+                    double phase = (elapsed % tossCycle) / tossCycle; // 0..1
+
+                    double slimeY = 0;
+                    double slimeScaleX = 1.0;
+                    double slimeScaleY = 1.0;
+                    double handRecoilY = 0;
+                    double armRecoilAngle = 0;
+
+                    if (phase < 0.72)
+                    {
+                        // Parabolic flight up and back down into hand
+                        double p = phase / 0.72;
+                        slimeY = -4.0 * 32.0 * p * (1.0 - p);
+                        double stretch = Math.Abs(1.0 - 2.0 * p) * 0.10;
+                        slimeScaleX = 1.0 - stretch * 0.6;
+                        slimeScaleY = 1.0 + stretch;
+                        // Brief upward flick at launch
+                        if (p < 0.18)
+                        {
+                            handRecoilY = -Math.Sin((p / 0.18) * Math.PI) * 3.5;
+                            armRecoilAngle = -Math.Sin((p / 0.18) * Math.PI) * 4.0;
+                        }
+                    }
+                    else
+                    {
+                        // Catch squash in hand!
+                        double c = (phase - 0.72) / 0.28;
+                        double squash = Math.Sin(c * Math.PI);
+                        slimeScaleX = 1.0 + squash * 0.18;
+                        slimeScaleY = 1.0 - squash * 0.16;
+                        slimeY = squash * 2.2;
+                        handRecoilY = squash * 2.4;
+                        armRecoilAngle = squash * 2.5;
+                    }
+
+                    if (PdSlimeThrowTranslate != null) PdSlimeThrowTranslate.Y = slimeY;
+                    if (PdSlimeThrowScale != null) { PdSlimeThrowScale.ScaleX = slimeScaleX; PdSlimeThrowScale.ScaleY = slimeScaleY; }
+                    if (PdHandRightThrowTranslate != null) PdHandRightThrowTranslate.Y = handRecoilY;
+                    if (PdArmRightThrowRotate != null) PdArmRightThrowRotate.Angle = armRecoilAngle;
+
+                    // Eyes and head playfully follow the tossed mini-slime!
+                    double heightNorm = Math.Clamp(-slimeY / 32.0, 0.0, 1.0);
+                    targetEyeX = 1.3;
+                    targetEyeY = 0.6 - heightNorm * 2.4;
+                    targetHeadAngle = 2.2 - heightNorm * 3.5;
+                    targetHeadY = -heightNorm * 1.4;
+                }
+                else if (PdArmRightRotate != null)
+                {
+                    PdArmRightRotate.Angle = -Math.Sin(t * 1.5 + 0.4) * 1.8 - _skewOffset * 0.35;
+                }
+            }
+
+            // 1c. Spontaneous subtle eye saccades when cursor is away and no IDLE act is active
+            if (isIdleAwake && !cursorNearSlime && _idleActMode == 0 && !isTalking)
+            {
+                if (DateTime.Now >= _nextSaccadeAt)
+                {
+                    _saccadeX = (rng.NextDouble() * 2.0 - 1.0) * 1.4;
+                    _saccadeY = (rng.NextDouble() * 2.0 - 1.0) * 0.8;
+                    _saccadeEndsAt = DateTime.Now.AddMilliseconds(rng.Next(900, 1800));
+                    _nextSaccadeAt = DateTime.Now.AddSeconds(rng.Next(5, 11));
+                }
+                if (DateTime.Now < _saccadeEndsAt)
+                {
+                    targetEyeX = _saccadeX;
+                    targetEyeY = _saccadeY;
+                }
+            }
+
             double lerp = Math.Min(1.0, dt * 10.0);
+            double headLerp = Math.Min(1.0, dt * 6.5);
             _eyeOffsetX += (targetEyeX - _eyeOffsetX) * lerp;
             _eyeOffsetY += (targetEyeY - _eyeOffsetY) * lerp;
+            _headAngle += (targetHeadAngle - _headAngle) * headLerp;
+            _headOffsetX += (targetHeadX - _headOffsetX) * headLerp;
+            _headOffsetY += (targetHeadY - _headOffsetY) * headLerp;
+
+            // Expressive eyebrows: lift gently when talking or looking up, lower slightly when grumpy
+            double targetBrowY = (isTalking ? -Math.Abs(Math.Sin(t * 6.5)) * 1.1 : 0)
+                                 + Math.Min(0, _eyeOffsetY * 0.35)
+                                 + (_currentMoodValue < 40 ? 0.8 : 0);
+            _eyebrowOffsetY += (targetBrowY - _eyebrowOffsetY) * lerp;
+
             if (PdEyesTranslate != null)
             {
                 PdEyesTranslate.X = _eyeOffsetX;
                 PdEyesTranslate.Y = _eyeOffsetY;
             }
+            if (PdHeadRotate != null) PdHeadRotate.Angle = _headAngle;
+            if (PdHeadTranslate != null)
+            {
+                PdHeadTranslate.X = _headOffsetX;
+                PdHeadTranslate.Y = _headOffsetY;
+            }
+            if (PdEyebrowsTranslate != null) PdEyebrowsTranslate.Y = _eyebrowOffsetY;
 
-            // 2. Lip-sync while talking, smile when happy, closed otherwise
+            // Independent chest breathing when modular base-chest layer exists
+            if (_activePaperDoll.BaseChest != null && PdBaseChestTranslate != null && PdBaseChestScale != null)
+            {
+                double chestBreath = Math.Sin(t * 1.6 * _currentBreathingMultiplier);
+                PdBaseChestTranslate.Y = chestBreath * 1.2;
+                PdBaseChestScale.ScaleY = 1.0 + chestBreath * 0.014;
+                PdBaseChestScale.ScaleX = 1.0 + chestBreath * 0.008;
+            }
+
+            // 2. Organic lip-sync while talking, smile when happy, closed otherwise
             if (PdMouthImage != null)
             {
-                bool isTalking = DateTime.Now < _talkingUntil && _currentPlayingState != "SLEEP" && !_isAsleep && !_isAfkSleeping;
                 int desiredMode;
                 BitmapImage? desiredBmp = null;
 
                 if (isTalking && _activePaperDoll.MouthOpen != null && (_activePaperDoll.MouthClosed != null || _activePaperDoll.MouthSmile != null))
                 {
-                    bool openPhase = ((int)(t * 8.0) % 2) == 0;
+                    double syllableWave = Math.Sin(t * 16.0) + 0.55 * Math.Sin(t * 27.0);
+                    bool openPhase = syllableWave > -0.15;
                     desiredMode = openPhase ? 1 : 0;
                     desiredBmp = openPhase
                         ? _activePaperDoll.MouthOpen
                         : (_activePaperDoll.MouthClosed ?? _activePaperDoll.MouthSmile);
+
+                    if (PdMouthScale != null)
+                    {
+                        PdMouthScale.ScaleY = openPhase ? (0.88 + Math.Clamp((syllableWave + 0.15) * 0.18, 0, 0.24)) : 1.0;
+                    }
                 }
                 else if (_currentMoodValue >= 55 && _activePaperDoll.MouthSmile != null)
                 {
                     desiredMode = 2;
                     desiredBmp = _activePaperDoll.MouthSmile;
+                    if (PdMouthScale != null) PdMouthScale.ScaleY = 1.0;
                 }
                 else
                 {
                     desiredMode = 0;
                     desiredBmp = _activePaperDoll.MouthClosed ?? _activePaperDoll.MouthSmile ?? _activePaperDoll.MouthOpen;
+                    if (PdMouthScale != null) PdMouthScale.ScaleY = 1.0;
                 }
 
                 if (desiredMode != _lastMouthMode && desiredBmp != null)
@@ -3826,11 +4082,12 @@ namespace SlimeHelper
                 }
             }
 
-            // 3. Subtle secondary hair sway
-            double hairBaseSway = Math.Sin(t * 1.4 - 0.5) * 1.1 + _skewOffset * 0.22;
+            // 3. Secondary hair sway (front strands + delayed backhair pendulum)
+            double hairBaseSway = Math.Sin(t * 1.4 - 0.5) * 1.1 + _skewOffset * 0.25 - _headAngle * 0.25;
             if (PdHairLeftRotate != null) PdHairLeftRotate.Angle = hairBaseSway;
             if (PdHairMidRotate != null) PdHairMidRotate.Angle = hairBaseSway * 0.7;
             if (PdHairRightRotate != null) PdHairRightRotate.Angle = hairBaseSway * 1.05;
+            if (PdBackHairRotate != null) PdBackHairRotate.Angle = Math.Sin(t * 1.25 - 0.9) * 1.4 + _skewOffset * 0.32 - _headAngle * 0.3;
 
             // 4. Animated overlay frames (e.g. warning-1/2/3, screen-flicker-1/2/3, heart-1/2/3, drops-1/2)
             if (PdEffectImage != null && _activePaperDoll.OverlayFrames.Count > 1)
@@ -4247,6 +4504,16 @@ namespace SlimeHelper
     public class PaperDollProfile
     {
         public required BitmapImage Base { get; init; }
+        public BitmapImage? BackHair { get; init; }
+        public BitmapImage? BaseLegs { get; init; }
+        public BitmapImage? BaseChest { get; init; }
+        public BitmapImage? Head { get; init; }
+        public BitmapImage? ArmLeft { get; init; }
+        public BitmapImage? ArmLeftPhone { get; init; }
+        public BitmapImage? ArmRight { get; init; }
+        public BitmapImage? ArmRightThrow { get; init; }
+        public BitmapImage? HandRightThrow { get; init; }
+        public BitmapImage? SlimeRightThrow { get; init; }
         public BitmapImage? EyeWhite { get; init; }
         public BitmapImage? Eyes { get; init; }
         public BitmapImage? EyesBlink { get; init; }

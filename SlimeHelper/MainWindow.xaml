@@ -305,7 +305,7 @@
             </Image.RenderTransform>
         </Image>
 
-        <!-- Paper-Doll v1.0 Layered Character Host (active when <State>/Layers exists) -->
+        <!-- Paper-Doll v2.0 Modular Layered Character Host (active when <State>/Layers exists) -->
         <Grid x:Name="PaperDollHost"
               Grid.Row="1"
               Width="150"
@@ -316,32 +316,107 @@
               RenderTransformOrigin="0.5, 1.0"
               IsHitTestVisible="True"
               RenderTransform="{Binding ElementName=SlimeImage, Path=RenderTransform}">
+            <!-- 1. Back hair (behind body, delayed pendulum sway) -->
+            <Image x:Name="PdBackHairImage" Stretch="Uniform" RenderTransformOrigin="0.5, 0.25" IsHitTestVisible="False">
+                <Image.RenderTransform>
+                    <RotateTransform x:Name="PdBackHairRotate" Angle="0"/>
+                </Image.RenderTransform>
+            </Image>
+
+            <!-- 2. Left arm (normal or holding phone during IDLE) -->
+            <Image x:Name="PdArmLeftImage" Stretch="Uniform" RenderTransformOrigin="0.45, 0.38" IsHitTestVisible="False">
+                <Image.RenderTransform>
+                    <RotateTransform x:Name="PdArmLeftRotate" Angle="0"/>
+                </Image.RenderTransform>
+            </Image>
+            <Image x:Name="PdArmLeftPhoneImage" Stretch="Uniform" Visibility="Collapsed" IsHitTestVisible="False">
+                <Image.RenderTransform>
+                    <TranslateTransform x:Name="PdArmLeftPhoneTranslate" X="0" Y="0"/>
+                </Image.RenderTransform>
+            </Image>
+
+            <!-- 3. Body, legs, and independent breathing chest -->
             <Image x:Name="PdBaseImage" Stretch="Uniform" IsHitTestVisible="True"/>
-            <Image x:Name="PdEyeWhiteImage" Stretch="Uniform" IsHitTestVisible="False"/>
-            <Image x:Name="PdEyesImage" Stretch="Uniform" IsHitTestVisible="False">
+            <Image x:Name="PdBaseLegsImage" Stretch="Uniform" IsHitTestVisible="False"/>
+            <Image x:Name="PdBaseChestImage" Stretch="Uniform" RenderTransformOrigin="0.5, 0.45" IsHitTestVisible="False">
                 <Image.RenderTransform>
-                    <TranslateTransform x:Name="PdEyesTranslate" X="0" Y="0"/>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="PdBaseChestScale" ScaleX="1" ScaleY="1"/>
+                        <TranslateTransform x:Name="PdBaseChestTranslate" X="0" Y="0"/>
+                    </TransformGroup>
                 </Image.RenderTransform>
             </Image>
-            <Image x:Name="PdNoseImage" Stretch="Uniform" IsHitTestVisible="False"/>
-            <Image x:Name="PdMouthImage" Stretch="Uniform" IsHitTestVisible="False"/>
-            <Image x:Name="PdBlinkImage" Stretch="Uniform" Visibility="Collapsed" IsHitTestVisible="False"/>
-            <Image x:Name="PdEyebrowsImage" Stretch="Uniform" IsHitTestVisible="False"/>
-            <Image x:Name="PdHairLeftImage" Stretch="Uniform" RenderTransformOrigin="0.5, 0.15" IsHitTestVisible="False">
+
+            <!-- 4. Right arm (normal or throwing a mini slime during IDLE) -->
+            <Image x:Name="PdArmRightImage" Stretch="Uniform" RenderTransformOrigin="0.55, 0.38" IsHitTestVisible="False">
                 <Image.RenderTransform>
-                    <RotateTransform x:Name="PdHairLeftRotate" Angle="0"/>
+                    <RotateTransform x:Name="PdArmRightRotate" Angle="0"/>
                 </Image.RenderTransform>
             </Image>
-            <Image x:Name="PdHairMidImage" Stretch="Uniform" RenderTransformOrigin="0.5, 0.15" IsHitTestVisible="False">
+            <Image x:Name="PdSlimeThrowImage" Stretch="Uniform" Visibility="Collapsed" RenderTransformOrigin="0.72, 0.48" IsHitTestVisible="False">
                 <Image.RenderTransform>
-                    <RotateTransform x:Name="PdHairMidRotate" Angle="0"/>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="PdSlimeThrowScale" ScaleX="1" ScaleY="1"/>
+                        <TranslateTransform x:Name="PdSlimeThrowTranslate" X="0" Y="0"/>
+                    </TransformGroup>
                 </Image.RenderTransform>
             </Image>
-            <Image x:Name="PdHairRightImage" Stretch="Uniform" RenderTransformOrigin="0.5, 0.15" IsHitTestVisible="False">
+            <Image x:Name="PdArmRightThrowImage" Stretch="Uniform" Visibility="Collapsed" RenderTransformOrigin="0.55, 0.38" IsHitTestVisible="False">
                 <Image.RenderTransform>
-                    <RotateTransform x:Name="PdHairRightRotate" Angle="0"/>
+                    <RotateTransform x:Name="PdArmRightThrowRotate" Angle="0"/>
                 </Image.RenderTransform>
             </Image>
+            <Image x:Name="PdHandRightThrowImage" Stretch="Uniform" Visibility="Collapsed" IsHitTestVisible="False">
+                <Image.RenderTransform>
+                    <TranslateTransform x:Name="PdHandRightThrowTranslate" X="0" Y="0"/>
+                </Image.RenderTransform>
+            </Image>
+
+            <!-- 5. Head & Face Group (tilts and shifts together for 2.5D parallax) -->
+            <Grid x:Name="PdHeadGroup" RenderTransformOrigin="0.5, 0.32" IsHitTestVisible="False">
+                <Grid.RenderTransform>
+                    <TransformGroup>
+                        <RotateTransform x:Name="PdHeadRotate" Angle="0"/>
+                        <TranslateTransform x:Name="PdHeadTranslate" X="0" Y="0"/>
+                    </TransformGroup>
+                </Grid.RenderTransform>
+                <Image x:Name="PdHeadImage" Stretch="Uniform" IsHitTestVisible="False"/>
+                <Image x:Name="PdEyeWhiteImage" Stretch="Uniform" IsHitTestVisible="False"/>
+                <Image x:Name="PdEyesImage" Stretch="Uniform" IsHitTestVisible="False">
+                    <Image.RenderTransform>
+                        <TranslateTransform x:Name="PdEyesTranslate" X="0" Y="0"/>
+                    </Image.RenderTransform>
+                </Image>
+                <Image x:Name="PdNoseImage" Stretch="Uniform" IsHitTestVisible="False"/>
+                <Image x:Name="PdMouthImage" Stretch="Uniform" RenderTransformOrigin="0.5, 0.28" IsHitTestVisible="False">
+                    <Image.RenderTransform>
+                        <ScaleTransform x:Name="PdMouthScale" ScaleX="1" ScaleY="1"/>
+                    </Image.RenderTransform>
+                </Image>
+                <Image x:Name="PdBlinkImage" Stretch="Uniform" Visibility="Collapsed" IsHitTestVisible="False"/>
+                <Image x:Name="PdEyebrowsImage" Stretch="Uniform" IsHitTestVisible="False">
+                    <Image.RenderTransform>
+                        <TranslateTransform x:Name="PdEyebrowsTranslate" X="0" Y="0"/>
+                    </Image.RenderTransform>
+                </Image>
+                <Image x:Name="PdHairLeftImage" Stretch="Uniform" RenderTransformOrigin="0.5, 0.15" IsHitTestVisible="False">
+                    <Image.RenderTransform>
+                        <RotateTransform x:Name="PdHairLeftRotate" Angle="0"/>
+                    </Image.RenderTransform>
+                </Image>
+                <Image x:Name="PdHairMidImage" Stretch="Uniform" RenderTransformOrigin="0.5, 0.15" IsHitTestVisible="False">
+                    <Image.RenderTransform>
+                        <RotateTransform x:Name="PdHairMidRotate" Angle="0"/>
+                    </Image.RenderTransform>
+                </Image>
+                <Image x:Name="PdHairRightImage" Stretch="Uniform" RenderTransformOrigin="0.5, 0.15" IsHitTestVisible="False">
+                    <Image.RenderTransform>
+                        <RotateTransform x:Name="PdHairRightRotate" Angle="0"/>
+                    </Image.RenderTransform>
+                </Image>
+            </Grid>
+
+            <!-- 6. Effects & Motion Overlays -->
             <Image x:Name="PdOverlayImage" Stretch="Uniform" IsHitTestVisible="False"/>
             <Image x:Name="PdEffectImage" Stretch="Uniform" IsHitTestVisible="False"/>
             <Image x:Name="PdMotion1Image" Stretch="Uniform" IsHitTestVisible="False"/>
