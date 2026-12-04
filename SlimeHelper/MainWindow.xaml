@@ -353,6 +353,7 @@
                     <RotateTransform x:Name="PdArmRightRotate" Angle="0"/>
                 </Image.RenderTransform>
             </Image>
+            <Image x:Name="PdArmRightThrowBackgroundImage" Stretch="Uniform" Visibility="Collapsed" IsHitTestVisible="False"/>
             <Image x:Name="PdSlimeThrowImage" Stretch="Uniform" Visibility="Collapsed" RenderTransformOrigin="0.72, 0.48" IsHitTestVisible="False">
                 <Image.RenderTransform>
                     <TransformGroup>
@@ -361,7 +362,7 @@
                     </TransformGroup>
                 </Image.RenderTransform>
             </Image>
-            <Image x:Name="PdArmRightThrowImage" Stretch="Uniform" Visibility="Collapsed" RenderTransformOrigin="0.55, 0.38" IsHitTestVisible="False">
+            <Image x:Name="PdArmRightThrowImage" Stretch="Uniform" Visibility="Collapsed" RenderTransformOrigin="0.72, 0.42" IsHitTestVisible="False">
                 <Image.RenderTransform>
                     <RotateTransform x:Name="PdArmRightThrowRotate" Angle="0"/>
                 </Image.RenderTransform>

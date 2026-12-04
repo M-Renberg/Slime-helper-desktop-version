@@ -153,9 +153,10 @@ namespace SlimeHelper
         private double _headOffsetY = 0;
         private double _eyebrowOffsetY = 0;
         private int _idleActMode = 0; // 0 = None, 1 = Phone, 2 = SlimeThrow
+        private int _lastIdleActMode = 0;
         private double _idleActStartClock = 0;
         private DateTime _idleActEndsAt = DateTime.MinValue;
-        private DateTime _nextIdleActAt = DateTime.Now.AddSeconds(12);
+        private DateTime _nextIdleActAt = DateTime.Now.AddSeconds(7);
         private double _saccadeX = 0;
         private double _saccadeY = 0;
         private DateTime _saccadeEndsAt = DateTime.MinValue;
@@ -3595,10 +3596,10 @@ namespace SlimeHelper
                 _nextIdleFlavorAt = DateTime.Now.AddSeconds(rng.Next(20, 45));
             }
 
-            // Autonomous desktop roaming hops when idle and enabled
+            // Autonomous desktop roaming hops when idle and enabled (skip while doing a phone/slime-throw act)
             if (_allowDesktopRoaming && !_isRoamingHopActive && !_isDraggingWindow &&
                 !isInteracting && !_isAsleep && !_isAfkSleeping && _currentPlayingState == "IDLE" &&
-                DateTime.Now >= _nextRoamingHopAt)
+                _idleActMode == 0 && DateTime.Now >= _nextRoamingHopAt)
             {
                 _nextRoamingHopAt = DateTime.Now.AddSeconds(rng.Next(35, 70));
                 _ = PerformRoamingHopAsync();
@@ -3678,6 +3679,7 @@ namespace SlimeHelper
                 ArmLeft = LoadOptional(paths.ArmLeft),
                 ArmLeftPhone = LoadOptional(paths.ArmLeftPhone),
                 ArmRight = LoadOptional(paths.ArmRight),
+                ArmRightThrowBackground = LoadOptional(paths.ArmRightThrowBackground),
                 ArmRightThrow = LoadOptional(paths.ArmRightThrow),
                 HandRightThrow = LoadOptional(paths.HandRightThrow),
                 SlimeRightThrow = LoadOptional(paths.SlimeRightThrow),
@@ -3715,7 +3717,7 @@ namespace SlimeHelper
             _headOffsetY = 0;
             _eyebrowOffsetY = 0;
             _idleActMode = 0;
-            _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(10, 18));
+            _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(5, 10));
             if (PdEyesTranslate != null)
             {
                 PdEyesTranslate.X = 0;
@@ -3756,6 +3758,11 @@ namespace SlimeHelper
             {
                 PdArmRightImage.Source = pd.ArmRight;
                 PdArmRightImage.Visibility = pd.ArmRight != null ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (PdArmRightThrowBackgroundImage != null)
+            {
+                PdArmRightThrowBackgroundImage.Source = pd.ArmRightThrowBackground;
+                PdArmRightThrowBackgroundImage.Visibility = Visibility.Collapsed;
             }
             if (PdSlimeThrowImage != null)
             {
@@ -3834,6 +3841,7 @@ namespace SlimeHelper
             double targetHeadX = 0;
             double targetHeadY = 0;
             bool cursorNearSlime = false;
+            bool cursorVeryCloseToSlime = false;
 
             if (isIdleAwake && !_isPaperDollBlinking && GetCursorPos(out var cursorPt))
             {
@@ -3850,6 +3858,12 @@ namespace SlimeHelper
                     double dy = cursorPt.Y - eyeScreenY;
                     double dist = Math.Sqrt(dx * dx + dy * dy);
                     double proximityRadius = 320.0 * dpiX;
+                    double interruptRadius = 145.0 * dpiX;
+
+                    if (dist <= interruptRadius)
+                    {
+                        cursorVeryCloseToSlime = true;
+                    }
 
                     if (dist <= proximityRadius && dist > 10.0)
                     {
@@ -3870,31 +3884,39 @@ namespace SlimeHelper
                 catch { }
             }
 
-            // 1b. Autonomous IDLE Mini-Acts (Phone check & Slime-Throw!) when cursor is away
-            bool canRunIdleAct = isIdleAwake && !isInteracting && !isTalking && !cursorNearSlime && !_isDraggingWindow && !_isRoamingHopActive;
+            // 1b. Autonomous IDLE Mini-Acts (Phone check & Slime-Throw!)
+            // Start only when cursor is away, but only cancel an ongoing act if the user interacts/talks or brings the cursor very close.
+            bool canStartIdleAct = isIdleAwake && !isInteracting && !isTalking && !cursorNearSlime && !_isDraggingWindow && !_isRoamingHopActive;
+            bool canKeepIdleAct = isIdleAwake && !isInteracting && !isTalking && !cursorVeryCloseToSlime && !_isDraggingWindow && !_isRoamingHopActive;
             bool hasPhone = _activePaperDoll.ArmLeftPhone != null;
             bool hasThrow = _activePaperDoll.SlimeRightThrow != null && _activePaperDoll.ArmRightThrow != null;
 
-            if (!canRunIdleAct && _idleActMode != 0)
+            if (!canKeepIdleAct && _idleActMode != 0)
             {
-                // User approached or started talking: immediately put phone/slime away and perk up!
+                // User approached closely or started talking: put phone/slime away and perk up!
                 _idleActMode = 0;
-                _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(12, 22));
+                _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(8, 15));
             }
-            else if (canRunIdleAct && _idleActMode == 0 && (hasPhone || hasThrow) && DateTime.Now >= _nextIdleActAt)
+            else if (canStartIdleAct && _idleActMode == 0 && (hasPhone || hasThrow) && DateTime.Now >= _nextIdleActAt)
             {
                 if (hasPhone && hasThrow)
-                    _idleActMode = rng.Next(0, 2) == 0 ? 1 : 2;
+                {
+                    // Alternate acts so both Phone and Slime-Throw appear regularly
+                    _idleActMode = _lastIdleActMode == 1 ? 2 : 1;
+                }
                 else
+                {
                     _idleActMode = hasPhone ? 1 : 2;
+                }
 
+                _lastIdleActMode = _idleActMode;
                 _idleActStartClock = t;
-                _idleActEndsAt = DateTime.Now.AddSeconds(_idleActMode == 1 ? rng.Next(6, 11) : rng.Next(4, 7));
+                _idleActEndsAt = DateTime.Now.AddSeconds(_idleActMode == 1 ? rng.Next(12, 22) : rng.Next(6, 10));
             }
             else if (_idleActMode != 0 && DateTime.Now >= _idleActEndsAt)
             {
                 _idleActMode = 0;
-                _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(14, 26));
+                _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(8, 15));
             }
 
             // Apply left arm / phone visibility & motion
@@ -3927,6 +3949,10 @@ namespace SlimeHelper
             if (PdArmRightImage != null && PdSlimeThrowImage != null && PdArmRightThrowImage != null && PdHandRightThrowImage != null)
             {
                 bool showThrow = _idleActMode == 2 && hasThrow;
+                if (PdArmRightThrowBackgroundImage != null)
+                {
+                    PdArmRightThrowBackgroundImage.Visibility = (showThrow && _activePaperDoll.ArmRightThrowBackground != null) ? Visibility.Visible : Visibility.Collapsed;
+                }
                 PdSlimeThrowImage.Visibility = showThrow ? Visibility.Visible : Visibility.Collapsed;
                 PdArmRightThrowImage.Visibility = showThrow ? Visibility.Visible : Visibility.Collapsed;
                 PdHandRightThrowImage.Visibility = (showThrow && _activePaperDoll.HandRightThrow != null) ? Visibility.Visible : Visibility.Collapsed;
@@ -4511,6 +4537,7 @@ namespace SlimeHelper
         public BitmapImage? ArmLeft { get; init; }
         public BitmapImage? ArmLeftPhone { get; init; }
         public BitmapImage? ArmRight { get; init; }
+        public BitmapImage? ArmRightThrowBackground { get; init; }
         public BitmapImage? ArmRightThrow { get; init; }
         public BitmapImage? HandRightThrow { get; init; }
         public BitmapImage? SlimeRightThrow { get; init; }

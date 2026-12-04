@@ -13,6 +13,7 @@ namespace SlimeHelper
         public string? ArmLeft { get; init; }
         public string? ArmLeftPhone { get; init; }
         public string? ArmRight { get; init; }
+        public string? ArmRightThrowBackground { get; init; }
         public string? ArmRightThrow { get; init; }
         public string? HandRightThrow { get; init; }
         public string? SlimeRightThrow { get; init; }
@@ -136,6 +137,7 @@ namespace SlimeHelper
                 ArmLeft = FindLayer("arm-left", "arm_left"),
                 ArmLeftPhone = FindLayer("arm-left-phone", "arm_left_phone"),
                 ArmRight = FindLayer("arm-right", "arm_right"),
+                ArmRightThrowBackground = FindLayer("arm-right-throw-background", "arm_right_throw_background"),
                 ArmRightThrow = FindLayer("arm-right-throw", "arm_right_throw"),
                 HandRightThrow = FindLayer("hand-right-throw", "hand_right_throw"),
                 SlimeRightThrow = FindLayer("slime-right-throw", "slime_right_throw"),
