@@ -3911,7 +3911,7 @@ namespace SlimeHelper
 
                 _lastIdleActMode = _idleActMode;
                 _idleActStartClock = t;
-                _idleActEndsAt = DateTime.Now.AddSeconds(_idleActMode == 1 ? rng.Next(12, 22) : rng.Next(6, 10));
+                _idleActEndsAt = DateTime.Now.AddSeconds(_idleActMode == 1 ? rng.Next(8, 16) : rng.Next(6, 10));
             }
             else if (_idleActMode != 0 && DateTime.Now >= _idleActEndsAt)
             {
