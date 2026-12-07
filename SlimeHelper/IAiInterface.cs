@@ -69,7 +69,11 @@ namespace SlimeHelper
     public sealed record AiAgentResponse(
         string Text,
         List<AiToolCall> ToolCalls,
-        bool IsError = false);
+        bool IsError = false)
+    {
+        public string? ModelUsed { get; init; }
+        public bool UsedFallback { get; init; }
+    }
 
     public interface IAiProvider
     {
@@ -170,8 +174,8 @@ namespace SlimeHelper
         public static readonly string[] FallbackModels =
         [
             "gemini-3.8-flash",
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite"
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite"
         ];
 
         private static string? _preferredModel;
@@ -199,13 +203,59 @@ namespace SlimeHelper
             return msg.Contains("high demand", StringComparison.OrdinalIgnoreCase)
                 || msg.Contains("overloaded", StringComparison.OrdinalIgnoreCase)
                 || msg.Contains("Quota exceeded", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("tired from all the thinking", StringComparison.OrdinalIgnoreCase)
                 || msg.Contains("Resource has been exhausted", StringComparison.OrdinalIgnoreCase)
                 || msg.Contains("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase)
                 || msg.Contains("UNAVAILABLE", StringComparison.OrdinalIgnoreCase)
                 || msg.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("too many requests", StringComparison.OrdinalIgnoreCase)
                 || msg.Contains("temporarily unavailable", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("try again later", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("capacity", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("busy", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("deprecated", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("retired", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("no longer available", StringComparison.OrdinalIgnoreCase)
                 || msg.Contains("not found", StringComparison.OrdinalIgnoreCase)
                 || msg.Contains("is not supported", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool IsTransientOverloadError(string? errorMessage, int statusCode = 0)
+        {
+            if (statusCode is 429 or 500 or 502 or 503 or 504 or 529) return true;
+            string msg = errorMessage ?? "";
+            return msg.Contains("high demand", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("overloaded", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("too many requests", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("temporarily unavailable", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("try again later", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("UNAVAILABLE", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("capacity", StringComparison.OrdinalIgnoreCase)
+                || msg.Contains("busy", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static AiAgentResponse ParseNonSuccessError(string rawBody, int statusCode)
+        {
+            string trimmed = (rawBody ?? "").Trim();
+            if (!string.IsNullOrEmpty(trimmed))
+            {
+                try
+                {
+                    var parsed = trimmed.StartsWith("data:", StringComparison.Ordinal)
+                        ? ParseSseLines(trimmed.Split('\n'))
+                        : ParseResponseJson(trimmed);
+                    if (parsed.IsError)
+                    {
+                        return parsed;
+                    }
+                }
+                catch { }
+            }
+
+            string snippet = trimmed.Length > 240 ? trimmed[..240] + "..." : trimmed;
+            string detail = string.IsNullOrEmpty(snippet) ? $"HTTP {statusCode}" : $"HTTP {statusCode}: {snippet}";
+            return new AiAgentResponse("API Error: " + detail, [], IsError: true);
         }
 
         public static IReadOnlyList<string> GetOrderedCandidateModels()
@@ -223,9 +273,14 @@ namespace SlimeHelper
             return FallbackModels;
         }
 
-        private static void RecordWorkingModel(string model, bool wasFallback)
+        private static void RecordWorkingModel(string model)
         {
-            if (wasFallback)
+            if (string.Equals(model, DefaultModel, StringComparison.OrdinalIgnoreCase))
+            {
+                _preferredModel = null;
+                _preferredModelUntil = DateTime.MinValue;
+            }
+            else
             {
                 _preferredModel = model;
                 _preferredModelUntil = DateTime.UtcNow.AddMinutes(15);
@@ -269,7 +324,9 @@ namespace SlimeHelper
             };
 
             string serializedBody = JsonSerializer.Serialize(requestBody);
-            var candidateModels = GetOrderedCandidateModels();
+            var candidateModels = GetOrderedCandidateModels().ToList();
+            string lightestModel = FallbackModels[^1];
+            bool extraRetryScheduled = false;
             string lastError = "I received an empty response from Gemini.";
 
             for (int i = 0; i < candidateModels.Count; i++)
@@ -283,16 +340,47 @@ namespace SlimeHelper
                     using var response = await client.PostAsync(url, content);
                     var jsonResponse = await response.Content.ReadAsStringAsync();
 
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        var errResp = ParseNonSuccessError(jsonResponse, (int)response.StatusCode);
+                        int statusCode = (int)response.StatusCode;
+
+                        if (i + 1 >= candidateModels.Count && !extraRetryScheduled && IsTransientOverloadError(errResp.Text, statusCode))
+                        {
+                            extraRetryScheduled = true;
+                            candidateModels.Add(lightestModel);
+                        }
+
+                        if (i + 1 < candidateModels.Count && ShouldFallbackOnError(errResp.Text, statusCode))
+                        {
+                            lastError = errResp.Text;
+                            string nextModel = candidateModels[i + 1];
+                            AiService.NotifyFallbackStatus($"Model {model} is overloaded — trying {nextModel}...");
+                            await Task.Delay(i + 1 == candidateModels.Count - 1 && extraRetryScheduled ? 1200 : (i == 0 ? 250 : 500));
+                            continue;
+                        }
+
+                        return errResp.Text;
+                    }
+
                     using var doc = JsonDocument.Parse(jsonResponse);
                     var root = doc.RootElement;
 
                     if (root.TryGetProperty("error", out var errorElement))
                     {
                         string msg = errorElement.TryGetProperty("message", out var m) ? m.GetString() ?? "Unknown error" : "Unknown error";
+                        if (i + 1 >= candidateModels.Count && !extraRetryScheduled && IsTransientOverloadError(msg, (int)response.StatusCode))
+                        {
+                            extraRetryScheduled = true;
+                            candidateModels.Add(lightestModel);
+                        }
+
                         if (i + 1 < candidateModels.Count && ShouldFallbackOnError(msg, (int)response.StatusCode))
                         {
                             lastError = "API Error: " + msg;
-                            await Task.Delay(250);
+                            string nextModel = candidateModels[i + 1];
+                            AiService.NotifyFallbackStatus($"Model {model} is overloaded — trying {nextModel}...");
+                            await Task.Delay(i + 1 == candidateModels.Count - 1 && extraRetryScheduled ? 1200 : (i == 0 ? 250 : 500));
                             continue;
                         }
 
@@ -314,7 +402,7 @@ namespace SlimeHelper
                         }
                         if (sb.Length > 0)
                         {
-                            RecordWorkingModel(model, wasFallback: i > 0);
+                            RecordWorkingModel(model);
                             return sb.ToString();
                         }
                     }
@@ -609,12 +697,15 @@ namespace SlimeHelper
             string bodyJson = BuildRequestJson(fullSystem, turns, tools);
             var client = AiMemoryStorage.SharedHttpClient;
             bool useStream = onTextDelta != null;
-            var candidateModels = GetOrderedCandidateModels();
+            var candidateModels = GetOrderedCandidateModels().ToList();
+            string lightestModel = FallbackModels[^1];
+            bool extraRetryScheduled = false;
             AiAgentResponse lastErrorResp = new("I received an empty response from Gemini.", [], IsError: true);
 
             for (int i = 0; i < candidateModels.Count; i++)
             {
                 string model = candidateModels[i];
+                bool isFallbackModel = !string.Equals(model, DefaultModel, StringComparison.OrdinalIgnoreCase);
                 string endpoint = useStream
                     ? $"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={apiKey}"
                     : $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={apiKey}";
@@ -631,21 +722,55 @@ namespace SlimeHelper
                         useStream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
                         cancellationToken);
 
-                    if (!useStream || !response.IsSuccessStatusCode)
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        string rawError = await response.Content.ReadAsStringAsync(cancellationToken);
+                        int statusCode = (int)response.StatusCode;
+                        var parsedErr = ParseNonSuccessError(rawError, statusCode);
+
+                        if (i + 1 >= candidateModels.Count && !extraRetryScheduled && IsTransientOverloadError(parsedErr.Text, statusCode))
+                        {
+                            extraRetryScheduled = true;
+                            candidateModels.Add(lightestModel);
+                        }
+
+                        if (i + 1 < candidateModels.Count && ShouldFallbackOnError(parsedErr.Text, statusCode))
+                        {
+                            lastErrorResp = parsedErr;
+                            string nextModel = candidateModels[i + 1];
+                            AiService.NotifyFallbackStatus($"Model {model} is overloaded — trying {nextModel}...");
+                            await Task.Delay(i + 1 == candidateModels.Count - 1 && extraRetryScheduled ? 1200 : (i == 0 ? 250 : 500), cancellationToken);
+                            continue;
+                        }
+
+                        return parsedErr;
+                    }
+
+                    if (!useStream)
                     {
                         string jsonResponse = await response.Content.ReadAsStringAsync(cancellationToken);
                         var parsed = ParseResponseJson(jsonResponse, onTextDelta);
-                        if (parsed.IsError && i + 1 < candidateModels.Count && ShouldFallbackOnError(parsed.Text, (int)response.StatusCode))
+                        if (parsed.IsError)
                         {
-                            lastErrorResp = parsed;
-                            await Task.Delay(250, cancellationToken);
-                            continue;
+                            if (i + 1 >= candidateModels.Count && !extraRetryScheduled && IsTransientOverloadError(parsed.Text, (int)response.StatusCode))
+                            {
+                                extraRetryScheduled = true;
+                                candidateModels.Add(lightestModel);
+                            }
+
+                            if (i + 1 < candidateModels.Count && ShouldFallbackOnError(parsed.Text, (int)response.StatusCode))
+                            {
+                                lastErrorResp = parsed;
+                                string nextModel = candidateModels[i + 1];
+                                AiService.NotifyFallbackStatus($"Model {model} is overloaded — trying {nextModel}...");
+                                await Task.Delay(i + 1 == candidateModels.Count - 1 && extraRetryScheduled ? 1200 : (i == 0 ? 250 : 500), cancellationToken);
+                                continue;
+                            }
+                            return parsed;
                         }
-                        if (!parsed.IsError)
-                        {
-                            RecordWorkingModel(model, wasFallback: i > 0);
-                        }
-                        return parsed;
+
+                        RecordWorkingModel(model);
+                        return parsed with { ModelUsed = model, UsedFallback = isFallbackModel };
                     }
 
                     var textAccumulator = new StringBuilder();
@@ -669,23 +794,40 @@ namespace SlimeHelper
 
                     if (streamErr != null)
                     {
-                        if (i + 1 < candidateModels.Count && textAccumulator.Length == 0 && ShouldFallbackOnError(streamErr.Text))
+                        if (textAccumulator.Length == 0)
                         {
-                            lastErrorResp = streamErr;
-                            await Task.Delay(250, cancellationToken);
-                            continue;
+                            if (i + 1 >= candidateModels.Count && !extraRetryScheduled && IsTransientOverloadError(streamErr.Text))
+                            {
+                                extraRetryScheduled = true;
+                                candidateModels.Add(lightestModel);
+                            }
+
+                            if (i + 1 < candidateModels.Count && ShouldFallbackOnError(streamErr.Text))
+                            {
+                                lastErrorResp = streamErr;
+                                string nextModel = candidateModels[i + 1];
+                                AiService.NotifyFallbackStatus($"Model {model} is overloaded — trying {nextModel}...");
+                                await Task.Delay(i + 1 == candidateModels.Count - 1 && extraRetryScheduled ? 1200 : (i == 0 ? 250 : 500), cancellationToken);
+                                continue;
+                            }
                         }
                         return streamErr;
                     }
 
-                    RecordWorkingModel(model, wasFallback: i > 0);
-                    return new AiAgentResponse(textAccumulator.ToString(), toolCalls);
+                    RecordWorkingModel(model);
+                    return new AiAgentResponse(textAccumulator.ToString(), toolCalls)
+                    {
+                        ModelUsed = model,
+                        UsedFallback = isFallbackModel
+                    };
                 }
                 catch (Exception ex)
                 {
                     lastErrorResp = new AiAgentResponse($"I received a weird response I couldn't parse. Error: {ex.Message}", [], IsError: true);
                     if (i + 1 < candidateModels.Count && !cancellationToken.IsCancellationRequested)
                     {
+                        string nextModel = candidateModels[i + 1];
+                        AiService.NotifyFallbackStatus($"Model {model} failed — trying {nextModel}...");
                         await Task.Delay(250, cancellationToken);
                         continue;
                     }
@@ -735,13 +877,39 @@ namespace SlimeHelper
             return FallbackModels;
         }
 
-        private static void RecordWorkingModel(string model, bool wasFallback)
+        private static void RecordWorkingModel(string model)
         {
-            if (wasFallback)
+            if (string.Equals(model, DefaultModel, StringComparison.OrdinalIgnoreCase))
+            {
+                _preferredModel = null;
+                _preferredModelUntil = DateTime.MinValue;
+            }
+            else
             {
                 _preferredModel = model;
                 _preferredModelUntil = DateTime.UtcNow.AddMinutes(15);
             }
+        }
+
+        private static AiAgentResponse ParseNonSuccessError(string rawBody, int statusCode)
+        {
+            string trimmed = (rawBody ?? "").Trim();
+            if (!string.IsNullOrEmpty(trimmed))
+            {
+                try
+                {
+                    var parsed = ParseResponseJson(trimmed);
+                    if (parsed.IsError)
+                    {
+                        return parsed;
+                    }
+                }
+                catch { }
+            }
+
+            string snippet = trimmed.Length > 240 ? trimmed[..240] + "..." : trimmed;
+            string detail = string.IsNullOrEmpty(snippet) ? $"HTTP {statusCode}" : $"HTTP {statusCode}: {snippet}";
+            return new AiAgentResponse("API Error: " + detail, [], IsError: true);
         }
 
         public async Task<string> GetResponseAsync(string prompt, string apiKey)
@@ -769,7 +937,9 @@ namespace SlimeHelper
                                          $"Project: {_memory.CurrentProject}." +
                                          (!string.IsNullOrEmpty(factsString) ? $" Facts: {factsString}" : "");
 
-            var candidateModels = GetOrderedCandidateModels();
+            var candidateModels = GetOrderedCandidateModels().ToList();
+            string lightestModel = FallbackModels[^1];
+            bool extraRetryScheduled = false;
             string lastError = "I received an empty response from Claude.";
 
             for (int i = 0; i < candidateModels.Count; i++)
@@ -798,16 +968,45 @@ namespace SlimeHelper
                     using var response = await client.SendAsync(req);
                     var jsonResponse = await response.Content.ReadAsStringAsync();
 
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        int statusCode = (int)response.StatusCode;
+                        var errResp = ParseNonSuccessError(jsonResponse, statusCode);
+                        if (i + 1 >= candidateModels.Count && !extraRetryScheduled && GeminiProvider.IsTransientOverloadError(errResp.Text, statusCode))
+                        {
+                            extraRetryScheduled = true;
+                            candidateModels.Add(lightestModel);
+                        }
+
+                        if (i + 1 < candidateModels.Count && GeminiProvider.ShouldFallbackOnError(errResp.Text, statusCode))
+                        {
+                            lastError = errResp.Text;
+                            string nextModel = candidateModels[i + 1];
+                            AiService.NotifyFallbackStatus($"Model {model} is overloaded — trying {nextModel}...");
+                            await Task.Delay(i + 1 == candidateModels.Count - 1 && extraRetryScheduled ? 1200 : (i == 0 ? 250 : 500));
+                            continue;
+                        }
+                        return errResp.Text;
+                    }
+
                     using var doc = JsonDocument.Parse(jsonResponse);
                     var root = doc.RootElement;
 
                     if (root.TryGetProperty("error", out var errorElement))
                     {
                         string msg = errorElement.TryGetProperty("message", out var m) ? m.GetString() ?? "Unknown error" : "Unknown error";
+                        if (i + 1 >= candidateModels.Count && !extraRetryScheduled && GeminiProvider.IsTransientOverloadError(msg, (int)response.StatusCode))
+                        {
+                            extraRetryScheduled = true;
+                            candidateModels.Add(lightestModel);
+                        }
+
                         if (i + 1 < candidateModels.Count && GeminiProvider.ShouldFallbackOnError(msg, (int)response.StatusCode))
                         {
                             lastError = "API Error: " + msg;
-                            await Task.Delay(250);
+                            string nextModel = candidateModels[i + 1];
+                            AiService.NotifyFallbackStatus($"Model {model} is overloaded — trying {nextModel}...");
+                            await Task.Delay(i + 1 == candidateModels.Count - 1 && extraRetryScheduled ? 1200 : (i == 0 ? 250 : 500));
                             continue;
                         }
                         return "API Error: " + msg;
@@ -823,7 +1022,7 @@ namespace SlimeHelper
                         }
                         if (sb.Length > 0)
                         {
-                            RecordWorkingModel(model, wasFallback: i > 0);
+                            RecordWorkingModel(model);
                             return sb.ToString();
                         }
                     }
@@ -1177,6 +1376,8 @@ namespace SlimeHelper
                 return null;
             }
 
+            public bool HasStreamedText => _textAccumulator.Length > 0;
+
             public AiAgentResponse Finish()
             {
                 FlushActiveTool();
@@ -1202,12 +1403,15 @@ namespace SlimeHelper
 
             bool useStream = onTextDelta != null;
             var client = AiMemoryStorage.SharedHttpClient;
-            var candidateModels = GetOrderedCandidateModels();
+            var candidateModels = GetOrderedCandidateModels().ToList();
+            string lightestModel = FallbackModels[^1];
+            bool extraRetryScheduled = false;
             AiAgentResponse lastErrorResp = new("I received an empty response from Claude.", [], IsError: true);
 
             for (int i = 0; i < candidateModels.Count; i++)
             {
                 string model = candidateModels[i];
+                bool isFallbackModel = !string.Equals(model, DefaultModel, StringComparison.OrdinalIgnoreCase);
                 string bodyJson = BuildRequestJson(fullSystem, turns, tools, stream: useStream, modelOverride: model);
 
                 try
@@ -1224,21 +1428,55 @@ namespace SlimeHelper
                         useStream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead,
                         cancellationToken);
 
-                    if (!useStream || !response.IsSuccessStatusCode)
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        string rawError = await response.Content.ReadAsStringAsync(cancellationToken);
+                        int statusCode = (int)response.StatusCode;
+                        var parsedErr = ParseNonSuccessError(rawError, statusCode);
+
+                        if (i + 1 >= candidateModels.Count && !extraRetryScheduled && GeminiProvider.IsTransientOverloadError(parsedErr.Text, statusCode))
+                        {
+                            extraRetryScheduled = true;
+                            candidateModels.Add(lightestModel);
+                        }
+
+                        if (i + 1 < candidateModels.Count && GeminiProvider.ShouldFallbackOnError(parsedErr.Text, statusCode))
+                        {
+                            lastErrorResp = parsedErr;
+                            string nextModel = candidateModels[i + 1];
+                            AiService.NotifyFallbackStatus($"Model {model} is overloaded — trying {nextModel}...");
+                            await Task.Delay(i + 1 == candidateModels.Count - 1 && extraRetryScheduled ? 1200 : (i == 0 ? 250 : 500), cancellationToken);
+                            continue;
+                        }
+
+                        return parsedErr;
+                    }
+
+                    if (!useStream)
                     {
                         string jsonResponse = await response.Content.ReadAsStringAsync(cancellationToken);
                         var parsed = ParseResponseJson(jsonResponse, onTextDelta);
-                        if (parsed.IsError && i + 1 < candidateModels.Count && GeminiProvider.ShouldFallbackOnError(parsed.Text, (int)response.StatusCode))
+                        if (parsed.IsError)
                         {
-                            lastErrorResp = parsed;
-                            await Task.Delay(250, cancellationToken);
-                            continue;
+                            if (i + 1 >= candidateModels.Count && !extraRetryScheduled && GeminiProvider.IsTransientOverloadError(parsed.Text, (int)response.StatusCode))
+                            {
+                                extraRetryScheduled = true;
+                                candidateModels.Add(lightestModel);
+                            }
+
+                            if (i + 1 < candidateModels.Count && GeminiProvider.ShouldFallbackOnError(parsed.Text, (int)response.StatusCode))
+                            {
+                                lastErrorResp = parsed;
+                                string nextModel = candidateModels[i + 1];
+                                AiService.NotifyFallbackStatus($"Model {model} is overloaded — trying {nextModel}...");
+                                await Task.Delay(i + 1 == candidateModels.Count - 1 && extraRetryScheduled ? 1200 : (i == 0 ? 250 : 500), cancellationToken);
+                                continue;
+                            }
+                            return parsed;
                         }
-                        if (!parsed.IsError)
-                        {
-                            RecordWorkingModel(model, wasFallback: i > 0);
-                        }
-                        return parsed;
+
+                        RecordWorkingModel(model);
+                        return parsed with { ModelUsed = model, UsedFallback = isFallbackModel };
                     }
 
                     using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
@@ -1255,23 +1493,36 @@ namespace SlimeHelper
 
                     if (streamErr != null)
                     {
-                        if (i + 1 < candidateModels.Count && GeminiProvider.ShouldFallbackOnError(streamErr.Text))
+                        if (!sseState.HasStreamedText)
                         {
-                            lastErrorResp = streamErr;
-                            await Task.Delay(250, cancellationToken);
-                            continue;
+                            if (i + 1 >= candidateModels.Count && !extraRetryScheduled && GeminiProvider.IsTransientOverloadError(streamErr.Text))
+                            {
+                                extraRetryScheduled = true;
+                                candidateModels.Add(lightestModel);
+                            }
+
+                            if (i + 1 < candidateModels.Count && GeminiProvider.ShouldFallbackOnError(streamErr.Text))
+                            {
+                                lastErrorResp = streamErr;
+                                string nextModel = candidateModels[i + 1];
+                                AiService.NotifyFallbackStatus($"Model {model} is overloaded — trying {nextModel}...");
+                                await Task.Delay(i + 1 == candidateModels.Count - 1 && extraRetryScheduled ? 1200 : (i == 0 ? 250 : 500), cancellationToken);
+                                continue;
+                            }
                         }
                         return streamErr;
                     }
 
-                    RecordWorkingModel(model, wasFallback: i > 0);
-                    return sseState.Finish();
+                    RecordWorkingModel(model);
+                    return sseState.Finish() with { ModelUsed = model, UsedFallback = isFallbackModel };
                 }
                 catch (Exception ex)
                 {
                     lastErrorResp = new AiAgentResponse($"I received a weird response I couldn't parse. Error: {ex.Message}", [], IsError: true);
                     if (i + 1 < candidateModels.Count && !cancellationToken.IsCancellationRequested)
                     {
+                        string nextModel = candidateModels[i + 1];
+                        AiService.NotifyFallbackStatus($"Model {model} failed — trying {nextModel}...");
                         await Task.Delay(250, cancellationToken);
                         continue;
                     }

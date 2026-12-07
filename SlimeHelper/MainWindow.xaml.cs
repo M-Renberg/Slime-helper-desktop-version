@@ -2305,6 +2305,18 @@ namespace SlimeHelper
 
                 var streamBuffer = new System.Text.StringBuilder();
                 bool isTurnStreaming = false;
+                string? fallbackModelUsed = null;
+                void HandleFallbackStatus(string statusMsg)
+                {
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        SpeechText.Text = statusMsg;
+                        AiStatusChanged?.Invoke(statusMsg);
+                    });
+                }
+                AiService.FallbackStatusReported += HandleFallbackStatus;
+                try
+                {
                 void HandleStreamDelta(string delta)
                 {
                     if (!isTurnStreaming) return;
@@ -2335,6 +2347,10 @@ namespace SlimeHelper
                 if (agentResp.IsError)
                 {
                     throw new InvalidOperationException(agentResp.Text);
+                }
+                if (agentResp.UsedFallback && !string.IsNullOrWhiteSpace(agentResp.ModelUsed))
+                {
+                    fallbackModelUsed = agentResp.ModelUsed;
                 }
 
                 string followUpPrompt;
@@ -2500,6 +2516,10 @@ namespace SlimeHelper
                     {
                         throw new InvalidOperationException(agentResp.Text);
                     }
+                    if (agentResp.UsedFallback && !string.IsNullOrWhiteSpace(agentResp.ModelUsed))
+                    {
+                        fallbackModelUsed = agentResp.ModelUsed;
+                    }
 
                     cleanResponse = SlimeToolManager.ProcessAgentResponse(
                         agentResp,
@@ -2551,7 +2571,16 @@ namespace SlimeHelper
                     cliText += "\n\n" + warning;
                 }
 
-                // 4. Visa det slutgiltiga resultatet i appen
+                string spokenResponse = cleanResponse;
+                if (!string.IsNullOrWhiteSpace(fallbackModelUsed))
+                {
+                    string fallbackNote = $"*⚡ Primary model was overloaded — answered using fallback model `{fallbackModelUsed}`.*";
+                    cleanResponse = string.IsNullOrWhiteSpace(cleanResponse)
+                        ? fallbackNote
+                        : cleanResponse + "\n\n" + fallbackNote;
+                }
+
+                // 4. Display the final result in the app
                 SpeechText.Text = cleanResponse;
                 SpeechBubble.Visibility = IsChatOpen ? Visibility.Collapsed : Visibility.Visible;
                 if (!string.IsNullOrWhiteSpace(cleanResponse))
@@ -2561,12 +2590,17 @@ namespace SlimeHelper
                 AiResponseReceived?.Invoke(activeThread, cleanResponse);
                 WriteCliResponse(cliRequestId, cliText);
                 onCompleted?.Invoke(cleanResponse);
-                if (settings.VoiceTtsEnabled && !string.IsNullOrWhiteSpace(cleanResponse))
+                if (settings.VoiceTtsEnabled && !string.IsNullOrWhiteSpace(spokenResponse))
                 {
-                    VoiceService.SpeakAsync(cleanResponse);
+                    VoiceService.SpeakAsync(spokenResponse);
                 }
                 ShowSlimeReaction("IDLE", "");
                 PlaySounds("Idle.wav");
+                }
+                finally
+                {
+                    AiService.FallbackStatusReported -= HandleFallbackStatus;
+                }
             }
             catch (Exception ex)
             {

@@ -9,6 +9,11 @@ namespace SlimeHelper
             "Never write lines that begin with \"System:\", \"Slime:\" or \"User:\" - the application adds those itself. " +
             "Never use emojis in what you say.";
 
+        public static event Action<string>? FallbackStatusReported;
+
+        internal static void NotifyFallbackStatus(string message) =>
+            FallbackStatusReported?.Invoke(message);
+
         private static bool RequiresApiKey(IAiProvider provider) =>
             provider is not OpenAiCompatibleProvider openAi || !openAi.IsLocalEndpoint;
 
