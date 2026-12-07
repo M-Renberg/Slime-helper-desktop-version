@@ -31,7 +31,10 @@ namespace SlimeHelper
     public sealed record AiToolCall(
         string Id,
         string Name,
-        Dictionary<string, string> Arguments);
+        Dictionary<string, string> Arguments)
+    {
+        public string? ThoughtSignature { get; init; }
+    }
 
     public sealed record AiToolResult(
         string CallId,
@@ -222,6 +225,7 @@ namespace SlimeHelper
 
         internal static bool IsTransientOverloadError(string? errorMessage, int statusCode = 0)
         {
+            if (!ShouldFallbackOnError(errorMessage, statusCode)) return false;
             if (statusCode is 429 or 500 or 502 or 503 or 504 or 529) return true;
             string msg = errorMessage ?? "";
             return msg.Contains("high demand", StringComparison.OrdinalIgnoreCase)
@@ -397,7 +401,9 @@ namespace SlimeHelper
                         var sb = new StringBuilder();
                         foreach (var p in parts.EnumerateArray())
                         {
-                            if (p.TryGetProperty("text", out var t) && t.GetString() is string s)
+                            bool isThought = p.TryGetProperty("thought", out var thoughtProp) &&
+                                             thoughtProp.ValueKind == JsonValueKind.True;
+                            if (!isThought && p.TryGetProperty("text", out var t) && t.GetString() is string s)
                                 sb.Append(s);
                         }
                         if (sb.Length > 0)
@@ -493,18 +499,30 @@ namespace SlimeHelper
                     {
                         parts.Add(new JsonObject { ["text"] = turn.Text });
                     }
-                    foreach (var tc in turn.ToolCalls)
+                    bool anyHasSignature = turn.ToolCalls.Any(c => !string.IsNullOrEmpty(c.ThoughtSignature));
+                    for (int tcIdx = 0; tcIdx < turn.ToolCalls.Count; tcIdx++)
                     {
+                        var tc = turn.ToolCalls[tcIdx];
                         var argsObj = new JsonObject();
                         foreach (var arg in tc.Arguments) argsObj[arg.Key] = arg.Value;
-                        parts.Add(new JsonObject
+                        var fnPart = new JsonObject
                         {
                             ["functionCall"] = new JsonObject
                             {
                                 ["name"] = tc.Name,
                                 ["args"] = argsObj
                             }
-                        });
+                        };
+                        if (!string.IsNullOrEmpty(tc.ThoughtSignature))
+                        {
+                            fnPart["thoughtSignature"] = tc.ThoughtSignature;
+                        }
+                        else if (!anyHasSignature && tcIdx == 0)
+                        {
+                            // Fallback bypass token for Gemini 3.x when a tool call originated without a signature
+                            fnPart["thoughtSignature"] = "skip_thought_signature_validator";
+                        }
+                        parts.Add(fnPart);
                     }
                     if (parts.Count > 0)
                     {
@@ -646,7 +664,10 @@ namespace SlimeHelper
                 {
                     foreach (var part in parts.EnumerateArray())
                     {
-                        if (part.TryGetProperty("text", out var textProp) && textProp.GetString() is string delta && delta.Length > 0)
+                        bool isThought = part.TryGetProperty("thought", out var thoughtProp) &&
+                                         thoughtProp.ValueKind == JsonValueKind.True;
+
+                        if (!isThought && part.TryGetProperty("text", out var textProp) && textProp.GetString() is string delta && delta.Length > 0)
                         {
                             textAccumulator.Append(delta);
                             onTextDelta?.Invoke(delta);
@@ -667,8 +688,21 @@ namespace SlimeHelper
                             }
                             if (!string.IsNullOrEmpty(fnName))
                             {
+                                string? thoughtSignature = null;
+                                if (part.TryGetProperty("thoughtSignature", out var tsProp) && tsProp.ValueKind == JsonValueKind.String)
+                                {
+                                    thoughtSignature = tsProp.GetString();
+                                }
+                                else if (part.TryGetProperty("thought_signature", out var tsSnake) && tsSnake.ValueKind == JsonValueKind.String)
+                                {
+                                    thoughtSignature = tsSnake.GetString();
+                                }
+
                                 string callId = "call_" + Guid.NewGuid().ToString("N")[..8];
-                                toolCalls.Add(new AiToolCall(callId, fnName, args));
+                                toolCalls.Add(new AiToolCall(callId, fnName, args)
+                                {
+                                    ThoughtSignature = thoughtSignature
+                                });
                             }
                         }
                     }
@@ -706,6 +740,7 @@ namespace SlimeHelper
             {
                 string model = candidateModels[i];
                 bool isFallbackModel = !string.Equals(model, DefaultModel, StringComparison.OrdinalIgnoreCase);
+                bool hasStreamedText = false;
                 string endpoint = useStream
                     ? $"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={apiKey}"
                     : $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={apiKey}";
@@ -769,6 +804,15 @@ namespace SlimeHelper
                             return parsed;
                         }
 
+                        if (string.IsNullOrEmpty(parsed.Text) && parsed.ToolCalls.Count == 0 && i + 1 < candidateModels.Count)
+                        {
+                            lastErrorResp = new AiAgentResponse("I received an empty response from Gemini.", [], IsError: true);
+                            string nextModel = candidateModels[i + 1];
+                            AiService.NotifyFallbackStatus($"Model {model} returned an empty response — trying {nextModel}...");
+                            await Task.Delay(250, cancellationToken);
+                            continue;
+                        }
+
                         RecordWorkingModel(model);
                         return parsed with { ModelUsed = model, UsedFallback = isFallbackModel };
                     }
@@ -789,12 +833,13 @@ namespace SlimeHelper
 
                         using var doc = JsonDocument.Parse(payload);
                         streamErr = ExtractCandidateFromElement(doc.RootElement, textAccumulator, toolCalls, onTextDelta);
+                        if (textAccumulator.Length > 0) hasStreamedText = true;
                         if (streamErr != null) break;
                     }
 
                     if (streamErr != null)
                     {
-                        if (textAccumulator.Length == 0)
+                        if (!hasStreamedText)
                         {
                             if (i + 1 >= candidateModels.Count && !extraRetryScheduled && IsTransientOverloadError(streamErr.Text))
                             {
@@ -814,6 +859,15 @@ namespace SlimeHelper
                         return streamErr;
                     }
 
+                    if (textAccumulator.Length == 0 && toolCalls.Count == 0 && i + 1 < candidateModels.Count)
+                    {
+                        lastErrorResp = new AiAgentResponse("I received an empty response from Gemini.", [], IsError: true);
+                        string nextModel = candidateModels[i + 1];
+                        AiService.NotifyFallbackStatus($"Model {model} returned an empty response — trying {nextModel}...");
+                        await Task.Delay(250, cancellationToken);
+                        continue;
+                    }
+
                     RecordWorkingModel(model);
                     return new AiAgentResponse(textAccumulator.ToString(), toolCalls)
                     {
@@ -824,13 +878,14 @@ namespace SlimeHelper
                 catch (Exception ex)
                 {
                     lastErrorResp = new AiAgentResponse($"I received a weird response I couldn't parse. Error: {ex.Message}", [], IsError: true);
-                    if (i + 1 < candidateModels.Count && !cancellationToken.IsCancellationRequested)
+                    if (!hasStreamedText && i + 1 < candidateModels.Count && !cancellationToken.IsCancellationRequested)
                     {
                         string nextModel = candidateModels[i + 1];
                         AiService.NotifyFallbackStatus($"Model {model} failed — trying {nextModel}...");
                         await Task.Delay(250, cancellationToken);
                         continue;
                     }
+                    return lastErrorResp;
                 }
             }
 
@@ -1412,6 +1467,7 @@ namespace SlimeHelper
             {
                 string model = candidateModels[i];
                 bool isFallbackModel = !string.Equals(model, DefaultModel, StringComparison.OrdinalIgnoreCase);
+                bool hasStreamedText = false;
                 string bodyJson = BuildRequestJson(fullSystem, turns, tools, stream: useStream, modelOverride: model);
 
                 try
@@ -1475,6 +1531,15 @@ namespace SlimeHelper
                             return parsed;
                         }
 
+                        if (string.IsNullOrEmpty(parsed.Text) && parsed.ToolCalls.Count == 0 && i + 1 < candidateModels.Count)
+                        {
+                            lastErrorResp = new AiAgentResponse("I received an empty response from Claude.", [], IsError: true);
+                            string nextModel = candidateModels[i + 1];
+                            AiService.NotifyFallbackStatus($"Model {model} returned an empty response — trying {nextModel}...");
+                            await Task.Delay(250, cancellationToken);
+                            continue;
+                        }
+
                         RecordWorkingModel(model);
                         return parsed with { ModelUsed = model, UsedFallback = isFallbackModel };
                     }
@@ -1488,12 +1553,13 @@ namespace SlimeHelper
                            await reader.ReadLineAsync(cancellationToken) is string line)
                     {
                         streamErr = sseState.ProcessLine(line);
+                        if (sseState.HasStreamedText) hasStreamedText = true;
                         if (streamErr != null) break;
                     }
 
                     if (streamErr != null)
                     {
-                        if (!sseState.HasStreamedText)
+                        if (!hasStreamedText)
                         {
                             if (i + 1 >= candidateModels.Count && !extraRetryScheduled && GeminiProvider.IsTransientOverloadError(streamErr.Text))
                             {
@@ -1513,19 +1579,30 @@ namespace SlimeHelper
                         return streamErr;
                     }
 
+                    var finished = sseState.Finish();
+                    if (string.IsNullOrEmpty(finished.Text) && finished.ToolCalls.Count == 0 && i + 1 < candidateModels.Count)
+                    {
+                        lastErrorResp = new AiAgentResponse("I received an empty response from Claude.", [], IsError: true);
+                        string nextModel = candidateModels[i + 1];
+                        AiService.NotifyFallbackStatus($"Model {model} returned an empty response — trying {nextModel}...");
+                        await Task.Delay(250, cancellationToken);
+                        continue;
+                    }
+
                     RecordWorkingModel(model);
-                    return sseState.Finish() with { ModelUsed = model, UsedFallback = isFallbackModel };
+                    return finished with { ModelUsed = model, UsedFallback = isFallbackModel };
                 }
                 catch (Exception ex)
                 {
                     lastErrorResp = new AiAgentResponse($"I received a weird response I couldn't parse. Error: {ex.Message}", [], IsError: true);
-                    if (i + 1 < candidateModels.Count && !cancellationToken.IsCancellationRequested)
+                    if (!hasStreamedText && i + 1 < candidateModels.Count && !cancellationToken.IsCancellationRequested)
                     {
                         string nextModel = candidateModels[i + 1];
                         AiService.NotifyFallbackStatus($"Model {model} failed — trying {nextModel}...");
                         await Task.Delay(250, cancellationToken);
                         continue;
                     }
+                    return lastErrorResp;
                 }
             }
 

@@ -2572,16 +2572,21 @@ namespace SlimeHelper
                 }
 
                 string spokenResponse = cleanResponse;
+                string bubbleResponse = cleanResponse;
                 if (!string.IsNullOrWhiteSpace(fallbackModelUsed))
                 {
-                    string fallbackNote = $"*⚡ Primary model was overloaded — answered using fallback model `{fallbackModelUsed}`.*";
+                    string fallbackNoteMarkdown = $"*⚡ Primary model was overloaded — answered using fallback model `{fallbackModelUsed}`.*";
+                    string fallbackNotePlain = $"⚡ Primary model was overloaded — answered using fallback model {fallbackModelUsed}.";
                     cleanResponse = string.IsNullOrWhiteSpace(cleanResponse)
-                        ? fallbackNote
-                        : cleanResponse + "\n\n" + fallbackNote;
+                        ? fallbackNoteMarkdown
+                        : cleanResponse + "\n\n" + fallbackNoteMarkdown;
+                    bubbleResponse = string.IsNullOrWhiteSpace(bubbleResponse)
+                        ? fallbackNotePlain
+                        : bubbleResponse + "\n\n" + fallbackNotePlain;
                 }
 
                 // 4. Display the final result in the app
-                SpeechText.Text = cleanResponse;
+                SpeechText.Text = bubbleResponse;
                 SpeechBubble.Visibility = IsChatOpen ? Visibility.Collapsed : Visibility.Visible;
                 if (!string.IsNullOrWhiteSpace(cleanResponse))
                 {
