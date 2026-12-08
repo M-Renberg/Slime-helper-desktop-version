@@ -64,6 +64,12 @@ namespace SlimeHelper
 
         public const int MaxHistoryMessagesPerThread = 24;
 
+        /// <summary>
+        /// Raised when older messages are evicted past MaxHistoryMessagesPerThread so a background
+        /// LLM compaction/memory-extraction service can summarize and extract durable facts.
+        /// </summary>
+        public event Action<string, List<SlimeMemoryMessage>>? MessagesEvicted;
+
         private Dictionary<string, List<SlimeMemoryMessage>> _chatHistory = new();
         private Dictionary<string, string> _threadSummaries = new(StringComparer.OrdinalIgnoreCase);
 
@@ -390,17 +396,26 @@ namespace SlimeHelper
         /// <summary>
         /// Compacts older messages in the thread into the rolling thread summary, keeping only the most recent keepRecent messages.
         /// </summary>
-        public string CompactThreadHistory(string threadId, int keepRecent = 6)
+        public string CompactThreadHistory(string threadId, int keepRecent = 6) =>
+            CompactThreadHistoryWithRolled(threadId, keepRecent).Summary;
+
+        /// <summary>
+        /// Compacts older messages in the thread and also returns the rolled messages for optional LLM summarization.
+        /// </summary>
+        public (string Summary, List<SlimeMemoryMessage> RolledMessages) CompactThreadHistoryWithRolled(string threadId, int keepRecent = 6)
         {
+            var rolled = new List<SlimeMemoryMessage>();
             if (!_chatHistory.TryGetValue(threadId, out var list) || list.Count <= keepRecent)
             {
-                return GetThreadSummary(threadId);
+                return (GetThreadSummary(threadId), rolled);
             }
 
             int toRoll = list.Count - Math.Max(2, keepRecent);
             for (int i = 0; i < toRoll; i++)
             {
-                AppendToThreadSummary(threadId, list[0]);
+                var msg = list[0];
+                rolled.Add(msg);
+                AppendToThreadSummary(threadId, msg);
                 list.RemoveAt(0);
             }
 
@@ -411,7 +426,7 @@ namespace SlimeHelper
             }
             catch { }
 
-            return GetThreadSummary(threadId);
+            return (GetThreadSummary(threadId), rolled);
         }
 
         public void SaveMessage(string threadId, string role, string content)
@@ -432,19 +447,23 @@ namespace SlimeHelper
 
                 _chatHistory[threadId].Add(new SlimeMemoryMessage { Role = role, Content = content });
 
-                bool rolledAny = false;
+                var evictedBatch = new List<SlimeMemoryMessage>();
                 while (_chatHistory[threadId].Count > MaxHistoryMessagesPerThread)
                 {
                     var evicted = _chatHistory[threadId][0];
                     _chatHistory[threadId].RemoveAt(0);
                     AppendToThreadSummary(threadId, evicted);
-                    rolledAny = true;
+                    if (!evicted.Role.Equals("System", StringComparison.OrdinalIgnoreCase))
+                    {
+                        evictedBatch.Add(evicted);
+                    }
                 }
 
                 WriteFileAtomically(_historyPath, JsonSerializer.Serialize(_chatHistory, JsonOptions));
-                if (rolledAny)
+                if (evictedBatch.Count > 0)
                 {
                     SaveThreadSummaries();
+                    try { MessagesEvicted?.Invoke(threadId, evictedBatch); } catch { }
                 }
             }
             catch (Exception ex)

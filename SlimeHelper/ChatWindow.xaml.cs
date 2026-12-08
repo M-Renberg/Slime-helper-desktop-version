@@ -1063,10 +1063,26 @@ namespace SlimeHelper
 
             if (lower == "/compact")
             {
-                string summary = _brainManager.CompactThreadHistory(CurrentThread, 6);
-                AddSystemMessage(string.IsNullOrWhiteSpace(summary)
-                    ? "🧠 Thread history is already compact."
-                    : $"🧠 Thread history compacted! Rolling summary:\n{summary}");
+                AddSystemMessage("🧠 Compacting thread history and extracting durable memories...");
+                var result = await _mainWindow.CompactThreadWithLlmAsync(CurrentThread, 6);
+                if (string.IsNullOrWhiteSpace(result.Summary))
+                {
+                    AddSystemMessage("🧠 Thread history is already compact.");
+                }
+                else
+                {
+                    string mode = result.UsedLlm ? "AI summary" : "rolling summary";
+                    var sb = new System.Text.StringBuilder($"🧠 Thread history compacted ({mode})!\n\n{result.Summary}");
+                    if (result.ExtractedMemories.Count > 0)
+                    {
+                        sb.AppendLine($"\n\n✨ Extracted {result.ExtractedMemories.Count} new long-term memory node(s):");
+                        foreach (var m in result.ExtractedMemories)
+                        {
+                            sb.AppendLine($"• `{m.Key}` ({m.Category}): {m.Content}");
+                        }
+                    }
+                    AddSystemMessage(sb.ToString().TrimEnd());
+                }
                 return;
             }
 

@@ -66,6 +66,8 @@ namespace SlimeHelper
         private readonly McpClientService _mcpClient = new();
         public McpClientService McpClient => _mcpClient;
         private readonly SlimeAgentRunner _agentRunner = new();
+        private readonly ThreadCompactionService _compactionService = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<SlimeMemoryMessage>> _pendingCompactionBuffers = new(StringComparer.OrdinalIgnoreCase);
         private readonly SemaphoreSlim _toolDispatchLock = new(1, 1);
         private BackgroundAgentQueue _backgroundAgentQueue = null!;
         public BackgroundAgentQueue BackgroundAgents => _backgroundAgentQueue;
@@ -496,6 +498,7 @@ namespace SlimeHelper
                 OpenChatWindow();
             };
 
+            _brainManager.MessagesEvicted += OnBrainMessagesEvicted;
             _backgroundAgentQueue = new BackgroundAgentQueue(ExecuteBackgroundJobAsync, maxConcurrentJobs: 2);
             _backgroundAgentQueue.JobCompleted += OnBackgroundJobCompleted;
             _backgroundAgentQueue.JobFailed += OnBackgroundJobFailed;
@@ -517,6 +520,8 @@ namespace SlimeHelper
             _servicesDisposed = true;
 
             GlobalWordWatcher.OnPushToTalkHotkey -= OnGlobalPushToTalkHotkey;
+            _brainManager.MessagesEvicted -= OnBrainMessagesEvicted;
+            try { _compactionService.Dispose(); } catch { }
             if (_backgroundAgentQueue != null)
             {
                 _backgroundAgentQueue.JobCompleted -= OnBackgroundJobCompleted;
@@ -1078,6 +1083,92 @@ namespace SlimeHelper
                 _chatWindow?.AddSystemMessage($"⏰ Started scheduled task **{task.Name}** in background (`{job.Id}`). You can keep chatting while it runs.");
             }
             catch { }
+        }
+
+        private void OnBrainMessagesEvicted(string threadId, List<SlimeMemoryMessage> evicted)
+        {
+            if (evicted == null || evicted.Count == 0) return;
+
+            List<SlimeMemoryMessage>? batchToCompact = null;
+            var buffer = _pendingCompactionBuffers.GetOrAdd(threadId, _ => new List<SlimeMemoryMessage>());
+            lock (buffer)
+            {
+                buffer.AddRange(evicted);
+                if (buffer.Count >= 4)
+                {
+                    batchToCompact = buffer.ToList();
+                    buffer.Clear();
+                }
+            }
+
+            if (batchToCompact == null) return;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var settings = LoadFullSettings();
+                    var provider = GetAiProvider(settings.SelectedProvider, settings);
+                    string apiKey = ResolveActiveApiKey(settings);
+                    string existingSummary = _brainManager.GetThreadSummary(threadId);
+                    await _compactionService.CompactAndExtractAsync(
+                        threadId,
+                        existingSummary,
+                        batchToCompact,
+                        _brainManager,
+                        provider,
+                        apiKey);
+                }
+                catch { }
+            });
+        }
+
+        private static string ResolveActiveApiKey(SlimeSettings settings) =>
+            (settings.SelectedProvider ?? "Gemini").ToLowerInvariant() switch
+            {
+                "claude" => settings.ClaudeKey,
+                "openai" or "custom" or "ollama" => settings.OpenAiCompatibleApiKey,
+                _ => settings.GeminiKey
+            };
+
+        public async Task<ThreadCompactionResult> CompactThreadWithLlmAsync(string threadId, int keepRecent = 6)
+        {
+            string existingBeforeRoll = _brainManager.GetThreadSummary(threadId);
+            var (ruleSummary, rolled) = _brainManager.CompactThreadHistoryWithRolled(threadId, keepRecent);
+
+            // Include any buffered evicted messages for this thread
+            if (_pendingCompactionBuffers.TryGetValue(threadId, out var buffer))
+            {
+                lock (buffer)
+                {
+                    if (buffer.Count > 0)
+                    {
+                        rolled.InsertRange(0, buffer);
+                        buffer.Clear();
+                    }
+                }
+            }
+
+            if (rolled.Count == 0)
+            {
+                return new ThreadCompactionResult(threadId, ruleSummary, UsedLlm: false, []);
+            }
+
+            var settings = LoadFullSettings();
+            var provider = GetAiProvider(settings.SelectedProvider, settings);
+            string apiKey = ResolveActiveApiKey(settings);
+
+            var result = await _compactionService.CompactAndExtractAsync(
+                threadId,
+                string.IsNullOrWhiteSpace(existingBeforeRoll) ? ruleSummary : existingBeforeRoll,
+                rolled,
+                _brainManager,
+                provider,
+                apiKey);
+
+            return result.UsedLlm
+                ? result
+                : new ThreadCompactionResult(threadId, ruleSummary, UsedLlm: false, []);
         }
 
         private void OnBackgroundJobCompleted(BackgroundAgentJob job)

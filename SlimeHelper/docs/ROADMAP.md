@@ -148,7 +148,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 | **P1** | **#15** | ✅ Parallella read-only-verktyg (`Task.WhenAll`) & bakgrundsagenter | Agentkraft | Hög / Medel | #20 | Fas 8 |
 | **P1** | **#1** | Naturlig neural TTS (`KokoroSharp` / moln-TTS) + amplitud-läppsynk | Röst | Hög / Medel | Inga | Fas 9 |
 | **P1** | **#2** | Provider-oberoende lokal STT (`Whisper.net`) + Silero VAD (`VadSharp`) | Röst | Hög / Medel | Inga | Fas 9 |
-| **P1** | **#12** | Automatisk LLM-komprimering av trådar & bakgrundsextraktion till minne | Minne | Hög / Låg–Medel | #13 (gärna) | Fas 9 |
+| **P1** | **#12** | ✅ Automatisk LLM-komprimering av trådar & bakgrundsextraktion till minne | Minne | Hög / Låg–Medel | #13 (gärna) | Fas 9 |
 | **P1** | **#13** | Hybrid modell-routing (Fast/Smart/Lokal) + token- & kostnadsspårning | AI & Kostnad | Hög / Medel | #20 | Fas 9 |
 | **P1** | **#10** | Hybrid RAG i `SlimeMemory` & Obsidian (SQLite `FTS5` + `sqlite-vec` + ONNX) | Minne | Hög / Medel–Hög | Inga | Fas 9 |
 | **P2** | **#8** | Visuella verktygskort & färgkodad kod-diff (`DiffPlex`) i chatten | UX & Tillit | Medel–Hög / Medel | #20 | Fas 10 |
@@ -242,7 +242,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
   - Transkriberad text skickas in i den vanliga agentloopen – vilket gör att röststyrning nu fungerar med **alla** providers (Claude, OpenAI, DeepSeek, Ollama, Gemini).
 - **Varför detta är bäst:** Universellt röststöd oavsett LLM, bättre integritet (ljud lämnar inte datorn) och grund för framtida wake-word/samtalsläge.
 
-### #12 Automatisk LLM-komprimering av trådar & minnesextraktion `[P1]`
+### #12 Automatisk LLM-komprimering av trådar & minnesextraktion `[P1]` ✅
 - **Nuläge / Problem:** `AppendToThreadSummary` klipper bara äldre textrader; viktiga beslut i chatten måste sparas manuellt till minnet.
 - **Rekommenderad teknisk lösning (.NET 10 / WPF):**
   - Koppla in den befintliga kroken `SetThreadSummary` i `SlimeBrainManager.cs`: när en tråd passerar `MaxHistoryMessagesPerThread`, kör ett tyst bakgrundsanrop med Fast-modellen (#13) som sammanfattar äldre meddelanden strukturerat (mål, beslut, öppna frågor, refererade filer).
