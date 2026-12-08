@@ -278,6 +278,8 @@ namespace SlimeHelper
                     "• /discord [status|on|off|token <token>|user <id>] — Configure the Discord mobile bridge\n" +
                     "• /tts [on|off|status] — Toggle Voice Text-to-Speech replies\n" +
                     "• /bg [prompt|list|show <id>|cancel <id>] — Run & manage background agent jobs\n" +
+                    "• /fast <prompt> | /smart <prompt> — Force Fast/Local or Smart model for a prompt\n" +
+                    "• /usage — Show today's and monthly AI token & cost statistics\n" +
                     "• /approval [on|off|status] — Toggle Human-in-the-Loop approval prompts\n" +
                     "• /compact — Roll older thread messages into a compact summary\n" +
                     "• /clear — Clear current chat screen\n" +
@@ -611,6 +613,55 @@ namespace SlimeHelper
                 }
 
                 AddSystemMessage("Usage: `/cron list`, `/cron add <schedule> | <prompt>`, or `/cron del <id>`.");
+                return;
+            }
+
+            if (lower == "/usage")
+            {
+                var summary = _mainWindow.UsageTracker.GetSummary();
+                var settings = _mainWindow.LoadFullSettings();
+                string routingNote = settings.HybridRoutingEnabled && !string.IsNullOrWhiteSpace(settings.FastProvider)
+                    ? $"\n\n⚡ Hybrid Routing: **ON** (Fast: `{settings.FastProvider}` / `{settings.FastModel}`, Smart: `{settings.SelectedProvider}`)"
+                    : "\n\n⚡ Hybrid Routing: **OFF** (enable in `/settings` → AI Brain to route light tasks to a Fast/Local model)";
+                AddSystemMessage(UsageTrackerService.FormatSummaryMarkdown(summary) + routingNote);
+                return;
+            }
+
+            if (lower == "/fast" || lower.StartsWith("/fast ") || lower == "/smart" || lower.StartsWith("/smart "))
+            {
+                bool isFast = lower == "/fast" || lower.StartsWith("/fast ");
+                int prefixLen = isFast ? 5 : 6;
+                string routedPrompt = cmd.Length > prefixLen ? cmd[prefixLen..].Trim() : "";
+                if (string.IsNullOrWhiteSpace(routedPrompt))
+                {
+                    AddSystemMessage($"Usage: `{(isFast ? "/fast" : "/smart")} <your prompt>`");
+                    return;
+                }
+
+                Messages.Add(new ChatUiMessage
+                {
+                    Sender = "You",
+                    Text = $"{(isFast ? "⚡" : "🧠")} {routedPrompt}",
+                    IsUser = true,
+                    Timestamp = DateTime.Now.ToString("HH:mm")
+                });
+                ScrollToBottom();
+                IsBusy = true;
+                StatusTextBlock.Text = isFast ? "⚡ Thinking (Fast model)..." : "🧠 Thinking (Smart model)...";
+                StatusBanner.Visibility = Visibility.Visible;
+
+                string? workDir = null;
+                if (_brainManager.GetBoundRepos().TryGetValue(CurrentThread, out var boundDir))
+                {
+                    workDir = boundDir;
+                }
+
+                _mainWindow.ProcessAiRequest(
+                    routedPrompt,
+                    workingDir: workDir,
+                    requestedThread: CurrentThread,
+                    source: "ChatWindow",
+                    tierOverride: isFast ? ModelTier.Fast : ModelTier.Smart);
                 return;
             }
 

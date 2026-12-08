@@ -67,6 +67,8 @@ namespace SlimeHelper
         public McpClientService McpClient => _mcpClient;
         private readonly SlimeAgentRunner _agentRunner = new();
         private readonly ThreadCompactionService _compactionService = new();
+        private readonly UsageTrackerService _usageTracker = new();
+        public UsageTrackerService UsageTracker => _usageTracker;
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<SlimeMemoryMessage>> _pendingCompactionBuffers = new(StringComparer.OrdinalIgnoreCase);
         private readonly SemaphoreSlim _toolDispatchLock = new(1, 1);
         private BackgroundAgentQueue _backgroundAgentQueue = null!;
@@ -1108,28 +1110,30 @@ namespace SlimeHelper
                 try
                 {
                     var settings = LoadFullSettings();
-                    var provider = GetAiProvider(settings.SelectedProvider, settings);
-                    string apiKey = ResolveActiveApiKey(settings);
+                    var route = ModelRouterService.ResolveRoute(settings, "", isBackgroundMaintenance: true);
                     string existingSummary = _brainManager.GetThreadSummary(threadId);
-                    await _compactionService.CompactAndExtractAsync(
+                    var res = await _compactionService.CompactAndExtractAsync(
                         threadId,
                         existingSummary,
                         batchToCompact,
                         _brainManager,
-                        provider,
-                        apiKey);
+                        route.Provider,
+                        route.ApiKey);
+                    if (res.UsedLlm)
+                    {
+                        _usageTracker.Record(
+                            route.ProviderName,
+                            route.ModelLabel,
+                            route.Tier,
+                            "Compaction",
+                            ContextManager.EstimateTokens(existingSummary) + batchToCompact.Sum(m => ContextManager.EstimateTokens(m.Content)),
+                            ContextManager.EstimateTokens(res.Summary),
+                            route.IsLocalFastModel);
+                    }
                 }
                 catch { }
             });
         }
-
-        private static string ResolveActiveApiKey(SlimeSettings settings) =>
-            (settings.SelectedProvider ?? "Gemini").ToLowerInvariant() switch
-            {
-                "claude" => settings.ClaudeKey,
-                "openai" or "custom" or "ollama" => settings.OpenAiCompatibleApiKey,
-                _ => settings.GeminiKey
-            };
 
         public async Task<ThreadCompactionResult> CompactThreadWithLlmAsync(string threadId, int keepRecent = 6)
         {
@@ -1155,16 +1159,27 @@ namespace SlimeHelper
             }
 
             var settings = LoadFullSettings();
-            var provider = GetAiProvider(settings.SelectedProvider, settings);
-            string apiKey = ResolveActiveApiKey(settings);
+            var route = ModelRouterService.ResolveRoute(settings, "", isBackgroundMaintenance: true);
 
             var result = await _compactionService.CompactAndExtractAsync(
                 threadId,
                 string.IsNullOrWhiteSpace(existingBeforeRoll) ? ruleSummary : existingBeforeRoll,
                 rolled,
                 _brainManager,
-                provider,
-                apiKey);
+                route.Provider,
+                route.ApiKey);
+
+            if (result.UsedLlm)
+            {
+                _usageTracker.Record(
+                    route.ProviderName,
+                    route.ModelLabel,
+                    route.Tier,
+                    "Compaction",
+                    ContextManager.EstimateTokens(existingBeforeRoll) + rolled.Sum(m => ContextManager.EstimateTokens(m.Content)),
+                    ContextManager.EstimateTokens(result.Summary),
+                    route.IsLocalFastModel);
+            }
 
             return result.UsedLlm
                 ? result
@@ -1210,20 +1225,6 @@ namespace SlimeHelper
         private async Task<string> ExecuteBackgroundJobAsync(BackgroundAgentJob job, CancellationToken ct)
         {
             var settings = LoadFullSettings();
-            IAiProvider provider = GetAiProvider(settings.SelectedProvider, settings);
-            string apiKey = settings.SelectedProvider.ToLowerInvariant() switch
-            {
-                "claude" => settings.ClaudeKey,
-                "openai" or "custom" or "ollama" => settings.OpenAiCompatibleApiKey,
-                _ => settings.GeminiKey
-            };
-
-            bool requiresKey = provider is not OpenAiCompatibleProvider openAi || !openAi.IsLocalEndpoint;
-            if (requiresKey && (string.IsNullOrWhiteSpace(apiKey) || apiKey == "Enter your Key here!"))
-            {
-                throw new InvalidOperationException($"Missing API Key for {settings.SelectedProvider}.");
-            }
-
             string activeThread = string.IsNullOrWhiteSpace(job.ThreadId) ? "General" : job.ThreadId;
             string targetRepoPath = "";
             var boundRepos = _brainManager.GetBoundReposFromPrompt(job.Prompt);
@@ -1239,6 +1240,21 @@ namespace SlimeHelper
             else if (!string.IsNullOrWhiteSpace(job.WorkingDir) && Directory.Exists(job.WorkingDir))
             {
                 targetRepoPath = job.WorkingDir;
+            }
+
+            var route = ModelRouterService.ResolveRoute(
+                settings,
+                job.Prompt,
+                hasImages: false,
+                hasBoundRepo: !string.IsNullOrWhiteSpace(targetRepoPath),
+                isBackgroundMaintenance: false);
+
+            IAiProvider provider = route.Provider;
+            string apiKey = route.ApiKey;
+            bool requiresKey = provider is not OpenAiCompatibleProvider openAi || !openAi.IsLocalEndpoint;
+            if (requiresKey && (string.IsNullOrWhiteSpace(apiKey) || apiKey == "Enter your Key here!"))
+            {
+                throw new InvalidOperationException($"Missing API Key for {route.ProviderName}.");
             }
 
             var todoFolders = _brainManager.GetTodoScanFolders(activeThread, settings.ObsidianVaultPath);
@@ -1257,7 +1273,11 @@ namespace SlimeHelper
 
             var turns = new List<AiConversationTurn> { AiConversationTurn.User(job.Prompt) };
             var tools = SlimeToolManager.GetNativeTools(activeThread, targetRepoPath);
-            if (settings.McpServers != null && settings.McpServers.Count > 0)
+            if (route.IsLocalFastModel)
+            {
+                tools = ModelRouterService.FilterToolsForFastLocalModel(tools);
+            }
+            else if (settings.McpServers != null && settings.McpServers.Count > 0)
             {
                 var mcpTools = await _mcpClient.GetToolsAsync(settings.McpServers, ct);
                 if (mcpTools.Count > 0) tools.AddRange(mcpTools);
@@ -1326,6 +1346,15 @@ namespace SlimeHelper
                     }
                 }
             }, ct);
+
+            _usageTracker.Record(
+                route.ProviderName,
+                string.IsNullOrWhiteSpace(runResult.FallbackModelUsed) ? route.ModelLabel : runResult.FallbackModelUsed,
+                route.Tier,
+                job.Source,
+                ContextManager.EstimateTokens(systemBuilder.ToString()) + ContextManager.EstimateTokens(job.Prompt),
+                ContextManager.EstimateTokens(runResult.FinalResponse),
+                route.IsLocalFastModel);
 
             _brainManager.SaveMessage(activeThread, "Slime", $"[Background: {job.Title}]\n{runResult.FinalResponse}");
             return runResult.FinalResponse;
@@ -2285,7 +2314,8 @@ namespace SlimeHelper
             string? requestedThread = null,
             string source = "App",
             IReadOnlyList<AiImageAttachment>? images = null,
-            Action<string>? onCompleted = null)
+            Action<string>? onCompleted = null,
+            ModelTier tierOverride = ModelTier.Auto)
         {
             if (_isAiBusy)
             {
@@ -2315,18 +2345,24 @@ namespace SlimeHelper
             try
             {
                 var settings = LoadFullSettings();
-                IAiProvider provider = GetAiProvider(settings.SelectedProvider, settings);
-                string apiKey = settings.SelectedProvider.ToLowerInvariant() switch
-                {
-                    "claude" => settings.ClaudeKey,
-                    "openai" or "custom" or "ollama" => settings.OpenAiCompatibleApiKey,
-                    _ => settings.GeminiKey
-                };
+                bool hasImages = images != null && images.Count > 0;
+                bool hasExplicitBoundRepo = _brainManager.GetBoundReposFromPrompt(prompt).Count > 0 ||
+                    (!string.IsNullOrEmpty(requestedThread) && requestedThread != "General" && _brainManager.GetBoundRepos().ContainsKey(requestedThread));
+                var route = ModelRouterService.ResolveRoute(
+                    settings,
+                    prompt,
+                    hasImages: hasImages,
+                    hasBoundRepo: hasExplicitBoundRepo,
+                    isBackgroundMaintenance: false,
+                    forcedOverride: tierOverride);
+
+                IAiProvider provider = route.Provider;
+                string apiKey = route.ApiKey;
 
                 bool requiresKey = provider is not OpenAiCompatibleProvider openAi || !openAi.IsLocalEndpoint;
                 if (requiresKey && (string.IsNullOrWhiteSpace(apiKey) || apiKey == "Enter your Key here!"))
                 {
-                    throw new InvalidOperationException($"Missing API Key for {settings.SelectedProvider}. Open Settings & Setup Wizard to configure it!");
+                    throw new InvalidOperationException($"Missing API Key for {route.ProviderName}. Open Settings & Setup Wizard to configure it!");
                 }
 
                 // 1. Vilken konversationstråd är vi i? 
@@ -2563,7 +2599,11 @@ namespace SlimeHelper
                 conversationTurns.Add(AiConversationTurn.User(userTurnBuilder.ToString(), images));
 
                 var nativeTools = SlimeToolManager.GetNativeTools(activeThread, targetRepoPath);
-                if (settings.McpServers != null && settings.McpServers.Count > 0)
+                if (route.IsLocalFastModel)
+                {
+                    nativeTools = ModelRouterService.FilterToolsForFastLocalModel(nativeTools);
+                }
+                else if (settings.McpServers != null && settings.McpServers.Count > 0)
                 {
                     var mcpTools = await _mcpClient.GetToolsAsync(settings.McpServers);
                     if (mcpTools.Count > 0) nativeTools.AddRange(mcpTools);
@@ -2666,6 +2706,15 @@ namespace SlimeHelper
 
                 string cleanResponse = runResult.FinalResponse;
                 string? fallbackModelUsed = runResult.FallbackModelUsed;
+
+                _usageTracker.Record(
+                    route.ProviderName,
+                    string.IsNullOrWhiteSpace(fallbackModelUsed) ? route.ModelLabel : fallbackModelUsed,
+                    route.Tier,
+                    source,
+                    ContextManager.EstimateTokens(systemContext) + conversationTurns.Sum(t => ContextManager.EstimateTokens(t.Text)),
+                    ContextManager.EstimateTokens(cleanResponse),
+                    route.IsLocalFastModel);
 
                 // Save final assistant reply to persistent chat history once at completion
                 _brainManager.SaveMessage(activeThread, "Slime", cleanResponse);

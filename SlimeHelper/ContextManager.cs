@@ -45,6 +45,11 @@ namespace SlimeHelper
         public string OpenAiCompatibleBaseUrl { get; set; } = "https://api.openai.com/v1";
         public string OpenAiCompatibleModel { get; set; } = "gpt-4o-mini";
         public string OpenAiCompatibleApiKey { get; set; } = "";
+        public bool HybridRoutingEnabled { get; set; } = false;
+        public string FastProvider { get; set; } = "";
+        public string FastBaseUrl { get; set; } = "http://localhost:11434/v1";
+        public string FastModel { get; set; } = "qwen3.5:4b";
+        public string FastApiKey { get; set; } = "";
         public string GitHubToken { get; set; } = "";
         public string SlackToken { get; set; } = "";
         public string ObsidianVaultPath { get; set; } = "";

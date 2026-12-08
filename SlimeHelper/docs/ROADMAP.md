@@ -149,7 +149,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 | **P1** | **#1** | Naturlig neural TTS (`KokoroSharp` / moln-TTS) + amplitud-läppsynk | Röst | Hög / Medel | Inga | Fas 9 |
 | **P1** | **#2** | Provider-oberoende lokal STT (`Whisper.net`) + Silero VAD (`VadSharp`) | Röst | Hög / Medel | Inga | Fas 9 |
 | **P1** | **#12** | ✅ Automatisk LLM-komprimering av trådar & bakgrundsextraktion till minne | Minne | Hög / Låg–Medel | #13 (gärna) | Fas 9 |
-| **P1** | **#13** | Hybrid modell-routing (Fast/Smart/Lokal) + token- & kostnadsspårning | AI & Kostnad | Hög / Medel | #20 | Fas 9 |
+| **P1** | **#13** | ✅ Hybrid modell-routing (Fast/Smart/Lokal) + token- & kostnadsspårning | AI & Kostnad | Hög / Medel | #20 | Fas 9 |
 | **P1** | **#10** | Hybrid RAG i `SlimeMemory` & Obsidian (SQLite `FTS5` + `sqlite-vec` + ONNX) | Minne | Hög / Medel–Hög | Inga | Fas 9 |
 | **P2** | **#8** | Visuella verktygskort & färgkodad kod-diff (`DiffPlex`) i chatten | UX & Tillit | Medel–Hög / Medel | #20 | Fas 10 |
 | **P2** | **#9** | Fjärrgodkännande (Human-in-the-Loop) via Discord-knappar | Mobil / Agent | Medel–Hög / Låg–Medel | Inga | Fas 10 |
@@ -249,7 +249,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
   - Efter längre sessioner (eller vid AFK-övergång): kör en lättviktig **Memory Extractor**-prompt som föreslår 0–3 nya `MemoryNode`-poster (fakta, preferenser, arkitekturbeslut) med dubblettkontroll mot `SlimeMemory`.
 - **Varför detta är bäst:** Håller promptarna kompakta och billiga samtidigt som Slime blir smartare och mer personlig för varje vecka.
 
-### #13 Hybrid modell-routing (Fast / Smart / Lokal) + token- & kostnadsspårning `[P1]`
+### #13 Hybrid modell-routing (Fast / Smart / Lokal) + token- & kostnadsspårning `[P1]` ✅
 - **Nuläge / Problem:** Samma (ofta dyra/långsamma) modell används för allt; ingen insyn i token- eller kostnadsförbrukning.
 - **Rekommenderad teknisk lösning (.NET 10 / WPF):**
   - Inför **modellprofiler** i `SlimeSettings`:

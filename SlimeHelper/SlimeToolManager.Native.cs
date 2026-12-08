@@ -10,6 +10,7 @@ namespace SlimeHelper
         {
             "recall_memory",
             "get_calendar",
+            "get_calendar_events",
             "list_reminders",
             "list_scheduled_tasks",
             "list_skills",

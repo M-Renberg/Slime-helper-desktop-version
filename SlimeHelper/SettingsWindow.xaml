@@ -100,6 +100,30 @@
                             </StackPanel>
                         </Border>
 
+                        <Border Background="#141724" BorderBrush="#2C314A" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                            <StackPanel>
+                                <CheckBox x:Name="HybridRoutingCheck" Content="⚡ Enable Hybrid Routing (Fast / Local Model for compaction &amp; light queries)" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <WrapPanel Margin="0,0,0,8">
+                                    <Button Content="Preset: Local Ollama (qwen3.5:4b)" Margin="0,0,6,4" Click="PresetFastOllama_Click"/>
+                                    <Button Content="Preset: Gemini Flash" Margin="0,0,6,4" Click="PresetFastGemini_Click"/>
+                                </WrapPanel>
+                                <TextBlock Text="Fast Provider" FontSize="12" Foreground="#9AA3C2"/>
+                                <ComboBox x:Name="FastProviderCombo" Height="30" Margin="0,2,0,8">
+                                    <ComboBoxItem Content="(Disabled)" Tag=""/>
+                                    <ComboBoxItem Content="Ollama (Local)" Tag="Ollama"/>
+                                    <ComboBoxItem Content="Gemini" Tag="Gemini"/>
+                                    <ComboBoxItem Content="OpenAI / Custom" Tag="OpenAI"/>
+                                    <ComboBoxItem Content="Claude" Tag="Claude"/>
+                                </ComboBox>
+                                <TextBlock Text="Fast Base URL (for Ollama / OpenAI-Compatible)" FontSize="12" Foreground="#9AA3C2"/>
+                                <TextBox x:Name="FastBaseUrlBox" Margin="0,2,0,8"/>
+                                <TextBlock Text="Fast Model Name" FontSize="12" Foreground="#9AA3C2"/>
+                                <TextBox x:Name="FastModelBox" Margin="0,2,0,8"/>
+                                <TextBlock Text="Fast API Key (optional; blank reuses primary provider key or localhost)" FontSize="12" Foreground="#9AA3C2"/>
+                                <TextBox x:Name="FastApiKeyBox" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
                         <TextBlock Text="Reply Language" FontWeight="SemiBold" Margin="0,0,0,4"/>
                         <ComboBox x:Name="LanguageCombo" Height="32" Width="200" HorizontalAlignment="Left">
                             <ComboBoxItem Content="Auto"/>

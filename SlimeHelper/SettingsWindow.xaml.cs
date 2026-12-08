@@ -41,6 +41,21 @@ namespace SlimeHelper
             OpenAiModelBox.Text = string.IsNullOrWhiteSpace(s.OpenAiCompatibleModel) ? "gpt-4o-mini" : s.OpenAiCompatibleModel;
             OpenAiKeyBox.Text = s.OpenAiCompatibleApiKey ?? "";
 
+            HybridRoutingCheck.IsChecked = s.HybridRoutingEnabled;
+            string fastProv = s.FastProvider ?? "";
+            FastProviderCombo.SelectedIndex = 0;
+            foreach (ComboBoxItem item in FastProviderCombo.Items)
+            {
+                if (string.Equals(item.Tag?.ToString(), fastProv, StringComparison.OrdinalIgnoreCase))
+                {
+                    FastProviderCombo.SelectedItem = item;
+                    break;
+                }
+            }
+            FastBaseUrlBox.Text = string.IsNullOrWhiteSpace(s.FastBaseUrl) ? "http://localhost:11434/v1" : s.FastBaseUrl;
+            FastModelBox.Text = string.IsNullOrWhiteSpace(s.FastModel) ? "qwen3.5:4b" : s.FastModel;
+            FastApiKeyBox.Text = s.FastApiKey ?? "";
+
             string lang = string.IsNullOrWhiteSpace(s.ResponseLanguage) ? "Auto" : s.ResponseLanguage;
             foreach (ComboBoxItem item in LanguageCombo.Items)
             {
@@ -130,6 +145,21 @@ namespace SlimeHelper
         {
             OpenAiBaseUrlBox.Text = "http://localhost:11434/v1";
             OpenAiModelBox.Text = "qwen3.5:4b";
+        }
+
+        private void PresetFastOllama_Click(object sender, RoutedEventArgs e)
+        {
+            HybridRoutingCheck.IsChecked = true;
+            FastProviderCombo.SelectedIndex = 1; // Ollama (Local)
+            FastBaseUrlBox.Text = "http://localhost:11434/v1";
+            FastModelBox.Text = "qwen3.5:4b";
+        }
+
+        private void PresetFastGemini_Click(object sender, RoutedEventArgs e)
+        {
+            HybridRoutingCheck.IsChecked = true;
+            FastProviderCombo.SelectedIndex = 2; // Gemini
+            FastModelBox.Text = GeminiProvider.DefaultModel;
         }
 
         private void AddPresetContext7_Click(object sender, RoutedEventArgs e)
@@ -255,6 +285,11 @@ namespace SlimeHelper
             s.OpenAiCompatibleBaseUrl = OpenAiBaseUrlBox.Text.Trim();
             s.OpenAiCompatibleModel = OpenAiModelBox.Text.Trim();
             s.OpenAiCompatibleApiKey = OpenAiKeyBox.Text.Trim();
+            s.HybridRoutingEnabled = HybridRoutingCheck.IsChecked == true;
+            s.FastProvider = (FastProviderCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "";
+            s.FastBaseUrl = FastBaseUrlBox.Text.Trim();
+            s.FastModel = FastModelBox.Text.Trim();
+            s.FastApiKey = FastApiKeyBox.Text.Trim();
             s.ResponseLanguage = (LanguageCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Auto";
 
             string oldVault = s.ObsidianVaultPath;

@@ -105,6 +105,11 @@ namespace SlimeHelper
                 OpenAiCompatibleBaseUrl = source.OpenAiCompatibleBaseUrl,
                 OpenAiCompatibleModel = source.OpenAiCompatibleModel,
                 OpenAiCompatibleApiKey = Protect(source.OpenAiCompatibleApiKey),
+                HybridRoutingEnabled = source.HybridRoutingEnabled,
+                FastProvider = source.FastProvider,
+                FastBaseUrl = source.FastBaseUrl,
+                FastModel = source.FastModel,
+                FastApiKey = Protect(source.FastApiKey),
                 GitHubToken = Protect(source.GitHubToken),
                 SlackToken = Protect(source.SlackToken),
                 ObsidianVaultPath = source.ObsidianVaultPath,
@@ -181,6 +186,7 @@ namespace SlimeHelper
             settings.GeminiKey = UnprotectField(settings.GeminiKey);
             settings.ClaudeKey = UnprotectField(settings.ClaudeKey);
             settings.OpenAiCompatibleApiKey = UnprotectField(settings.OpenAiCompatibleApiKey);
+            settings.FastApiKey = UnprotectField(settings.FastApiKey);
             settings.GitHubToken = UnprotectField(settings.GitHubToken);
             settings.SlackToken = UnprotectField(settings.SlackToken);
             settings.DiscordBotToken = UnprotectField(settings.DiscordBotToken);
