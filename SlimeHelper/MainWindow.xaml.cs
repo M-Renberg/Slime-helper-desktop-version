@@ -69,6 +69,8 @@ namespace SlimeHelper
         private readonly ThreadCompactionService _compactionService = new();
         private readonly UsageTrackerService _usageTracker = new();
         public UsageTrackerService UsageTracker => _usageTracker;
+        private readonly HybridRagIndexService _ragIndex = new();
+        public HybridRagIndexService RagIndex => _ragIndex;
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<SlimeMemoryMessage>> _pendingCompactionBuffers = new(StringComparer.OrdinalIgnoreCase);
         private readonly SemaphoreSlim _toolDispatchLock = new(1, 1);
         private BackgroundAgentQueue _backgroundAgentQueue = null!;
@@ -505,6 +507,7 @@ namespace SlimeHelper
             _backgroundAgentQueue.JobCompleted += OnBackgroundJobCompleted;
             _backgroundAgentQueue.JobFailed += OnBackgroundJobFailed;
             _backgroundAgentQueue.JobCancelled += OnBackgroundJobCancelled;
+            _ = Task.Run(() => ReindexHybridRagAsync());
 
             SetupCommandWatcher();
             ShowSlimeReaction("IDLE", "");
@@ -524,6 +527,7 @@ namespace SlimeHelper
             GlobalWordWatcher.OnPushToTalkHotkey -= OnGlobalPushToTalkHotkey;
             _brainManager.MessagesEvicted -= OnBrainMessagesEvicted;
             try { _compactionService.Dispose(); } catch { }
+            try { _ragIndex.Dispose(); } catch { }
             if (_backgroundAgentQueue != null)
             {
                 _backgroundAgentQueue.JobCompleted -= OnBackgroundJobCompleted;
@@ -1184,6 +1188,40 @@ namespace SlimeHelper
             return result.UsedLlm
                 ? result
                 : new ThreadCompactionResult(threadId, ruleSummary, UsedLlm: false, []);
+        }
+
+        public async Task<(int MemoryIndexed, int ObsidianIndexed, RagIndexStats Stats)> ReindexHybridRagAsync(CancellationToken ct = default)
+        {
+            try
+            {
+                var settings = LoadFullSettings();
+                var embedder = EmbeddingProviderFactory.Resolve(settings);
+                var mem = _brainManager.LoadMemory();
+                int memCount = await _ragIndex.IndexMemoryNodesAsync(mem.Nodes, embedder, ct);
+                int obsCount = await _ragIndex.IndexObsidianVaultAsync(settings.ObsidianVaultPath, embedder, ct: ct);
+                return (memCount, obsCount, _ragIndex.GetStats());
+            }
+            catch
+            {
+                return (0, 0, _ragIndex.GetStats());
+            }
+        }
+
+        public async Task<List<RagSearchHit>> SearchHybridRagAsync(string query, int limit = 5, CancellationToken ct = default)
+        {
+            try
+            {
+                var settings = LoadFullSettings();
+                var embedder = EmbeddingProviderFactory.Resolve(settings);
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(TimeSpan.FromMilliseconds(2500));
+                return await _ragIndex.SearchAsync(query, embedder, limit: limit, ct: timeoutCts.Token);
+            }
+            catch
+            {
+                try { return await _ragIndex.SearchAsync(query, embedder: null, limit: limit, ct: ct); }
+                catch { return []; }
+            }
         }
 
         private void OnBackgroundJobCompleted(BackgroundAgentJob job)
@@ -2499,12 +2537,43 @@ namespace SlimeHelper
                 }
 
                 string memoryContext = _brainManager.GetMemoryNetworkContext(prompt, activeThread);
+                string ragContext = "";
+                try
+                {
+                    var ragHits = await SearchHybridRagAsync(prompt, limit: 4);
+                    var filteredHits = ragHits
+                        .Where(h => !(h.SourceType == "memory" &&
+                                      h.SourceId.StartsWith("memory:", StringComparison.Ordinal) &&
+                                      !string.IsNullOrWhiteSpace(memoryContext) &&
+                                      memoryContext.Contains(h.SourceId["memory:".Length..], StringComparison.OrdinalIgnoreCase)))
+                        .Take(3)
+                        .ToList();
+
+                    if (filteredHits.Count > 0)
+                    {
+                        var ragSb = new System.Text.StringBuilder("--- Hybrid Semantic & Vault Recall (BM25 + Vector RRF) ---\n");
+                        foreach (var hit in filteredHits)
+                        {
+                            string badge = (hit.MatchedLexical, hit.MatchedSemantic) switch
+                            {
+                                (true, true) => "hybrid",
+                                (true, false) => "BM25",
+                                _ => "vector"
+                            };
+                            ragSb.AppendLine($"• [{hit.SourceType}/{badge}] {hit.Title}: {hit.Snippet}");
+                        }
+                        ragContext = ragSb.ToString().TrimEnd();
+                    }
+                }
+                catch { }
+
                 var systemBuilder = new System.Text.StringBuilder();
 
-                if (!string.IsNullOrWhiteSpace(standardContext) || !string.IsNullOrWhiteSpace(tagContext) || !string.IsNullOrWhiteSpace(memoryContext))
+                if (!string.IsNullOrWhiteSpace(standardContext) || !string.IsNullOrWhiteSpace(tagContext) || !string.IsNullOrWhiteSpace(memoryContext) || !string.IsNullOrWhiteSpace(ragContext))
                 {
                     systemBuilder.AppendLine("[System Context]");
                     if (!string.IsNullOrWhiteSpace(memoryContext)) systemBuilder.AppendLine(memoryContext);
+                    if (!string.IsNullOrWhiteSpace(ragContext)) systemBuilder.AppendLine(ragContext);
                     if (!string.IsNullOrWhiteSpace(standardContext)) systemBuilder.AppendLine(standardContext);
                     if (!string.IsNullOrWhiteSpace(tagContext)) systemBuilder.AppendLine(tagContext);
                 }

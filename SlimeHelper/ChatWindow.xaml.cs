@@ -280,6 +280,7 @@ namespace SlimeHelper
                     "• /bg [prompt|list|show <id>|cancel <id>] — Run & manage background agent jobs\n" +
                     "• /fast <prompt> | /smart <prompt> — Force Fast/Local or Smart model for a prompt\n" +
                     "• /usage — Show today's and monthly AI token & cost statistics\n" +
+                    "• /rag [status|reindex|search <query>] — Inspect, reindex, or search Hybrid RAG (BM25 + Vectors)\n" +
                     "• /approval [on|off|status] — Toggle Human-in-the-Loop approval prompts\n" +
                     "• /compact — Roll older thread messages into a compact summary\n" +
                     "• /clear — Clear current chat screen\n" +
@@ -613,6 +614,61 @@ namespace SlimeHelper
                 }
 
                 AddSystemMessage("Usage: `/cron list`, `/cron add <schedule> | <prompt>`, or `/cron del <id>`.");
+                return;
+            }
+
+            if (lower == "/rag" || lower.StartsWith("/rag "))
+            {
+                string arg = cmd.Length > 4 ? cmd[4..].Trim() : "status";
+                string argLower = arg.ToLowerInvariant();
+
+                if (argLower == "status" || string.IsNullOrWhiteSpace(arg))
+                {
+                    var stats = _mainWindow.RagIndex.GetStats();
+                    AddSystemMessage(
+                        $"🔎 **Hybrid RAG Index Status**\n" +
+                        $"• Index file: `{_mainWindow.RagIndex.DatabasePath}`\n" +
+                        $"• Total chunks: **{stats.TotalChunks}** ({stats.MemoryChunks} memory, {stats.ObsidianChunks} Obsidian)\n" +
+                        $"• Active embedding model: `{(string.IsNullOrWhiteSpace(stats.ActiveModel) ? "not indexed yet" : stats.ActiveModel)}`\n\n" +
+                        "Commands: `/rag reindex`, `/rag search <query>`");
+                    return;
+                }
+
+                if (argLower == "reindex")
+                {
+                    AddSystemMessage("🔎 Reindexing SlimeMemory and Obsidian vault into Hybrid RAG (BM25 + Vectors)...");
+                    var (memUpdated, obsUpdated, stats) = await _mainWindow.ReindexHybridRagAsync();
+                    AddSystemMessage($"✅ Hybrid RAG reindex complete! Updated **{memUpdated}** memory chunk(s) and **{obsUpdated}** Obsidian chunk(s). Total indexed: **{stats.TotalChunks}** (`{stats.ActiveModel}`).");
+                    return;
+                }
+
+                if (argLower.StartsWith("search "))
+                {
+                    string q = arg[7..].Trim();
+                    var hits = await _mainWindow.SearchHybridRagAsync(q, limit: 5);
+                    if (hits.Count == 0)
+                    {
+                        AddSystemMessage($"🔎 No Hybrid RAG matches for `{q}`.");
+                    }
+                    else
+                    {
+                        var sb = new System.Text.StringBuilder($"🔎 **Hybrid RAG Results for `{q}`:**\n\n");
+                        foreach (var h in hits)
+                        {
+                            string kind = (h.MatchedLexical, h.MatchedSemantic) switch
+                            {
+                                (true, true) => "hybrid",
+                                (true, false) => "BM25",
+                                _ => "vector"
+                            };
+                            sb.AppendLine($"• **[{h.SourceType} / {kind}] {h.Title}** *(RRF {h.Score:0.0000})*\n  {h.Snippet}");
+                        }
+                        AddSystemMessage(sb.ToString().TrimEnd());
+                    }
+                    return;
+                }
+
+                AddSystemMessage("Usage: `/rag status`, `/rag reindex`, or `/rag search <query>`.");
                 return;
             }
 

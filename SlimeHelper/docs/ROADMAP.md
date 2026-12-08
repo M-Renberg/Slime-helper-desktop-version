@@ -150,7 +150,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 | **P1** | **#2** | Provider-oberoende lokal STT (`Whisper.net`) + Silero VAD (`VadSharp`) | Röst | Hög / Medel | Inga | Fas 9 |
 | **P1** | **#12** | ✅ Automatisk LLM-komprimering av trådar & bakgrundsextraktion till minne | Minne | Hög / Låg–Medel | #13 (gärna) | Fas 9 |
 | **P1** | **#13** | ✅ Hybrid modell-routing (Fast/Smart/Lokal) + token- & kostnadsspårning | AI & Kostnad | Hög / Medel | #20 | Fas 9 |
-| **P1** | **#10** | Hybrid RAG i `SlimeMemory` & Obsidian (SQLite `FTS5` + `sqlite-vec` + ONNX) | Minne | Hög / Medel–Hög | Inga | Fas 9 |
+| **P1** | **#10** | ✅ Hybrid RAG i `SlimeMemory` & Obsidian (BM25 + SIMD-vektorsökning + RRF) | Minne | Hög / Medel–Hög | Inga | Fas 9 |
 | **P2** | **#8** | Visuella verktygskort & färgkodad kod-diff (`DiffPlex`) i chatten | UX & Tillit | Medel–Hög / Medel | #20 | Fas 10 |
 | **P2** | **#9** | Fjärrgodkännande (Human-in-the-Loop) via Discord-knappar | Mobil / Agent | Medel–Hög / Låg–Medel | Inga | Fas 10 |
 | **P2** | **#17** | Händelsedrivna regler ("If This Then Slime") mellan Watchers & Skills | Proaktivitet | Hög / Medel | #15, #20 | Fas 10 |
@@ -259,7 +259,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
   - Logga `PromptTokens`, `CompletionTokens`, `Model` och beräknad kostnad per anrop i lokal SQLite/JSONL och visa diskret månads-/dagsräknare i `ChatWindow` + `/usage`.
 - **Varför detta är bäst:** Minskar API-kostnaden kraftigt, gör bakgrundsjobb blixtsnabba och löser problemet från backloggen (att en lokal 4B-modell inte klarar 35 verktyg + stora filer – den kan nu hantera lätta uppgifter medan molnet tar de tunga).
 
-### #10 Hybrid RAG i `SlimeMemory` & Obsidian (SQLite `FTS5` + `sqlite-vec` + ONNX) `[P1]`
+### #10 Hybrid RAG i `SlimeMemory` & Obsidian (SQLite `FTS5` + `sqlite-vec` + ONNX) `[P1]` ✅
 - **Nuläge / Problem:** `SlimeMemory.SearchNodes` är rent lexikal (IDF + ordstammar + trigram) och Obsidian-sökning är enkel fil-/textmatchning.
 - **Rekommenderad teknisk lösning (.NET 10 / WPF):**
   - Introducera en enda lokal SQLite-databas (`SlimeBrain/slime_index.db`) via `Microsoft.Data.Sqlite` med:
