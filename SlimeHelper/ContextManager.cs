@@ -8,9 +8,30 @@ namespace SlimeHelper
     public class McpServerConfig
     {
         public string Name { get; set; } = "";
+        /// <summary>
+        /// Transport mode: "stdio" (default local process) or "http" (MCP Streamable HTTP / SSE).
+        /// </summary>
+        public string Transport { get; set; } = "stdio";
         public string Command { get; set; } = "";
         public string Arguments { get; set; } = "";
+        /// <summary>
+        /// Remote endpoint URL when Transport is "http" (e.g. https://mcp.example.com/mcp).
+        /// </summary>
+        public string Url { get; set; } = "";
+        /// <summary>
+        /// Environment variables injected into stdio MCP processes (DPAPI-encrypted at rest).
+        /// </summary>
+        public Dictionary<string, string> Env { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>
+        /// HTTP headers sent on Streamable HTTP MCP requests (DPAPI-encrypted at rest).
+        /// </summary>
+        public Dictionary<string, string> Headers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public bool Enabled { get; set; } = true;
+
+        public bool IsHttpTransport =>
+            string.Equals(Transport, "http", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Transport, "sse", StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrWhiteSpace(Url) && string.IsNullOrWhiteSpace(Command));
     }
 
     public class SlimeSettings
@@ -87,11 +108,23 @@ namespace SlimeHelper
         {
             try
             {
-                string path = ResolveSettingsPath(primaryOverride, legacyOverride);
+                string primary = primaryOverride ?? GetPrimarySettingsPath();
+                string legacy = legacyOverride ?? GetLegacyTempSettingsPath();
+                string path = ResolveSettingsPath(primary, legacy);
                 if (File.Exists(path))
                 {
                     string json = File.ReadAllText(path);
-                    return JsonSerializer.Deserialize<SlimeSettings>(json) ?? new SlimeSettings();
+                    var settings = JsonSerializer.Deserialize<SlimeSettings>(json) ?? new SlimeSettings();
+                    SecureSettingsCrypto.UnprotectInPlace(settings, out bool hadPlaintextSecrets);
+
+                    bool legacyStillExists = !string.Equals(primary, legacy, StringComparison.OrdinalIgnoreCase) && File.Exists(legacy);
+                    if (hadPlaintextSecrets || legacyStillExists)
+                    {
+                        // Auto-migrate plaintext secrets to DPAPI and remove legacy %TEMP% copy
+                        Save(settings, primary, legacy);
+                    }
+
+                    return settings;
                 }
             }
             catch { }
@@ -102,7 +135,9 @@ namespace SlimeHelper
         {
             string primary = primaryOverride ?? GetPrimarySettingsPath();
             string legacy = legacyOverride ?? GetLegacyTempSettingsPath();
-            string json = JsonSerializer.Serialize(settings, JsonOptions);
+
+            SlimeSettings protectedCopy = SecureSettingsCrypto.CreateProtectedCopy(settings);
+            string json = JsonSerializer.Serialize(protectedCopy, JsonOptions);
 
             try
             {
@@ -112,11 +147,12 @@ namespace SlimeHelper
             }
             catch { }
 
+            // Security: Never mirror secrets to %TEMP%; delete any leftover legacy temp file
             try
             {
-                if (!string.Equals(primary, legacy, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(primary, legacy, StringComparison.OrdinalIgnoreCase) && File.Exists(legacy))
                 {
-                    File.WriteAllText(legacy, json);
+                    File.Delete(legacy);
                 }
             }
             catch { }

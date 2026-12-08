@@ -661,17 +661,157 @@ namespace SlimeHelper
                 {
                     if (settings.McpServers.Count == 0)
                     {
-                        AddSystemMessage("🔌 No MCP servers configured. Add one with `/mcp add <name> <command> [args]`.");
+                        AddSystemMessage("🔌 No MCP servers configured. Add one with `/mcp add <name> <command> [args]` or `/mcp add-http <name> <url>`.");
                     }
                     else
                     {
                         var sb = new System.Text.StringBuilder($"🔌 Configured MCP Servers ({settings.McpServers.Count}):\n\n");
                         foreach (var srv in settings.McpServers)
                         {
-                            sb.AppendLine($"• **{srv.Name}** ({(srv.Enabled ? "enabled" : "disabled")}) — `{srv.Command} {srv.Arguments}`");
+                            if (srv.IsHttpTransport)
+                            {
+                                string hdrInfo = srv.Headers?.Count > 0 ? $" ({srv.Headers.Count} header(s))" : "";
+                                sb.AppendLine($"• **{srv.Name}** [HTTP, {(srv.Enabled ? "enabled" : "disabled")}] — `{srv.Url}`{hdrInfo}");
+                            }
+                            else
+                            {
+                                string envInfo = srv.Env?.Count > 0 ? $" ({srv.Env.Count} env var(s))" : "";
+                                sb.AppendLine($"• **{srv.Name}** [STDIO, {(srv.Enabled ? "enabled" : "disabled")}] — `{srv.Command} {srv.Arguments}`{envInfo}");
+                            }
                         }
                         AddSystemMessage(sb.ToString().TrimEnd());
                     }
+                    return;
+                }
+
+                if (argLower.StartsWith("add-http "))
+                {
+                    var tokens = arg[9..].Trim().Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length < 2)
+                    {
+                        AddSystemMessage("Usage: `/mcp add-http <name> <https://url> [Header=Value; ...]`");
+                        return;
+                    }
+                    string name = tokens[0].Trim();
+                    string url = tokens[1].Trim();
+                    if (!McpClientService.IsValidHttpUrl(url))
+                    {
+                        AddSystemMessage("⚠️ Invalid MCP URL. Please provide an absolute `http://` or `https://` URL.");
+                        return;
+                    }
+                    var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    if (tokens.Length >= 3)
+                    {
+                        foreach (string seg in tokens[2].Split(';', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            int eq = seg.IndexOf('=');
+                            if (eq > 0) headers[seg[..eq].Trim()] = seg[(eq + 1)..].Trim();
+                        }
+                    }
+                    settings.McpServers.RemoveAll(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+                    settings.McpServers.Add(new McpServerConfig { Name = name, Transport = "http", Url = url, Headers = headers, Enabled = true });
+                    _mainWindow.SaveFullSettings(settings);
+                    AddSystemMessage($"✅ Saved Streamable HTTP MCP server **{name}** (`{url}`).");
+                    return;
+                }
+
+                if (argLower.StartsWith("env "))
+                {
+                    var tokens = arg[4..].Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length < 2 || !tokens[1].Contains('='))
+                    {
+                        AddSystemMessage("Usage: `/mcp env <server_name> KEY=VALUE`");
+                        return;
+                    }
+                    string targetName = tokens[0].Trim();
+                    int eq = tokens[1].IndexOf('=');
+                    string key = tokens[1][..eq].Trim();
+                    string val = tokens[1][(eq + 1)..].Trim();
+                    var srv = settings.McpServers.FirstOrDefault(s => string.Equals(s.Name, targetName, StringComparison.OrdinalIgnoreCase));
+                    if (srv == null)
+                    {
+                        AddSystemMessage($"⚠️ No MCP server named '{targetName}' found.");
+                        return;
+                    }
+                    if (srv.IsHttpTransport)
+                    {
+                        srv.Headers ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        srv.Headers[key] = val;
+                    }
+                    else
+                    {
+                        srv.Env ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        srv.Env[key] = val;
+                    }
+                    _mainWindow.SaveFullSettings(settings);
+                    AddSystemMessage($"🔐 Saved encrypted {(srv.IsHttpTransport ? "header" : "env var")} `{key}` for MCP server **{srv.Name}**.");
+                    return;
+                }
+
+                if (argLower == "resources")
+                {
+                    var resources = await _mainWindow.McpClient.ListResourcesAsync(settings.McpServers);
+                    if (resources.Count == 0)
+                    {
+                        AddSystemMessage("🔌 No MCP resources advertised by connected servers.");
+                    }
+                    else
+                    {
+                        var sb = new System.Text.StringBuilder($"📚 MCP Resources ({resources.Count}):\n\n");
+                        foreach (var r in resources)
+                        {
+                            sb.AppendLine($"• **[{r.ServerName}]** `{r.Uri}` — {r.Name}{(string.IsNullOrWhiteSpace(r.Description) ? "" : $": {r.Description}")}");
+                        }
+                        AddSystemMessage(sb.ToString().TrimEnd());
+                    }
+                    return;
+                }
+
+                if (argLower == "prompts")
+                {
+                    var prompts = await _mainWindow.McpClient.ListPromptsAsync(settings.McpServers);
+                    if (prompts.Count == 0)
+                    {
+                        AddSystemMessage("🔌 No MCP prompts advertised by connected servers.");
+                    }
+                    else
+                    {
+                        var sb = new System.Text.StringBuilder($"💬 MCP Prompts ({prompts.Count}):\n\n");
+                        foreach (var p in prompts)
+                        {
+                            string argsList = p.Arguments.Count > 0 ? $" ({string.Join(", ", p.Arguments)})" : "";
+                            sb.AppendLine($"• **[{p.ServerName}]** `{p.Name}`{argsList}{(string.IsNullOrWhiteSpace(p.Description) ? "" : $" — {p.Description}")}");
+                        }
+                        sb.AppendLine("\nRun with: `/mcp prompt <server> <name> [key=value ...]`");
+                        AddSystemMessage(sb.ToString().TrimEnd());
+                    }
+                    return;
+                }
+
+                if (argLower.StartsWith("prompt "))
+                {
+                    var tokens = arg[7..].Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length < 2)
+                    {
+                        AddSystemMessage("Usage: `/mcp prompt <server> <prompt_name> [key=value ...]`");
+                        return;
+                    }
+                    string srvName = tokens[0];
+                    string promptName = tokens[1];
+                    var promptArgs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (string kv in tokens.Skip(2))
+                    {
+                        int eq = kv.IndexOf('=');
+                        if (eq > 0) promptArgs[kv[..eq]] = kv[(eq + 1)..];
+                    }
+                    string promptText = await _mainWindow.McpClient.GetPromptAsync(settings.McpServers, srvName, promptName, promptArgs);
+                    if (string.IsNullOrWhiteSpace(promptText))
+                    {
+                        AddSystemMessage($"⚠️ MCP prompt '{promptName}' on '{srvName}' returned empty text.");
+                        return;
+                    }
+                    AddSystemMessage($"💬 Running MCP prompt `{srvName}/{promptName}`...");
+                    _mainWindow.ProcessAiRequest(promptText, requestedThread: CurrentThread, source: "ChatWindow");
                     return;
                 }
 
@@ -687,7 +827,7 @@ namespace SlimeHelper
                     string command = tokens[1].Trim();
                     string arguments = tokens.Length >= 3 ? tokens[2].Trim() : "";
                     settings.McpServers.RemoveAll(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
-                    settings.McpServers.Add(new McpServerConfig { Name = name, Command = command, Arguments = arguments, Enabled = true });
+                    settings.McpServers.Add(new McpServerConfig { Name = name, Transport = "stdio", Command = command, Arguments = arguments, Enabled = true });
                     _mainWindow.SaveFullSettings(settings);
                     AddSystemMessage($"✅ Saved MCP server **{name}** (`{command} {arguments}`).");
                     return;
@@ -702,7 +842,7 @@ namespace SlimeHelper
                     return;
                 }
 
-                AddSystemMessage("Usage: `/mcp list`, `/mcp add <name> <command> [args]`, or `/mcp remove <name>`.");
+                AddSystemMessage("Usage: `/mcp list`, `/mcp add <name> <cmd> [args]`, `/mcp add-http <name> <url>`, `/mcp env <name> KEY=VAL`, `/mcp resources`, `/mcp prompts`, `/mcp prompt <srv> <name>`, or `/mcp remove <name>`.");
                 return;
             }
 

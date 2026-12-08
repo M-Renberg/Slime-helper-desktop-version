@@ -74,8 +74,16 @@ namespace SlimeHelper
                     _mcpServers.Add(new McpServerConfig
                     {
                         Name = srv.Name,
+                        Transport = srv.Transport,
                         Command = srv.Command,
                         Arguments = srv.Arguments,
+                        Url = srv.Url,
+                        Env = srv.Env != null
+                            ? new Dictionary<string, string>(srv.Env, StringComparer.OrdinalIgnoreCase)
+                            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                        Headers = srv.Headers != null
+                            ? new Dictionary<string, string>(srv.Headers, StringComparer.OrdinalIgnoreCase)
+                            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                         Enabled = srv.Enabled
                     });
                 }
@@ -87,7 +95,16 @@ namespace SlimeHelper
         {
             McpListBox.ItemsSource = null;
             McpListBox.ItemsSource = _mcpServers
-                .Select(s => $"{s.Name} — {s.Command} {s.Arguments}".Trim())
+                .Select(s =>
+                {
+                    if (s.IsHttpTransport)
+                    {
+                        string hdrBadge = s.Headers?.Count > 0 ? $" [{s.Headers.Count} header(s)]" : "";
+                        return $"[HTTP] {s.Name} — {s.Url}{hdrBadge}";
+                    }
+                    string envBadge = s.Env?.Count > 0 ? $" [{s.Env.Count} env]" : "";
+                    return $"[STDIO] {s.Name} — {s.Command} {s.Arguments}".Trim() + envBadge;
+                })
                 .ToList();
         }
 
@@ -144,20 +161,69 @@ namespace SlimeHelper
         private void AddMcpServer_Click(object sender, RoutedEventArgs e)
         {
             string name = McpNameBox.Text.Trim();
-            string cmd = McpCmdBox.Text.Trim();
+            string cmdOrUrl = McpCmdBox.Text.Trim();
             string args = McpArgsBox.Text.Trim();
-            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(cmd))
+            string envRaw = McpEnvBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(cmdOrUrl))
             {
-                MessageBox.Show(this, "Please provide both a server name and a command (e.g. 'npx').", "MCP Server", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(this, "Please provide both a server name and a command (e.g. 'npx') or Streamable HTTP URL (https://...).", "MCP Server", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
+            var pairs = ParseKeyValuePairs(envRaw);
+            bool isHttp = cmdOrUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                          cmdOrUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+            if (isHttp && !McpClientService.IsValidHttpUrl(cmdOrUrl))
+            {
+                MessageBox.Show(this, "Please provide a valid absolute http:// or https:// URL for Streamable HTTP MCP.", "MCP Server", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var cfg = isHttp
+                ? new McpServerConfig
+                {
+                    Name = name,
+                    Transport = "http",
+                    Url = cmdOrUrl,
+                    Headers = pairs,
+                    Enabled = true
+                }
+                : new McpServerConfig
+                {
+                    Name = name,
+                    Transport = "stdio",
+                    Command = cmdOrUrl,
+                    Arguments = args,
+                    Env = pairs,
+                    Enabled = true
+                };
+
             _mcpServers.RemoveAll(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
-            _mcpServers.Add(new McpServerConfig { Name = name, Command = cmd, Arguments = args, Enabled = true });
+            _mcpServers.Add(cfg);
             McpNameBox.Clear();
             McpCmdBox.Clear();
             McpArgsBox.Clear();
+            McpEnvBox.Clear();
             RefreshMcpList();
+        }
+
+        private static Dictionary<string, string> ParseKeyValuePairs(string raw)
+        {
+            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(raw)) return dict;
+
+            foreach (string segment in raw.Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int eq = segment.IndexOf('=');
+                if (eq <= 0) continue;
+                string key = segment[..eq].Trim();
+                string val = segment[(eq + 1)..].Trim();
+                if (!string.IsNullOrEmpty(key))
+                {
+                    dict[key] = val;
+                }
+            }
+            return dict;
         }
 
         private void RemoveMcpServer_Click(object sender, RoutedEventArgs e)

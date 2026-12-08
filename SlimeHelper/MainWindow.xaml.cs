@@ -64,6 +64,8 @@ namespace SlimeHelper
         // Slack Watcher
         private readonly SlackWatcher _slackWatcher = new();
         private readonly McpClientService _mcpClient = new();
+        public McpClientService McpClient => _mcpClient;
+        private readonly SlimeAgentRunner _agentRunner = new();
         private readonly DiscordBridgeService _discordBridge = new();
         public VoiceService VoiceService { get; } = new();
         public SlackWatcher SlackWatcher => _slackWatcher;
@@ -1271,9 +1273,9 @@ namespace SlimeHelper
         {
             try
             {
-                var settings = new SlimeSettings { CurrentSkin = currentSkin };
-                string json = JsonSerializer.Serialize(settings, JsonOptions);
-                File.WriteAllText(settingsPath, json);
+                var settings = SlimeSettings.Load();
+                settings.CurrentSkin = currentSkin;
+                SlimeSettings.Save(settings);
             }
             catch { }
         }
@@ -1282,18 +1284,14 @@ namespace SlimeHelper
         {
             try
             {
-                if (File.Exists(settingsPath))
-                {
-                    string json = File.ReadAllText(settingsPath);
-                    var settings = JsonSerializer.Deserialize<SlimeSettings>(json);
-                    currentSkin = settings?.CurrentSkin ?? "Default";
+                var settings = SlimeSettings.Load();
+                currentSkin = settings.CurrentSkin ?? "Default";
 
-                    string provider = settings?.SelectedProvider ?? "Gemini";
-                    GeminiCheck.IsChecked = (provider == "Gemini");
-                    ClaudeCheck.IsChecked = (provider == "Claude");
-                    _allowDesktopRoaming = settings?.AllowDesktopRoaming ?? true;
-                    if (RoamingMenuItem != null) RoamingMenuItem.IsChecked = _allowDesktopRoaming;
-                }
+                string provider = settings.SelectedProvider ?? "Gemini";
+                GeminiCheck.IsChecked = (provider == "Gemini");
+                ClaudeCheck.IsChecked = (provider == "Claude");
+                _allowDesktopRoaming = settings.AllowDesktopRoaming;
+                if (RoamingMenuItem != null) RoamingMenuItem.IsChecked = _allowDesktopRoaming;
             }
             catch { currentSkin = "Default"; }
         }
@@ -2303,258 +2301,85 @@ namespace SlimeHelper
 
                 SlimeToolManager.ResetModificationCount();
 
-                var streamBuffer = new System.Text.StringBuilder();
-                bool isTurnStreaming = false;
-                string? fallbackModelUsed = null;
-                void HandleFallbackStatus(string statusMsg)
+                var runResult = await _agentRunner.RunAsync(new SlimeAgentRunRequest
                 {
-                    Dispatcher.InvokeAsync(() =>
-                    {
-                        SpeechText.Text = statusMsg;
-                        AiStatusChanged?.Invoke(statusMsg);
-                    });
-                }
-                AiService.FallbackStatusReported += HandleFallbackStatus;
-                try
-                {
-                void HandleStreamDelta(string delta)
-                {
-                    if (!isTurnStreaming) return;
-                    streamBuffer.Append(delta);
-                    string preview = SlimeToolManager.SanitizeStreamingPreview(streamBuffer.ToString());
-                    if (!string.IsNullOrWhiteSpace(preview))
+                    OriginalPrompt = prompt,
+                    ActiveThread = activeThread,
+                    SystemContext = systemContext,
+                    ConversationTurns = conversationTurns,
+                    Tools = nativeTools,
+                    Provider = provider,
+                    ApiKey = apiKey,
+                    MaxRounds = 8,
+                    OnFallbackStatus = statusMsg =>
                     {
                         Dispatcher.InvokeAsync(() =>
                         {
-                            if (!isTurnStreaming) return;
+                            SpeechText.Text = statusMsg;
+                            AiStatusChanged?.Invoke(statusMsg);
+                        });
+                    },
+                    OnStreamPreview = preview =>
+                    {
+                        Dispatcher.InvokeAsync(() =>
+                        {
+                            if (!_agentRunner.IsTurnStreaming) return;
                             SpeechText.Text = preview;
                             AiStreamChunkReceived?.Invoke(activeThread, preview);
                         });
-                    }
-                }
-
-                // 1. First AI turn (with native tool declarations + live streaming)
-                isTurnStreaming = true;
-                AiAgentResponse agentResp = await AiService.AskSlimeAgentAsync(
-                    systemContext,
-                    conversationTurns,
-                    nativeTools,
-                    provider,
-                    apiKey,
-                    onTextDelta: HandleStreamDelta);
-                isTurnStreaming = false;
-
-                if (agentResp.IsError)
-                {
-                    throw new InvalidOperationException(agentResp.Text);
-                }
-                if (agentResp.UsedFallback && !string.IsNullOrWhiteSpace(agentResp.ModelUsed))
-                {
-                    fallbackModelUsed = agentResp.ModelUsed;
-                }
-
-                string followUpPrompt;
-                string cleanResponse = SlimeToolManager.ProcessAgentResponse(
-                    agentResp,
-                    activeThread,
-                    targetRepoPath,
-                    _brainManager,
-                    out followUpPrompt,
-                    out var pendingChecks,
-                    out var toolResults);
-
-                response = cleanResponse;
-
-                // Save initial user message in history
-                _brainManager.SaveMessage(activeThread, "User", prompt);
-
-                if (pendingChecks.Count > 0)
-                {
-                    SpeechText.Text = cleanResponse;
-                    AiStatusChanged?.Invoke(cleanResponse);
-                    followUpPrompt = await SlimeToolManager.RunCheckRequestsAsync(pendingChecks, targetRepoPath, activeThread, followUpPrompt);
-                }
-
-                followUpPrompt = await ExecutePendingCalendarEventsAsync(followUpPrompt);
-                followUpPrompt = await ExecutePendingCalendarQueriesAsync(followUpPrompt);
-                followUpPrompt = await ExecutePendingGitHubQueriesAsync(followUpPrompt, targetRepoPath);
-                followUpPrompt = await ExecutePendingGitHubPrCommentsAsync(followUpPrompt, targetRepoPath);
-                followUpPrompt = await ExecutePendingWebQueriesAsync(followUpPrompt);
-                followUpPrompt = await ExecutePendingSlackQueriesAsync(followUpPrompt);
-                followUpPrompt = await ExecutePendingSlackSendsAsync(followUpPrompt);
-                followUpPrompt = await ExecutePendingShellCommandsAsync(followUpPrompt, targetRepoPath);
-                followUpPrompt = await ExecuteMcpToolCallsAsync(agentResp, followUpPrompt);
-                followUpPrompt = ExecutePendingScreenCaptures(followUpPrompt, out var pendingCapturedImages);
-
-                // If the model invoked a native tool (e.g. edit_file or remember) without providing any spoken reply yet,
-                // feed the execution confirmation back so she gives her final answer to the user.
-                if (string.IsNullOrEmpty(followUpPrompt) &&
-                    agentResp.ToolCalls.Count > 0 &&
-                    string.IsNullOrWhiteSpace(SlimeToolManager.RemoveStatusLines(cleanResponse)))
-                {
-                    followUpPrompt = $"[Tool Execution Completed]\n{cleanResponse}";
-                }
-
-                // 3. Multi-turn Agent Loop
-                int rounds = 0;
-                const int maxRounds = 8;
-
-                int correctionsLeft = 1;
-                bool NeedsFollowUp()
-                {
-                    if (!string.IsNullOrEmpty(followUpPrompt)) return true;
-                    if (SlimeToolManager.ShouldCorrectFalseClaim(cleanResponse, activeThread, correctionsLeft, prompt))
+                    },
+                    OnFollowUpRoundStarting = (intermediateResponse, shortNote) =>
                     {
-                        correctionsLeft--;
-                        followUpPrompt = SlimeToolManager.CorrectionFor(cleanResponse, prompt);
-                        return true;
-                    }
-                    return false;
-                }
-
-                while (NeedsFollowUp() && rounds++ < maxRounds)
-                {
-                    SpeechText.Text = cleanResponse;
-                    AiStatusChanged?.Invoke(cleanResponse);
-
-                    string shortNote = followUpPrompt.Length > 400
-                        ? followUpPrompt.Substring(0, 400) + "... [truncated]"
-                        : followUpPrompt;
-                    _brainManager.SaveMessage(activeThread, "System", shortNote);
-
-                    var guidanceBuilder = new System.Text.StringBuilder();
-                    if (SlimeToolManager.WriteFailureCount >= 3)
+                        SpeechText.Text = intermediateResponse;
+                        AiStatusChanged?.Invoke(intermediateResponse);
+                        _brainManager.SaveMessage(activeThread, "System", shortNote);
+                    },
+                    ProcessTurnAsync = async (agentResp, isFirstTurn) =>
                     {
-                        guidanceBuilder.AppendLine("You have attempted to edit this file multiple times and the tool reported errors. Stop attempting edit_file / [EDIT_FILE]. " +
-                                                   "Explain to the user what you were trying to change and what specific error occurred so they can assist.");
-                    }
-                    else if (SlimeToolManager.ModificationCount > 0)
-                    {
-                        bool hasCheckResult = followUpPrompt.Contains("[CHECK RESULT:");
-                        bool hasCheckFailure = hasCheckResult && (
-                            Regex.IsMatch(followUpPrompt, @"\[CHECK RESULT:[^\]]*-\s*FAILED") ||
-                            Regex.IsMatch(followUpPrompt, @"\[CHECK RESULT:[^\]]*-\s*TIMED OUT") ||
-                            followUpPrompt.Contains("[CHECK RESULT: NOT RUN"));
-                        if (hasCheckFailure)
+                        string turnClean = SlimeToolManager.ProcessAgentResponse(
+                            agentResp,
+                            activeThread,
+                            targetRepoPath,
+                            _brainManager,
+                            out string turnFollowUp,
+                            out var pendingChecks,
+                            out _);
+
+                        if (isFirstTurn)
                         {
-                            guidanceBuilder.AppendLine("A previous check (build/test/lint) FAILED with errors shown in the tool results above. Read the error messages carefully and use edit_file / [EDIT_FILE] to FIX the error. " +
-                                                       "Do NOT duplicate or re-insert methods that are already present in the file; only repair the compilation or test error. " +
-                                                       "In C#, ensure all methods and properties are located INSIDE the class body before the class's closing '}' brace. " +
-                                                       "After fixing, verify again with run_check / [RUN_CHECK: build].");
+                            response = turnClean;
+                            _brainManager.SaveMessage(activeThread, "User", prompt);
                         }
-                        else if (hasCheckResult)
+
+                        if (pendingChecks.Count > 0)
                         {
-                            guidanceBuilder.AppendLine("The requested change has ALREADY been successfully written to disk and verified. Do NOT call edit_file or write_code again to repeat the change. " +
-                                                       "Provide your final response to the user now, briefly summarizing what you did and confirming that the build succeeded.");
+                            SpeechText.Text = turnClean;
+                            AiStatusChanged?.Invoke(turnClean);
+                            turnFollowUp = await SlimeToolManager.RunCheckRequestsAsync(pendingChecks, targetRepoPath, activeThread, turnFollowUp);
                         }
-                        else if (followUpPrompt.Contains("EDIT_FILE on") && followUpPrompt.Contains("FAILED"))
+
+                        turnFollowUp = await ExecutePendingCalendarEventsAsync(turnFollowUp);
+                        turnFollowUp = await ExecutePendingCalendarQueriesAsync(turnFollowUp);
+                        turnFollowUp = await ExecutePendingGitHubQueriesAsync(turnFollowUp, targetRepoPath);
+                        turnFollowUp = await ExecutePendingGitHubPrCommentsAsync(turnFollowUp, targetRepoPath);
+                        turnFollowUp = await ExecutePendingWebQueriesAsync(turnFollowUp);
+                        turnFollowUp = await ExecutePendingSlackQueriesAsync(turnFollowUp);
+                        turnFollowUp = await ExecutePendingSlackSendsAsync(turnFollowUp);
+                        turnFollowUp = await ExecutePendingShellCommandsAsync(turnFollowUp, targetRepoPath);
+                        turnFollowUp = await ExecuteMcpToolCallsAsync(agentResp, turnFollowUp);
+                        turnFollowUp = ExecutePendingScreenCaptures(turnFollowUp, out var capturedImages);
+
+                        return new SlimeAgentTurnOutput
                         {
-                            guidanceBuilder.AppendLine("Your last edit attempt FAILED as shown in the tool results above. Read the error message carefully. " +
-                                                       "If the error says a method was placed outside a class, ensure your replacement puts the method INSIDE the class before the closing '}'. " +
-                                                       "If you need to inspect the current file content on disk, use read_file / [READ_FILE]. Otherwise, ensure your FIND text matches the file exactly.");
-                        }
-                        else
-                        {
-                            guidanceBuilder.AppendLine("The requested change has ALREADY been successfully written to disk. Do NOT call edit_file or write_code again to repeat the change. " +
-                                                       "Provide your final response to the user now, briefly summarizing what you did.");
-                        }
+                            CleanResponse = turnClean,
+                            FollowUpPrompt = turnFollowUp,
+                            CapturedImages = capturedImages
+                        };
                     }
-                    else if (SlimeToolManager.IsChangeRequest(prompt))
-                    {
-                        guidanceBuilder.AppendLine("The tool results above contain the file contents or information you requested. You have NOT yet applied the requested change to disk: you MUST now invoke the required tool (edit_file / [EDIT_FILE] or write_code / [WRITE_CODE]) to apply the change. Do NOT merely describe the change in text. After editing, verify your work with run_check / [RUN_CHECK: build] if relevant.");
-                    }
-                    else
-                    {
-                        guidanceBuilder.AppendLine("The tool results above are the data you asked for. Answer the original user request NOW, based on them. " +
-                                                   "Show the user the actual information in your reply - do not just say that you looked. " +
-                                                   "Do not call a tool again for something already in the results above.");
-                    }
+                });
 
-                    string fullToolFeedback = $"{followUpPrompt}\n\n[Guidance]\n{guidanceBuilder}";
-
-                    // Append structured assistant + tool result turns to conversation history
-                    if (agentResp.ToolCalls.Count > 0)
-                    {
-                        conversationTurns.Add(AiConversationTurn.Assistant(agentResp.Text, agentResp.ToolCalls));
-                        var updatedResults = agentResp.ToolCalls
-                            .Select((tc, idx) => new AiToolResult(
-                                tc.Id,
-                                tc.Name,
-                                idx == 0 ? fullToolFeedback : "See combined tool results above."))
-                            .ToList();
-                        conversationTurns.Add(AiConversationTurn.Tool(updatedResults));
-
-                        if (pendingCapturedImages.Count > 0)
-                        {
-                            conversationTurns.Add(AiConversationTurn.User(
-                                "Here is the requested screen capture for visual inspection:",
-                                pendingCapturedImages));
-                            pendingCapturedImages = [];
-                        }
-                    }
-                    else
-                    {
-                        conversationTurns.Add(AiConversationTurn.Assistant(cleanResponse));
-                        conversationTurns.Add(AiConversationTurn.User(
-                            $"[Tool Results]\n{fullToolFeedback}",
-                            pendingCapturedImages.Count > 0 ? pendingCapturedImages : null));
-                        pendingCapturedImages = [];
-                    }
-
-                    streamBuffer.Clear();
-                    isTurnStreaming = true;
-                    agentResp = await AiService.AskSlimeAgentAsync(
-                        systemContext,
-                        conversationTurns,
-                        nativeTools,
-                        provider,
-                        apiKey,
-                        onTextDelta: HandleStreamDelta);
-                    isTurnStreaming = false;
-
-                    if (agentResp.IsError)
-                    {
-                        throw new InvalidOperationException(agentResp.Text);
-                    }
-                    if (agentResp.UsedFallback && !string.IsNullOrWhiteSpace(agentResp.ModelUsed))
-                    {
-                        fallbackModelUsed = agentResp.ModelUsed;
-                    }
-
-                    cleanResponse = SlimeToolManager.ProcessAgentResponse(
-                        agentResp,
-                        activeThread,
-                        targetRepoPath,
-                        _brainManager,
-                        out followUpPrompt,
-                        out pendingChecks,
-                        out toolResults);
-
-                    if (pendingChecks.Count > 0)
-                    {
-                        SpeechText.Text = cleanResponse;
-                        AiStatusChanged?.Invoke(cleanResponse);
-                        followUpPrompt = await SlimeToolManager.RunCheckRequestsAsync(pendingChecks, targetRepoPath, activeThread, followUpPrompt);
-                    }
-
-                    followUpPrompt = await ExecutePendingCalendarEventsAsync(followUpPrompt);
-                    followUpPrompt = await ExecutePendingCalendarQueriesAsync(followUpPrompt);
-                    followUpPrompt = await ExecutePendingGitHubQueriesAsync(followUpPrompt, targetRepoPath);
-                    followUpPrompt = await ExecutePendingGitHubPrCommentsAsync(followUpPrompt, targetRepoPath);
-                    followUpPrompt = await ExecutePendingWebQueriesAsync(followUpPrompt);
-                    followUpPrompt = await ExecutePendingSlackQueriesAsync(followUpPrompt);
-                    followUpPrompt = await ExecutePendingSlackSendsAsync(followUpPrompt);
-                    followUpPrompt = await ExecutePendingShellCommandsAsync(followUpPrompt, targetRepoPath);
-                    followUpPrompt = await ExecuteMcpToolCallsAsync(agentResp, followUpPrompt);
-                    followUpPrompt = ExecutePendingScreenCaptures(followUpPrompt, out pendingCapturedImages);
-
-                    if (string.IsNullOrEmpty(followUpPrompt) &&
-                        agentResp.ToolCalls.Count > 0 &&
-                        string.IsNullOrWhiteSpace(SlimeToolManager.RemoveStatusLines(cleanResponse)))
-                    {
-                        followUpPrompt = $"[Tool Execution Completed]\n{cleanResponse}";
-                    }
-                }
+                string cleanResponse = runResult.FinalResponse;
+                string? fallbackModelUsed = runResult.FallbackModelUsed;
 
                 // Save final assistant reply to persistent chat history once at completion
                 _brainManager.SaveMessage(activeThread, "Slime", cleanResponse);
@@ -2601,11 +2426,6 @@ namespace SlimeHelper
                 }
                 ShowSlimeReaction("IDLE", "");
                 PlaySounds("Idle.wav");
-                }
-                finally
-                {
-                    AiService.FallbackStatusReported -= HandleFallbackStatus;
-                }
             }
             catch (Exception ex)
             {

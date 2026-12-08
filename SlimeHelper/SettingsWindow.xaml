@@ -172,7 +172,7 @@
                     </Grid.RowDefinitions>
 
                     <StackPanel Grid.Row="0" Margin="0,0,0,6">
-                        <TextBlock Text="Configured stdio MCP Servers" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBlock Text="Configured MCP Servers (stdio &amp; Streamable HTTP)" FontWeight="SemiBold" Margin="0,0,0,4"/>
                         <WrapPanel>
                             <Button Content="+ Preset: Context7 (Docs)" Margin="0,0,6,4" Click="AddPresetContext7_Click"/>
                             <Button Content="+ Preset: Playwright (Browser)" Margin="0,0,6,4" Click="AddPresetPlaywright_Click"/>
@@ -185,23 +185,28 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="110"/>
-                            <ColumnDefinition Width="120"/>
+                            <ColumnDefinition Width="160"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Row="0" Grid.Column="0" Text="Name" FontSize="11" Foreground="#9AA3C2" Margin="2,0,0,2"/>
-                        <TextBlock Grid.Row="0" Grid.Column="1" Text="Command" FontSize="11" Foreground="#9AA3C2" Margin="2,0,0,2"/>
-                        <TextBlock Grid.Row="0" Grid.Column="2" Text="Arguments" FontSize="11" Foreground="#9AA3C2" Margin="2,0,0,2"/>
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="Command or https:// URL" FontSize="11" Foreground="#9AA3C2" Margin="2,0,0,2"/>
+                        <TextBlock Grid.Row="0" Grid.Column="2" Text="Arguments (stdio)" FontSize="11" Foreground="#9AA3C2" Margin="2,0,0,2"/>
 
-                        <TextBox x:Name="McpNameBox" Grid.Row="1" Grid.Column="0" Margin="0,0,6,0" ToolTip="Server name (e.g. filesystem)"/>
-                        <TextBox x:Name="McpCmdBox" Grid.Row="1" Grid.Column="1" Margin="0,0,6,0" ToolTip="Command (e.g. npx)"/>
-                        <TextBox x:Name="McpArgsBox" Grid.Row="1" Grid.Column="2" Margin="0,0,6,0" ToolTip="Arguments (e.g. -y @modelcontextprotocol/server-filesystem .)"/>
+                        <TextBox x:Name="McpNameBox" Grid.Row="1" Grid.Column="0" Margin="0,0,6,0" ToolTip="Server name (e.g. filesystem or linear)"/>
+                        <TextBox x:Name="McpCmdBox" Grid.Row="1" Grid.Column="1" Margin="0,0,6,0" ToolTip="stdio command (e.g. npx) or Streamable HTTP URL (https://...)"/>
+                        <TextBox x:Name="McpArgsBox" Grid.Row="1" Grid.Column="2" Margin="0,0,6,0" ToolTip="Arguments for stdio (e.g. -y @modelcontextprotocol/server-filesystem .)"/>
                         <Button Grid.Row="1" Grid.Column="3" Content="Add" Margin="0,0,6,0" Click="AddMcpServer_Click"/>
                         <Button Grid.Row="1" Grid.Column="4" Content="Remove" Click="RemoveMcpServer_Click"/>
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="5" Text="Env vars (stdio) or Headers (HTTP), semicolon-separated (DPAPI encrypted): KEY=VALUE; Authorization=Bearer ..." FontSize="11" Foreground="#9AA3C2" Margin="2,6,0,2"/>
+                        <TextBox x:Name="McpEnvBox" Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="5" ToolTip="Optional secrets: API_KEY=xyz; OTHER=123 (for HTTP, sent as request headers)"/>
                     </Grid>
 
                     <StackPanel Grid.Row="3" Orientation="Horizontal">
