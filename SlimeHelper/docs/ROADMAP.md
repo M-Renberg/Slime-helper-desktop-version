@@ -145,9 +145,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 | **P0** | **#18** | ✅ Krypterad nyckelhantering (Windows DPAPI) + ta bort `%TEMP%`-kopia | Säkerhet | Hög / Låg | Inga | Fas 8 |
 | **P0** | **#14** | ✅ MCP 2.0: `Env`-variabler, Streamable HTTP/SSE, `resources` & `prompts` | Ekosystem | Hög / Låg–Medel | #18 (för tokens) | Fas 8 |
 | **P0** | **#20** | ✅ Modularisera agentloopen (`SlimeAgentRunner`) + `SlimeHelper.Tests` | Arkitektur | Hög / Medel | Inga | Fas 8 |
-| **P1** | **#6** | Global Quick Command Bar (`Alt+Space`) i Raycast/Spotlight-stil | UX & Fart | Hög / Medel | Inga | Fas 8 |
-| **P1** | **#7** | "Context-on-Cursor": läs markerad text & aktivt fönster automatiskt | UX & Fart | Hög / Låg | #6 | Fas 8 |
-| **P1** | **#15** | Parallella read-only-verktyg (`Task.WhenAll`) & bakgrundsagenter | Agentkraft | Hög / Medel | #20 | Fas 8 |
+| **P1** | **#15** | ✅ Parallella read-only-verktyg (`Task.WhenAll`) & bakgrundsagenter | Agentkraft | Hög / Medel | #20 | Fas 8 |
 | **P1** | **#1** | Naturlig neural TTS (`KokoroSharp` / moln-TTS) + amplitud-läppsynk | Röst | Hög / Medel | Inga | Fas 9 |
 | **P1** | **#2** | Provider-oberoende lokal STT (`Whisper.net`) + Silero VAD (`VadSharp`) | Röst | Hög / Medel | Inga | Fas 9 |
 | **P1** | **#12** | Automatisk LLM-komprimering av trådar & bakgrundsextraktion till minne | Minne | Hög / Låg–Medel | #13 (gärna) | Fas 9 |
@@ -162,6 +160,8 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 | **P3** | **#5** | "Dev-Tamagotchi"-progression & upplåsbara accessoarer ovanpå Paper-Doll | Retention | Medel / Låg–Medel | #3 (gärna) | Fas 11 |
 | **P3** | **#19** | 1-klicks-installer & auto-updater via Velopack + GitHub Releases | Distribution | Medel–Hög / Medel | #18, #20 | Fas 11 |
 | **P3** | **#4** | Valfritt Live2D / VRM-stöd via transparent click-through WebView2 | Avatar | Medel / Hög | #3 | Fas 11 |
+| **P3** | **#6** | Global Quick Command Bar (`Alt+Space`) i Raycast/Spotlight-stil | UX & Fart | Hög / Medel | Inga | Fas 11 |
+| **P3** | **#7** | "Context-on-Cursor": läs markerad text & aktivt fönster automatiskt | UX & Fart | Hög / Låg | #6 | Fas 11 |
 
 ---
 
@@ -210,7 +210,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
   - Visa en kompakt kontext-chip i `QuickBarWindow` (t.ex. `📎 14 rader från WindowsTerminal.exe`) som automatiskt skickas med frågan.
 - **Varför detta är bäst:** Fungerar i praktiskt taget alla Windows-program utan att skriva över användarens urklipp permanent.
 
-### #15 Parallella verktygsanrop & bakgrundsagenter `[P1]`
+### #15 Parallella verktygsanrop & bakgrundsagenter `[P1]` ✅
 - **Nuläge / Problem:** Agentloopen kör verktyg sekventiellt och blockerar aktiv chatt under långa jobb (t.ex. morgonbriefing eller PR-review).
 - **Rekommenderad teknisk lösning (.NET 10 / WPF):**
   - Klassificera varje verktyg i `SlimeToolManager` med `bool IsReadOnly` (t.ex. `read_file`, `search_memory`, `get_calendar`, `list_github_prs`, `search_web` = `true`; skriv-/shell-/send-verktyg = `false`).

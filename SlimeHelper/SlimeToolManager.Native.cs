@@ -6,6 +6,50 @@ namespace SlimeHelper
     {
         // --- Native Function Calling (Tool Declarations, Conversion & Execution) ---
 
+        private static readonly HashSet<string> ReadOnlyToolNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "recall_memory",
+            "get_calendar",
+            "list_reminders",
+            "list_scheduled_tasks",
+            "list_skills",
+            "load_skill",
+            "find_on_pc",
+            "capture_screen",
+            "get_github_failure",
+            "get_open_prs",
+            "get_slack_unanswered",
+            "get_slack_mentions",
+            "search_web",
+            "fetch_url",
+            "list_waiting_on",
+            "meeting_prep",
+            "get_todos",
+            "get_daily_note",
+            "search_notes",
+            "get_dirty_repos",
+            "read_file",
+            "list_files",
+            "search_files",
+            "git_status",
+            "git_diff",
+            "git_log"
+        };
+
+        /// <summary>
+        /// Returns true when <paramref name="toolName"/> is a side-effect-free read-only tool
+        /// that can safely execute concurrently with other read-only tools.
+        /// </summary>
+        public static bool IsReadOnlyTool(string? toolName)
+        {
+            if (string.IsNullOrWhiteSpace(toolName)) return false;
+            string clean = toolName.Trim();
+            if (ReadOnlyToolNames.Contains(clean)) return true;
+            if (McpClientService.IsMcpToolName(clean) && clean.EndsWith("__read_resource", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return false;
+        }
+
         private static readonly Regex StreamingTagStripRegex = new(
             @"\[(?:SAVE_NOTE|SAVE_SKILL|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|SAVE_SKILL|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|SCHEDULE_TASK|LIST_SCHEDULED_TASKS|DELETE_SCHEDULED_TASK|LIST_SKILLS|LOAD_SKILL|FIND_ON_PC|CAPTURE_SCREEN|GET_GH_FAILURE|GET_OPEN_PRS|COMMENT_GH_PR|GET_SLACK_UNANSWERED|GET_SLACK_MENTIONS|SEND_SLACK|RUN_COMMAND|SEARCH_WEB|FETCH_URL|ADD_WAITING|LIST_WAITING|RESOLVE_WAITING|MEETING_PREP|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
             RegexOptions.IgnoreCase);

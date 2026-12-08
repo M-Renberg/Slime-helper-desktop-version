@@ -66,6 +66,9 @@ namespace SlimeHelper
         private readonly McpClientService _mcpClient = new();
         public McpClientService McpClient => _mcpClient;
         private readonly SlimeAgentRunner _agentRunner = new();
+        private readonly SemaphoreSlim _toolDispatchLock = new(1, 1);
+        private BackgroundAgentQueue _backgroundAgentQueue = null!;
+        public BackgroundAgentQueue BackgroundAgents => _backgroundAgentQueue;
         private readonly DiscordBridgeService _discordBridge = new();
         public VoiceService VoiceService { get; } = new();
         public SlackWatcher SlackWatcher => _slackWatcher;
@@ -493,6 +496,11 @@ namespace SlimeHelper
                 OpenChatWindow();
             };
 
+            _backgroundAgentQueue = new BackgroundAgentQueue(ExecuteBackgroundJobAsync, maxConcurrentJobs: 2);
+            _backgroundAgentQueue.JobCompleted += OnBackgroundJobCompleted;
+            _backgroundAgentQueue.JobFailed += OnBackgroundJobFailed;
+            _backgroundAgentQueue.JobCancelled += OnBackgroundJobCancelled;
+
             SetupCommandWatcher();
             ShowSlimeReaction("IDLE", "");
             RunStatusCheck();
@@ -509,6 +517,13 @@ namespace SlimeHelper
             _servicesDisposed = true;
 
             GlobalWordWatcher.OnPushToTalkHotkey -= OnGlobalPushToTalkHotkey;
+            if (_backgroundAgentQueue != null)
+            {
+                _backgroundAgentQueue.JobCompleted -= OnBackgroundJobCompleted;
+                _backgroundAgentQueue.JobFailed -= OnBackgroundJobFailed;
+                _backgroundAgentQueue.JobCancelled -= OnBackgroundJobCancelled;
+                try { _backgroundAgentQueue.Dispose(); } catch { }
+            }
             try { _cliCommandWatcher?.Dispose(); } catch { }
             try { _gitHubWatcher.Dispose(); } catch { }
             try { _slackWatcher.Dispose(); } catch { }
@@ -518,6 +533,7 @@ namespace SlimeHelper
             try { _mcpClient.Dispose(); } catch { }
             try { _discordBridge.Dispose(); } catch { }
             try { VoiceService.Dispose(); } catch { }
+            try { _toolDispatchLock.Dispose(); } catch { }
         }
 
         // --- SMARTA TIMERS FÖR MEDDELANDEN ---
@@ -1035,7 +1051,6 @@ namespace SlimeHelper
 
         private void CheckDueScheduledTasks()
         {
-            if (_isAiBusy) return;
             if ((DateTime.Now - _lastScheduledTaskCheckAt).TotalSeconds < 30) return;
             _lastScheduledTaskCheckAt = DateTime.Now;
 
@@ -1047,17 +1062,182 @@ namespace SlimeHelper
                 var task = due[0];
                 PlaySounds("Poke.wav");
                 TriggerImpact(1.5);
-                ShowTempMessage($"⏰ Running scheduled task: {task.Name}...", "NOTES", 5);
-                AiStatusChanged?.Invoke($"⏰ Running scheduled task \"{task.Name}\" ({task.Schedule})...");
 
                 string taskPrompt =
                     $"[Scheduled Task: {task.Name} ({task.Schedule})]\n" +
                     $"Execute this scheduled task autonomously using your tools as needed and present a clear, concise result:\n\n" +
                     task.Prompt;
 
-                ProcessAiRequest(taskPrompt, requestedThread: task.ThreadId, source: "ScheduledTask");
+                var job = _backgroundAgentQueue.Enqueue(
+                    title: $"⏰ {task.Name}",
+                    prompt: taskPrompt,
+                    threadId: task.ThreadId,
+                    source: "ScheduledTask");
+
+                ShowTempMessage($"⏰ Running scheduled task in background: {task.Name} ({job.Id})", "NOTES", 5);
+                _chatWindow?.AddSystemMessage($"⏰ Started scheduled task **{task.Name}** in background (`{job.Id}`). You can keep chatting while it runs.");
             }
             catch { }
+        }
+
+        private void OnBackgroundJobCompleted(BackgroundAgentJob job)
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                string dur = job.Duration.HasValue ? $" in {job.Duration.Value.TotalSeconds:F1}s" : "";
+                string preview = job.Result.Length > 260 ? job.Result[..260] + "..." : job.Result;
+                if (!_isAiBusy)
+                {
+                    ShowTempMessage($"✅ Background job done ({job.Title}{dur}):\n{preview}", "HURRAY", 8);
+                    PlaySounds("Idle.wav");
+                }
+                _chatWindow?.AddSystemMessage($"✅ Background job **{job.Title}** (`{job.Id}`) completed{dur}:\n\n{job.Result}");
+            });
+        }
+
+        private void OnBackgroundJobFailed(BackgroundAgentJob job)
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!_isAiBusy)
+                {
+                    ShowTempMessage($"⚠️ Background job failed ({job.Title}): {job.Error}", "ERROR", 6);
+                    PlaySounds("Warning.wav");
+                }
+                _chatWindow?.AddSystemMessage($"❌ Background job **{job.Title}** (`{job.Id}`) failed: {job.Error}");
+            });
+        }
+
+        private void OnBackgroundJobCancelled(BackgroundAgentJob job)
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                _chatWindow?.AddSystemMessage($"🛑 Background job **{job.Title}** (`{job.Id}`) was cancelled.");
+            });
+        }
+
+        private async Task<string> ExecuteBackgroundJobAsync(BackgroundAgentJob job, CancellationToken ct)
+        {
+            var settings = LoadFullSettings();
+            IAiProvider provider = GetAiProvider(settings.SelectedProvider, settings);
+            string apiKey = settings.SelectedProvider.ToLowerInvariant() switch
+            {
+                "claude" => settings.ClaudeKey,
+                "openai" or "custom" or "ollama" => settings.OpenAiCompatibleApiKey,
+                _ => settings.GeminiKey
+            };
+
+            bool requiresKey = provider is not OpenAiCompatibleProvider openAi || !openAi.IsLocalEndpoint;
+            if (requiresKey && (string.IsNullOrWhiteSpace(apiKey) || apiKey == "Enter your Key here!"))
+            {
+                throw new InvalidOperationException($"Missing API Key for {settings.SelectedProvider}.");
+            }
+
+            string activeThread = string.IsNullOrWhiteSpace(job.ThreadId) ? "General" : job.ThreadId;
+            string targetRepoPath = "";
+            var boundRepos = _brainManager.GetBoundReposFromPrompt(job.Prompt);
+            if (boundRepos.Count > 0)
+            {
+                activeThread = boundRepos[0].Tag;
+                targetRepoPath = boundRepos[0].Path;
+            }
+            else if (activeThread != "General" && _brainManager.GetBoundRepos().TryGetValue(activeThread, out var repoPath) && Directory.Exists(repoPath))
+            {
+                targetRepoPath = repoPath;
+            }
+            else if (!string.IsNullOrWhiteSpace(job.WorkingDir) && Directory.Exists(job.WorkingDir))
+            {
+                targetRepoPath = job.WorkingDir;
+            }
+
+            var todoFolders = _brainManager.GetTodoScanFolders(activeThread, settings.ObsidianVaultPath);
+            string standardContext = ContextManager.BuildCompactContext(settings, job.Prompt, lastStatus, todoFolders, targetRepoPath);
+            string memoryContext = _brainManager.GetMemoryNetworkContext(job.Prompt, activeThread);
+            string skillsCatalog = _brainManager.BuildSkillsCatalogSummary();
+
+            var systemBuilder = new System.Text.StringBuilder();
+            systemBuilder.AppendLine("[Background Agent Mode] You are executing an asynchronous background job. Be thorough, factual, and concise.");
+            if (!string.IsNullOrWhiteSpace(memoryContext)) systemBuilder.AppendLine(memoryContext);
+            if (!string.IsNullOrWhiteSpace(standardContext)) systemBuilder.AppendLine(standardContext);
+            systemBuilder.AppendLine(activeThread != "General"
+                ? SlimeToolManager.GetToolInstructions(targetRepoPath)
+                : SlimeToolManager.GetMemoryToolInstructions());
+            if (!string.IsNullOrWhiteSpace(skillsCatalog)) systemBuilder.AppendLine(skillsCatalog);
+
+            var turns = new List<AiConversationTurn> { AiConversationTurn.User(job.Prompt) };
+            var tools = SlimeToolManager.GetNativeTools(activeThread, targetRepoPath);
+            if (settings.McpServers != null && settings.McpServers.Count > 0)
+            {
+                var mcpTools = await _mcpClient.GetToolsAsync(settings.McpServers, ct);
+                if (mcpTools.Count > 0) tools.AddRange(mcpTools);
+            }
+
+            var bgRunner = new SlimeAgentRunner();
+            var runResult = await bgRunner.RunAsync(new SlimeAgentRunRequest
+            {
+                OriginalPrompt = job.Prompt,
+                ActiveThread = activeThread,
+                SystemContext = systemBuilder.ToString(),
+                ConversationTurns = turns,
+                Tools = tools,
+                Provider = provider,
+                ApiKey = apiKey,
+                MaxRounds = 6,
+                ProcessTurnAsync = async (agentResp, isFirstTurn) =>
+                {
+                    await _toolDispatchLock.WaitAsync(ct);
+                    try
+                    {
+                        SlimeToolManager.CurrentObsidianVaultPath = settings.ObsidianVaultPath;
+                        SlimeToolManager.CurrentReposRootPath = settings.ReposRootPath;
+
+                        string turnClean = SlimeToolManager.ProcessAgentResponse(
+                            agentResp,
+                            activeThread,
+                            targetRepoPath,
+                            _brainManager,
+                            out string turnFollowUp,
+                            out var pendingChecks,
+                            out _);
+
+                        if (pendingChecks.Count > 0)
+                        {
+                            turnFollowUp = await SlimeToolManager.RunCheckRequestsAsync(pendingChecks, targetRepoPath, activeThread, turnFollowUp);
+                        }
+
+                        // Run all independent read-only query batches in parallel
+                        turnFollowUp = await ParallelToolExecutor.RunReadOnlyBatchesAsync(
+                            turnFollowUp,
+                            [
+                                _ => ExecutePendingCalendarQueriesAsync(""),
+                                _ => ExecutePendingGitHubQueriesAsync("", targetRepoPath),
+                                _ => ExecutePendingWebQueriesAsync(""),
+                                _ => ExecutePendingSlackQueriesAsync("")
+                            ],
+                            ct: ct);
+
+                        // Mutating / external actions run sequentially (still protected by Human-in-the-Loop)
+                        turnFollowUp = await ExecutePendingCalendarEventsAsync(turnFollowUp);
+                        turnFollowUp = await ExecutePendingGitHubPrCommentsAsync(turnFollowUp, targetRepoPath);
+                        turnFollowUp = await ExecutePendingSlackSendsAsync(turnFollowUp);
+                        turnFollowUp = await ExecutePendingShellCommandsAsync(turnFollowUp, targetRepoPath);
+                        turnFollowUp = await ExecuteMcpToolCallsAsync(agentResp, turnFollowUp);
+
+                        return new SlimeAgentTurnOutput
+                        {
+                            CleanResponse = turnClean,
+                            FollowUpPrompt = turnFollowUp
+                        };
+                    }
+                    finally
+                    {
+                        _toolDispatchLock.Release();
+                    }
+                }
+            }, ct);
+
+            _brainManager.SaveMessage(activeThread, "Slime", $"[Background: {job.Title}]\n{runResult.FinalResponse}");
+            return runResult.FinalResponse;
         }
 
         private void RunStatusCheck()
@@ -2336,45 +2516,60 @@ namespace SlimeHelper
                     },
                     ProcessTurnAsync = async (agentResp, isFirstTurn) =>
                     {
-                        string turnClean = SlimeToolManager.ProcessAgentResponse(
-                            agentResp,
-                            activeThread,
-                            targetRepoPath,
-                            _brainManager,
-                            out string turnFollowUp,
-                            out var pendingChecks,
-                            out _);
-
-                        if (isFirstTurn)
+                        await _toolDispatchLock.WaitAsync();
+                        try
                         {
-                            response = turnClean;
-                            _brainManager.SaveMessage(activeThread, "User", prompt);
+                            string turnClean = SlimeToolManager.ProcessAgentResponse(
+                                agentResp,
+                                activeThread,
+                                targetRepoPath,
+                                _brainManager,
+                                out string turnFollowUp,
+                                out var pendingChecks,
+                                out _);
+
+                            if (isFirstTurn)
+                            {
+                                response = turnClean;
+                                _brainManager.SaveMessage(activeThread, "User", prompt);
+                            }
+
+                            if (pendingChecks.Count > 0)
+                            {
+                                SpeechText.Text = turnClean;
+                                AiStatusChanged?.Invoke(turnClean);
+                                turnFollowUp = await SlimeToolManager.RunCheckRequestsAsync(pendingChecks, targetRepoPath, activeThread, turnFollowUp);
+                            }
+
+                            // Execute independent read-only query batches in parallel (Calendar, GitHub, Web, Slack)
+                            turnFollowUp = await ParallelToolExecutor.RunReadOnlyBatchesAsync(
+                                turnFollowUp,
+                                [
+                                    _ => ExecutePendingCalendarQueriesAsync(""),
+                                    _ => ExecutePendingGitHubQueriesAsync("", targetRepoPath),
+                                    _ => ExecutePendingWebQueriesAsync(""),
+                                    _ => ExecutePendingSlackQueriesAsync("")
+                                ]);
+
+                            // Execute mutating / approval-gated operations sequentially
+                            turnFollowUp = await ExecutePendingCalendarEventsAsync(turnFollowUp);
+                            turnFollowUp = await ExecutePendingGitHubPrCommentsAsync(turnFollowUp, targetRepoPath);
+                            turnFollowUp = await ExecutePendingSlackSendsAsync(turnFollowUp);
+                            turnFollowUp = await ExecutePendingShellCommandsAsync(turnFollowUp, targetRepoPath);
+                            turnFollowUp = await ExecuteMcpToolCallsAsync(agentResp, turnFollowUp);
+                            turnFollowUp = ExecutePendingScreenCaptures(turnFollowUp, out var capturedImages);
+
+                            return new SlimeAgentTurnOutput
+                            {
+                                CleanResponse = turnClean,
+                                FollowUpPrompt = turnFollowUp,
+                                CapturedImages = capturedImages
+                            };
                         }
-
-                        if (pendingChecks.Count > 0)
+                        finally
                         {
-                            SpeechText.Text = turnClean;
-                            AiStatusChanged?.Invoke(turnClean);
-                            turnFollowUp = await SlimeToolManager.RunCheckRequestsAsync(pendingChecks, targetRepoPath, activeThread, turnFollowUp);
+                            _toolDispatchLock.Release();
                         }
-
-                        turnFollowUp = await ExecutePendingCalendarEventsAsync(turnFollowUp);
-                        turnFollowUp = await ExecutePendingCalendarQueriesAsync(turnFollowUp);
-                        turnFollowUp = await ExecutePendingGitHubQueriesAsync(turnFollowUp, targetRepoPath);
-                        turnFollowUp = await ExecutePendingGitHubPrCommentsAsync(turnFollowUp, targetRepoPath);
-                        turnFollowUp = await ExecutePendingWebQueriesAsync(turnFollowUp);
-                        turnFollowUp = await ExecutePendingSlackQueriesAsync(turnFollowUp);
-                        turnFollowUp = await ExecutePendingSlackSendsAsync(turnFollowUp);
-                        turnFollowUp = await ExecutePendingShellCommandsAsync(turnFollowUp, targetRepoPath);
-                        turnFollowUp = await ExecuteMcpToolCallsAsync(agentResp, turnFollowUp);
-                        turnFollowUp = ExecutePendingScreenCaptures(turnFollowUp, out var capturedImages);
-
-                        return new SlimeAgentTurnOutput
-                        {
-                            CleanResponse = turnClean,
-                            FollowUpPrompt = turnFollowUp,
-                            CapturedImages = capturedImages
-                        };
                     }
                 });
 

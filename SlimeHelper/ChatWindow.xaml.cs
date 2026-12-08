@@ -277,6 +277,7 @@ namespace SlimeHelper
                     "• /mcp [list|add <name> <cmd> [args]|remove <name>] — Manage external MCP servers\n" +
                     "• /discord [status|on|off|token <token>|user <id>] — Configure the Discord mobile bridge\n" +
                     "• /tts [on|off|status] — Toggle Voice Text-to-Speech replies\n" +
+                    "• /bg [prompt|list|show <id>|cancel <id>] — Run & manage background agent jobs\n" +
                     "• /approval [on|off|status] — Toggle Human-in-the-Loop approval prompts\n" +
                     "• /compact — Roll older thread messages into a compact summary\n" +
                     "• /clear — Clear current chat screen\n" +
@@ -610,6 +611,88 @@ namespace SlimeHelper
                 }
 
                 AddSystemMessage("Usage: `/cron list`, `/cron add <schedule> | <prompt>`, or `/cron del <id>`.");
+                return;
+            }
+
+            if (lower == "/bg" || lower.StartsWith("/bg "))
+            {
+                string arg = cmd.Length > 3 ? cmd[3..].Trim() : "list";
+                string argLower = arg.ToLowerInvariant();
+
+                if (argLower == "list" || string.IsNullOrWhiteSpace(arg))
+                {
+                    var jobs = _mainWindow.BackgroundAgents.ListJobs();
+                    if (jobs.Count == 0)
+                    {
+                        AddSystemMessage("🧵 No background agent jobs yet. Start one with `/bg <prompt>` (e.g. `/bg summarize my open PRs and calendar`).");
+                    }
+                    else
+                    {
+                        var sb = new System.Text.StringBuilder($"🧵 Background Agent Jobs ({jobs.Count}):\n\n");
+                        foreach (var j in jobs.Take(12))
+                        {
+                            string icon = j.Status switch
+                            {
+                                BackgroundJobStatus.Queued => "⏳",
+                                BackgroundJobStatus.Running => "⚙️",
+                                BackgroundJobStatus.Completed => "✅",
+                                BackgroundJobStatus.Failed => "❌",
+                                BackgroundJobStatus.Cancelled => "🛑",
+                                _ => "•"
+                            };
+                            string dur = j.Duration.HasValue ? $" ({j.Duration.Value.TotalSeconds:F1}s)" : "";
+                            sb.AppendLine($"{icon} `{j.Id}` **{j.Title}** — {j.Status}{dur}");
+                        }
+                        sb.AppendLine("\nCommands: `/bg <prompt>`, `/bg show <id>`, `/bg cancel <id>`");
+                        AddSystemMessage(sb.ToString().TrimEnd());
+                    }
+                    return;
+                }
+
+                if (argLower.StartsWith("show "))
+                {
+                    string id = arg[5..].Trim();
+                    var job = _mainWindow.BackgroundAgents.GetJob(id);
+                    if (job == null)
+                    {
+                        AddSystemMessage($"⚠️ No background job found with ID `{id}`.");
+                        return;
+                    }
+                    string body = job.Status switch
+                    {
+                        BackgroundJobStatus.Completed => job.Result,
+                        BackgroundJobStatus.Failed => $"Error: {job.Error}",
+                        _ => $"Status: {job.Status}"
+                    };
+                    AddSystemMessage($"🧵 **{job.Title}** (`{job.Id}`, {job.Status}):\n\n{body}");
+                    return;
+                }
+
+                if (argLower.StartsWith("cancel "))
+                {
+                    string id = arg[7..].Trim();
+                    bool cancelled = _mainWindow.BackgroundAgents.Cancel(id);
+                    AddSystemMessage(cancelled
+                        ? $"🛑 Cancellation requested for `{id}`."
+                        : $"⚠️ Job `{id}` is not active or does not exist.");
+                    return;
+                }
+
+                string bgPrompt = arg;
+                string? workDir = null;
+                if (_brainManager.GetBoundRepos().TryGetValue(CurrentThread, out var boundDir) && Directory.Exists(boundDir))
+                {
+                    workDir = boundDir;
+                }
+
+                var started = _mainWindow.BackgroundAgents.Enqueue(
+                    title: bgPrompt.Length > 45 ? bgPrompt[..45] + "..." : bgPrompt,
+                    prompt: bgPrompt,
+                    threadId: CurrentThread,
+                    workingDir: workDir,
+                    source: "ChatWindowBg");
+
+                AddSystemMessage($"🧵 Started background job **`{started.Id}`**: *{started.Title}*\nYou can keep chatting — Slime will post the result here when finished. Use `/bg list` or `/bg cancel {started.Id}` to manage it.");
                 return;
             }
 
