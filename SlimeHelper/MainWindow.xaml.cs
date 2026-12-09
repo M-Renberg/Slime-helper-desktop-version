@@ -605,8 +605,8 @@ namespace SlimeHelper
             ShowSlimeReaction("IDLE", "");
             RunStatusCheck();
             RefreshPhase5MenuChecks();
-            GlobalWordWatcher.OnPushToTalkHotkey += OnGlobalPushToTalkHotkey;
             VoiceService.RecordingAutoStoppedBySilence += OnVoiceAutoStoppedBySilence;
+            SourceInitialized += OnMainWindowSourceInitialized;
 
             Closed += (s, e) => DisposeAllServices();
         }
@@ -617,8 +617,13 @@ namespace SlimeHelper
             if (_servicesDisposed) return;
             _servicesDisposed = true;
 
-            GlobalWordWatcher.OnPushToTalkHotkey -= OnGlobalPushToTalkHotkey;
             VoiceService.RecordingAutoStoppedBySilence -= OnVoiceAutoStoppedBySilence;
+            UnregisterPttHotkey();
+            if (_hotkeyHwndSource != null)
+            {
+                try { _hotkeyHwndSource.RemoveHook(WndProcHotkeyHook); } catch { }
+                _hotkeyHwndSource = null;
+            }
             _brainManager.MessagesEvicted -= OnBrainMessagesEvicted;
             _activityWatcher.OnActiveWindowSampled -= OnActiveWindowSampled;
             try { _compactionService.Dispose(); } catch { }
@@ -2419,9 +2424,61 @@ namespace SlimeHelper
                 3);
         }
 
-        private void OnGlobalPushToTalkHotkey()
+        private const int PttHotkeyId = 0x534C; // "SL"
+        private System.Windows.Interop.HwndSource? _hotkeyHwndSource;
+        private IntPtr _hotkeyHwnd = IntPtr.Zero;
+        private bool _pttHotkeyRegistered;
+        public string ActivePttHotkeyLabel { get; private set; } = GlobalHotkeyHelper.DefaultPttHotkey;
+
+        private void OnMainWindowSourceInitialized(object? sender, EventArgs e)
         {
-            Dispatcher.InvokeAsync(ToggleGlobalPushToTalk);
+            var helper = new System.Windows.Interop.WindowInteropHelper(this);
+            _hotkeyHwnd = helper.Handle;
+            _hotkeyHwndSource = System.Windows.Interop.HwndSource.FromHwnd(_hotkeyHwnd);
+            _hotkeyHwndSource?.AddHook(WndProcHotkeyHook);
+
+            var s = LoadFullSettings();
+            RegisterPttHotkey(s.VoicePttHotkey);
+        }
+
+        public bool RegisterPttHotkey(string? hotkeySpec)
+        {
+            UnregisterPttHotkey();
+            if (_hotkeyHwnd == IntPtr.Zero) return false;
+
+            string spec = string.IsNullOrWhiteSpace(hotkeySpec) ? GlobalHotkeyHelper.DefaultPttHotkey : hotkeySpec.Trim();
+            if (!GlobalHotkeyHelper.TryParse(spec, out uint mods, out uint vk))
+            {
+                spec = GlobalHotkeyHelper.DefaultPttHotkey;
+                GlobalHotkeyHelper.TryParse(spec, out mods, out vk);
+            }
+
+            _pttHotkeyRegistered = GlobalHotkeyHelper.RegisterHotKey(
+                _hotkeyHwnd,
+                PttHotkeyId,
+                mods | GlobalHotkeyHelper.MOD_NOREPEAT,
+                vk);
+            ActivePttHotkeyLabel = spec;
+            return _pttHotkeyRegistered;
+        }
+
+        private void UnregisterPttHotkey()
+        {
+            if (_pttHotkeyRegistered && _hotkeyHwnd != IntPtr.Zero)
+            {
+                try { GlobalHotkeyHelper.UnregisterHotKey(_hotkeyHwnd, PttHotkeyId); } catch { }
+                _pttHotkeyRegistered = false;
+            }
+        }
+
+        private IntPtr WndProcHotkeyHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == GlobalHotkeyHelper.WM_HOTKEY && wParam.ToInt32() == PttHotkeyId)
+            {
+                handled = true;
+                Dispatcher.InvokeAsync(ToggleGlobalPushToTalk);
+            }
+            return IntPtr.Zero;
         }
 
         private void OnVoiceAutoStoppedBySilence()
@@ -2457,7 +2514,9 @@ namespace SlimeHelper
                 }
 
                 PlaySounds("Poke.wav");
-                string stopHint = settings.VoiceVadAutoStopEnabled ? "pause speaking or press Ctrl+Alt+V" : "press Ctrl+Alt+V again";
+                _chatWindow?.SetPushToTalkRecordingUi();
+                string hk = string.IsNullOrWhiteSpace(ActivePttHotkeyLabel) ? GlobalHotkeyHelper.DefaultPttHotkey : ActivePttHotkeyLabel;
+                string stopHint = settings.VoiceVadAutoStopEnabled ? $"pause speaking or press {hk}" : $"press {hk} again";
                 ShowTempMessage($"🎙️ Listening... {stopHint} to send!", "THINKING", 15);
                 _chatWindow?.AddSystemMessage($"🎙️ Listening... {stopHint} to send.");
             }

@@ -87,6 +87,7 @@ namespace SlimeHelper
             EdgePitchBox.Text = string.IsNullOrWhiteSpace(s.EdgeTtsPitch) ? "+0Hz" : s.EdgeTtsPitch;
 
             VadAutoStopCheck.IsChecked = s.VoiceVadAutoStopEnabled;
+            PttHotkeyCombo.Text = string.IsNullOrWhiteSpace(s.VoicePttHotkey) ? GlobalHotkeyHelper.DefaultPttHotkey : s.VoicePttHotkey;
             SelectComboByTag(SttProviderCombo, string.IsNullOrWhiteSpace(s.VoiceSttProvider) ? "Auto" : s.VoiceSttProvider);
             GroqKeyBox.Text = s.GroqApiKey ?? "";
             WhisperCliPathBox.Text = s.WhisperCliPath ?? "";
@@ -324,6 +325,7 @@ namespace SlimeHelper
             s.EdgeTtsPitch = string.IsNullOrWhiteSpace(EdgePitchBox.Text) ? "+0Hz" : EdgePitchBox.Text.Trim();
 
             s.VoiceVadAutoStopEnabled = VadAutoStopCheck.IsChecked == true;
+            s.VoicePttHotkey = string.IsNullOrWhiteSpace(PttHotkeyCombo.Text) ? GlobalHotkeyHelper.DefaultPttHotkey : PttHotkeyCombo.Text.Trim();
             s.VoiceSttProvider = (SttProviderCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Auto";
             s.GroqApiKey = GroqKeyBox.Text.Trim();
             s.WhisperCliPath = WhisperCliPathBox.Text.Trim();
@@ -390,6 +392,15 @@ namespace SlimeHelper
                 _mainWindow.VoiceService.StopSpeaking();
             }
 
+            if (!_mainWindow.RegisterPttHotkey(s.VoicePttHotkey))
+            {
+                MessageBox.Show(
+                    this,
+                    $"Could not register global Push-to-Talk hotkey '{s.VoicePttHotkey}'. Another app may already be using it — try 'Win+Shift+Z' or 'Ctrl+Shift+Alt+V'.",
+                    "Push-to-Talk Hotkey",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
             _mainWindow.StartDiscordBridgeIfConfigured();
             _mainWindow.RefreshPhase5MenuChecks();
 

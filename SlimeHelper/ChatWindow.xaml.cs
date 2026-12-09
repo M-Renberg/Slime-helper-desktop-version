@@ -305,7 +305,7 @@ namespace SlimeHelper
                     "• /gh log <run_id> — View failure logs for a workflow run\n" +
                     "• /gh fix — Diagnose the latest failed CI workflow run and propose a fix\n" +
                     "• /pr <title> [branch] — Create a GitHub Pull Request to main\n\n" +
-                    "✨ Tip: Press Ctrl+V to paste a screenshot, click 🎙️ or press Ctrl+Alt+V globally for Push-to-Talk!");
+                    $"✨ Tip: Press Ctrl+V to paste a screenshot, click 🎙️ or press {_mainWindow.ActivePttHotkeyLabel} globally for Push-to-Talk!");
                 return;
             }
 
@@ -2384,6 +2384,16 @@ namespace SlimeHelper
             bool expanding = ExtraChipsPanel.Visibility != Visibility.Visible;
             ExtraChipsPanel.Visibility = expanding ? Visibility.Visible : Visibility.Collapsed;
             ToggleMoreChipsButton.Content = expanding ? "▴ Less" : "⋯ More";
+        }
+
+        public void SetPushToTalkRecordingUi()
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!IsLoaded) return;
+                PushToTalkButton.Content = "⏹️";
+                PushToTalkButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#B91C1C"));
+            });
         }
 
         public void ResetPushToTalkButtonUi()

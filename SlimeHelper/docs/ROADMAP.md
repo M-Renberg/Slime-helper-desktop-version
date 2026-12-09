@@ -22,6 +22,7 @@ Allt som redan är byggt och levererat (Fas 1–10, **14 av 20 punkter**) finns 
 | **P3** | **#4** | Valfritt Live2D / VRM-stöd via transparent click-through WebView2 | Avatar | Medel / Hög | #3 | Fas 11 |
 | **P3** | **#6** | Global Quick Command Bar (`Alt+Space`) i Raycast/Spotlight-stil | UX & Fart | Hög / Medel | Inga | Fas 11 |
 | **P3** | **#7** | "Context-on-Cursor": läs markerad text & aktivt fönster automatiskt | UX & Fart | Hög / Låg | #6 | Fas 11 |
+| **P2** | **#21** | WSL-integration (`\\wsl.localhost\` + `wsl.exe`) för filer, repos, Git & terminal i Linux | Utveckling / WSL | Hög / Medel | Inga | Fas 12 |
 
 ---
 
@@ -82,7 +83,29 @@ Allt som redan är byggt och levererat (Fas 1–10, **14 av 20 punkter**) finns 
 
 ---
 
+## Fas 12 – WSL-integration (Linux-filer, Repos & Terminal)
+
+### #21 Full WSL-integration (`\\wsl.localhost\` + `wsl.exe`) `[P2]`
+- **Nuläge / Problem:** Slimes fil-, repo- och terminalkommandon (`find_on_pc`, `read_file`, `edit_file`, `git_*`, `run_command`, `CodeWatcherService`) letar bara på Windows-sidan och kommer inte åt projekt som ligger inne i WSL (t.ex. `brandaboutme`).
+- **Rekommenderad teknisk lösning (.NET 10 / WPF – 0 nya NuGet-paket):**
+  - **Auto-upptäckt av WSL-distros (`WslBridgeService.cs`):** Kör `wsl.exe -l -q` för att hitta installerade distros (t.ex. `Ubuntu`) och konvertera sömlöst mellan Linux-sökvägar (`/home/<user>/...`) och Windows UNC-sökvägar (`\\wsl.localhost\<distro>\home\<user>\...`).
+  - **Filsökning & kodverktyg:** Utöka `find_on_pc`, `read_file`, `edit_file`, `write_file`, `search_files` och `ReposRootPath` / extra `WslReposRootPath` i `SlimeSettings` + `SettingsWindow` så Slime kan söka och redigera filer direkt i `\\wsl.localhost\<distro>\...` (med samma `SensitiveFilePatterns`- och `NoWriteDirNames`-skydd).
+  - **Git & Terminal inne i WSL:** När mål-repot eller arbetskatalogen ligger under `\\wsl.localhost\<distro>\...`, kör `git`-kommandon och `run_command` via `wsl.exe -d <distro> --cd <linuxPath> -- ...` (snabbare än Windows `git.exe` över 9P-bryggan och bevarar Linux-radbrytningar/rättigheter), med exakt samma Human-in-the-Loop-godkännande och `IsForbiddenShellCommand`-spärrar.
+- **Varför detta är bäst:** Låser upp hela ditt Linux/WSL-arbetsflöde (som `brandaboutme`) direkt från Slime på Windows utan extra synk eller speglade mappar.
+
+---
+
 ## Parkerade idéer (Backlog)
+
+### TTS-inställningar & röstmotor-diagnostik
+- **Status:** Parkerad tills vidare (Kitten TTS 2 Tiny `Serena` fungerar nu direkt när den väljs i Settings).
+- **Förbättringar att ta senare:**
+  - Visa tydligt i `SettingsWindow` vilken TTS-motor som faktiskt spelades vid **🔊 Test Voice** (samt ev. felorsak i klartext om en motor faller tillbaka i `Auto`-läge).
+  - Bättre `Auto`-prioritering / nollställning av `_unavailableUntil`-cooldown när användaren ändrar inställningar eller sparar i `SettingsWindow` (så ett tillfälligt fel inte låser bort Kitten TTS i 5 minuter).
+
+### Push-to-Talk via musens sidoknappar (`Mouse 4` / `Mouse 5`)
+- **Status:** Parkerad tills vidare (`Win+Alt+V` via Win32 `RegisterHotKey` täcker tangentbordsbehovet konfliktfri idag).
+- **Plan vid behov:** Lättviktig opt-in `WH_MOUSE_LL` (eller Raw Input `WM_INPUT`) lyssnare för `XBUTTON1` (`Mouse 4`) / `XBUTTON2` (`Mouse 5`) så man kan koda och prata helt utan tangentbordsgenväg.
 
 ### Telegram-brygga (Long Polling + fjärrgodkännande)
 - **Status:** Parkerad tills vidare (Discord-bryggan + fjärrgodkännande täcker mobilbehovet idag).
