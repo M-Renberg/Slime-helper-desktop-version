@@ -28,6 +28,7 @@ namespace SlimeHelper
         public string LastExternalProcessName { get; private set; } = "";
 
         public event Action<string, string>? OnReaction;
+        public event Action<string, string, string>? OnActiveWindowSampled;
 
         /// <summary>
         /// Configured repository path or root repositories directory used by CheckGitStatus.
@@ -220,7 +221,7 @@ namespace SlimeHelper
                     catch { }
                 }
 
-                // Track the most recent active external window (excluding SlimeHelper itself) for 1-click Window Snap
+                // Track the most recent active external window (excluding SlimeHelper itself) for 1-click Window Snap & Timeline (#11)
                 if (!string.IsNullOrWhiteSpace(processName) &&
                     !processName.Equals("SlimeHelper", StringComparison.OrdinalIgnoreCase) &&
                     !string.IsNullOrWhiteSpace(windowTitle))
@@ -228,6 +229,9 @@ namespace SlimeHelper
                     LastExternalWindowHandle = hwnd;
                     LastExternalWindowTitle = windowTitle;
                     LastExternalProcessName = processName;
+
+                    string sampleCategory = SlimeResponses.ClassifyActiveWindow(processName, windowTitle) ?? "GENERAL";
+                    OnActiveWindowSampled?.Invoke(processName, windowTitle, sampleCategory);
                 }
 
                 string? category = SlimeResponses.ClassifyActiveWindow(processName, windowTitle);

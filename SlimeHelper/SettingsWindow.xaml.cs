@@ -92,6 +92,9 @@ namespace SlimeHelper
             WhisperModelPathBox.Text = s.WhisperModelPath ?? "";
 
             ApprovalGateCheck.IsChecked = s.RequireApprovalForSensitiveActions;
+            TimelineEnabledCheck.IsChecked = s.ActivityTimelineEnabled;
+            TimelineOcrCheck.IsChecked = s.ActivityTimelineOcrEnabled;
+            TimelineExcludedBox.Text = s.ActivityTimelineExcludedPatterns ?? "";
             RoamingCheck.IsChecked = s.AllowDesktopRoaming;
             AutoStartCheck.IsChecked = s.AutoStartWithWindows;
 
@@ -363,6 +366,9 @@ namespace SlimeHelper
             s.DiscordAllowedUserId = DiscordUserIdBox.Text.Trim();
 
             ApplyVoiceControlsToSettings(s);
+            s.ActivityTimelineEnabled = TimelineEnabledCheck.IsChecked == true;
+            s.ActivityTimelineOcrEnabled = TimelineOcrCheck.IsChecked == true;
+            s.ActivityTimelineExcludedPatterns = TimelineExcludedBox.Text.Trim();
             s.RequireApprovalForSensitiveActions = ApprovalGateCheck.IsChecked == true;
             s.AllowDesktopRoaming = RoamingCheck.IsChecked == true;
             s.AutoStartWithWindows = AutoStartCheck.IsChecked == true;

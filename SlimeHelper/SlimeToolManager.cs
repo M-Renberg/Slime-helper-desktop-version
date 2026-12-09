@@ -1325,6 +1325,26 @@ namespace SlimeHelper
                 },
                 RegexOptions.IgnoreCase);
 
+            // Local Activity Timeline & OCR Query Tool (#11): QUERY_TIMELINE
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[QUERY_TIMELINE:\s*([^\]]*)\]",
+                m =>
+                {
+                    if (CurrentTimelineService == null)
+                    {
+                        localFollowUp += "\n[ACTIVITY TIMELINE]\nActivity timeline service is not initialized.\n";
+                        return "\n*(Activity timeline is unavailable.)*\n";
+                    }
+                    var parts = m.Groups[1].Value.Split('|', 3);
+                    string fromSpec = parts.Length > 0 ? parts[0].Trim() : "today";
+                    string toSpec = parts.Length > 1 ? parts[1].Trim() : "";
+                    string q = parts.Length > 2 ? parts[2].Trim() : "";
+                    localFollowUp += "\n" + CurrentTimelineService.BuildFormattedReport(fromSpec, toSpec, q) + "\n";
+                    return "\n*(I'm checking your local activity timeline... 🕒)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
             // On-Demand Screen Capture Tool: CAPTURE_SCREEN
             cleanResponse = Regex.Replace(
                 cleanResponse,

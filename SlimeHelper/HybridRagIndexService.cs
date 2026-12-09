@@ -28,18 +28,17 @@ namespace SlimeHelper
         string ActiveModel);
 
     /// <summary>
-    /// Zero-dependency local Hybrid RAG index combining BM25 lexical ranking and SIMD-accelerated
-    /// float32 dense vector cosine similarity merged via Reciprocal Rank Fusion (RRF),
-    /// with incremental SHA-256 indexing of SlimeMemory and Obsidian vaults.
+    /// Zero-dependency local Hybrid RAG index backed by Windows' built-in SQLite (winsqlite3.dll):
+    /// combines SQLite FTS5 BM25 lexical search and SIMD-accelerated float32 BLOB vector cosine
+    /// similarity merged via Reciprocal Rank Fusion (RRF), with incremental SHA-256 indexing
+    /// of SlimeMemory and Obsidian vaults.
     /// </summary>
     public sealed class HybridRagIndexService : IDisposable
     {
         private const double RrfK = 60.0;
-        private const double Bm25K1 = 1.5;
-        private const double Bm25B = 0.75;
         private const int MaxChunkChars = 1200;
 
-        private sealed class StoredChunk
+        private sealed class LegacyStoredChunk
         {
             public string SourceType { get; set; } = "";
             public string SourceId { get; set; } = "";
@@ -52,24 +51,96 @@ namespace SlimeHelper
             public string UpdatedAt { get; set; } = "";
         }
 
-        private readonly string _indexPath;
-        private readonly object _storeLock = new();
+        private readonly SlimeDatabase _db;
+        private readonly bool _ownsDb;
         private readonly LocalHashedEmbeddingProvider _fallbackEmbedder = new();
-        private Dictionary<string, StoredChunk>? _cache;
 
-        public string DatabasePath => _indexPath;
+        public string DatabasePath => _db.DatabasePath;
+
+        public HybridRagIndexService(SlimeDatabase sharedDb)
+        {
+            _db = sharedDb ?? throw new ArgumentNullException(nameof(sharedDb));
+            _ownsDb = false;
+            EnsureSchema();
+            MigrateLegacyJsonIfPresent();
+        }
 
         public HybridRagIndexService(string? indexPathOverride = null)
         {
-            if (!string.IsNullOrWhiteSpace(indexPathOverride))
+            _db = new SlimeDatabase(indexPathOverride);
+            _ownsDb = true;
+            EnsureSchema();
+            if (string.IsNullOrWhiteSpace(indexPathOverride))
             {
-                _indexPath = indexPathOverride;
+                MigrateLegacyJsonIfPresent();
             }
-            else
+        }
+
+        private void EnsureSchema()
+        {
+            _db.ExecuteScript(@"
+                CREATE TABLE IF NOT EXISTS rag_chunks (
+                    source_id TEXT PRIMARY KEY,
+                    source_type TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    tags TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    embedding_model TEXT NOT NULL,
+                    embedding BLOB NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_rag_chunks_source_type ON rag_chunks(source_type);
+            ");
+
+            if (_db.SupportsFts5)
             {
-                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                _indexPath = Path.Combine(localAppData, "SlimeHelper", "SlimeBrain", "slime_rag_index.json");
+                _db.ExecuteScript(@"
+                    CREATE VIRTUAL TABLE IF NOT EXISTS rag_chunks_fts USING fts5(
+                        source_id UNINDEXED,
+                        source_type UNINDEXED,
+                        title,
+                        tags,
+                        content,
+                        tokenize='unicode61'
+                    );
+                ");
             }
+        }
+
+        private void MigrateLegacyJsonIfPresent()
+        {
+            try
+            {
+                string? dir = Path.GetDirectoryName(_db.DatabasePath);
+                if (string.IsNullOrEmpty(dir)) return;
+
+                string legacyPath = Path.Combine(dir, "slime_rag_index.json");
+                if (!File.Exists(legacyPath)) return;
+
+                long existingCount = _db.ExecuteScalarInt64("SELECT COUNT(*) FROM rag_chunks;");
+                if (existingCount == 0)
+                {
+                    var items = JsonSerializer.Deserialize<List<LegacyStoredChunk>>(File.ReadAllText(legacyPath));
+                    if (items != null && items.Count > 0)
+                    {
+                        _db.RunInTransaction(db =>
+                        {
+                            foreach (var u in items)
+                            {
+                                if (string.IsNullOrWhiteSpace(u.SourceId)) continue;
+                                UpsertChunkInTransaction(
+                                    db, u.SourceId, u.SourceType, u.Title, u.Content,
+                                    u.Tags, u.ContentHash, u.EmbeddingModel, u.Embedding, u.UpdatedAt);
+                            }
+                        });
+                    }
+                }
+
+                // Remove obsolete JSON index after successful migration
+                File.Delete(legacyPath);
+            }
+            catch { }
         }
 
         public async Task<int> IndexMemoryNodesAsync(
@@ -144,19 +215,15 @@ namespace SlimeHelper
             CancellationToken ct)
         {
             var activeEmbedder = embedder ?? _fallbackEmbedder;
-            Dictionary<string, (string Hash, string Model)> existing;
 
-            lock (_storeLock)
-            {
-                var store = LoadStoreLocked();
-                existing = store.Values
-                    .Where(c => string.Equals(c.SourceType, sourceType, StringComparison.OrdinalIgnoreCase))
-                    .ToDictionary(c => c.SourceId, c => (c.ContentHash, c.EmbeddingModel), StringComparer.Ordinal);
-            }
+            var existingRows = _db.Query(
+                "SELECT source_id, content_hash, embedding_model FROM rag_chunks WHERE source_type = ?;",
+                r => (Id: r.GetString(0), Hash: r.GetString(1), Model: r.GetString(2)),
+                sourceType);
 
+            var existing = existingRows.ToDictionary(x => x.Id, x => (x.Hash, x.Model), StringComparer.Ordinal);
             var liveIds = new HashSet<string>(items.Select(i => i.SourceId), StringComparer.Ordinal);
-            var toUpsert = new List<StoredChunk>();
-            string nowIso = DateTime.UtcNow.ToString("O");
+            var toUpsert = new List<(string SourceId, string Title, string Content, string Tags, string Hash, string Model, float[] Vec)>();
 
             foreach (var item in items)
             {
@@ -179,32 +246,72 @@ namespace SlimeHelper
                     usedModel = _fallbackEmbedder.ModelName;
                 }
 
-                toUpsert.Add(new StoredChunk
-                {
-                    SourceType = sourceType,
-                    SourceId = item.SourceId,
-                    Title = item.Title,
-                    Content = item.Content,
-                    Tags = item.Tags,
-                    ContentHash = hash,
-                    EmbeddingModel = usedModel,
-                    Embedding = vec,
-                    UpdatedAt = nowIso
-                });
+                toUpsert.Add((item.SourceId, item.Title, item.Content, item.Tags, hash, usedModel, vec));
             }
 
             var staleIds = existing.Keys.Where(k => !liveIds.Contains(k)).ToList();
             if (toUpsert.Count == 0 && staleIds.Count == 0) return 0;
 
-            lock (_storeLock)
+            string nowIso = DateTime.UtcNow.ToString("O");
+            _db.RunInTransaction(db =>
             {
-                var store = LoadStoreLocked();
-                foreach (string staleId in staleIds) store.Remove(staleId);
-                foreach (var u in toUpsert) store[u.SourceId] = u;
-                SaveStoreLocked(store);
-            }
+                foreach (string staleId in staleIds)
+                {
+                    db.ExecuteNonQuery("DELETE FROM rag_chunks WHERE source_id = ?;", staleId);
+                    if (db.SupportsFts5)
+                    {
+                        db.ExecuteNonQuery("DELETE FROM rag_chunks_fts WHERE source_id = ?;", staleId);
+                    }
+                }
+
+                foreach (var u in toUpsert)
+                {
+                    UpsertChunkInTransaction(
+                        db, u.SourceId, sourceType, u.Title, u.Content,
+                        u.Tags, u.Hash, u.Model, u.Vec, nowIso);
+                }
+            });
 
             return toUpsert.Count;
+        }
+
+        private static void UpsertChunkInTransaction(
+            SlimeDatabase db,
+            string sourceId,
+            string sourceType,
+            string title,
+            string content,
+            string tags,
+            string contentHash,
+            string embeddingModel,
+            float[] embedding,
+            string updatedAt)
+        {
+            db.ExecuteNonQuery(
+                @"INSERT OR REPLACE INTO rag_chunks
+                  (source_id, source_type, title, content, tags, content_hash, embedding_model, embedding, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);",
+                sourceId,
+                sourceType,
+                title,
+                content,
+                tags,
+                contentHash,
+                embeddingModel,
+                SlimeDatabase.FloatsToBlob(embedding),
+                updatedAt);
+
+            if (db.SupportsFts5)
+            {
+                db.ExecuteNonQuery("DELETE FROM rag_chunks_fts WHERE source_id = ?;", sourceId);
+                db.ExecuteNonQuery(
+                    "INSERT INTO rag_chunks_fts (source_id, source_type, title, tags, content) VALUES (?, ?, ?, ?, ?);",
+                    sourceId,
+                    sourceType,
+                    title,
+                    tags,
+                    content);
+            }
         }
 
         public async Task<List<RagSearchHit>> SearchAsync(
@@ -216,18 +323,18 @@ namespace SlimeHelper
         {
             if (string.IsNullOrWhiteSpace(query) || limit <= 0) return [];
 
-            List<StoredChunk> candidates;
-            lock (_storeLock)
-            {
-                var store = LoadStoreLocked();
-                candidates = string.IsNullOrWhiteSpace(sourceTypeFilter)
-                    ? store.Values.ToList()
-                    : store.Values.Where(c => string.Equals(c.SourceType, sourceTypeFilter, StringComparison.OrdinalIgnoreCase)).ToList();
-            }
-
             // Short-circuit before any remote embedding HTTP call when the index is empty
-            if (candidates.Count == 0) return [];
+            long totalCount = string.IsNullOrWhiteSpace(sourceTypeFilter)
+                ? _db.ExecuteScalarInt64("SELECT COUNT(*) FROM rag_chunks;")
+                : _db.ExecuteScalarInt64("SELECT COUNT(*) FROM rag_chunks WHERE source_type = ?;", sourceTypeFilter);
+            if (totalCount == 0) return [];
 
+            int candidatePool = Math.Max(limit * 4, 20);
+
+            // 1. Lexical BM25 ranking via SQLite FTS5
+            var lexicalRanks = QueryFts5Ranks(query, sourceTypeFilter, candidatePool);
+
+            // 2. Semantic SIMD cosine similarity ranking over binary BLOB vectors
             var activeEmbedder = embedder ?? _fallbackEmbedder;
             float[]? queryVec = await activeEmbedder.EmbedAsync(query, ct);
             string queryModel = activeEmbedder.ModelName;
@@ -237,89 +344,132 @@ namespace SlimeHelper
                 queryModel = _fallbackEmbedder.ModelName;
             }
 
-            // 1. Lexical BM25 ranking
-            var queryTokens = Tokenize(query);
-            var lexicalRanks = ComputeBm25Ranks(candidates, queryTokens, Math.Max(limit * 4, 20));
+            var vectorRows = string.IsNullOrWhiteSpace(sourceTypeFilter)
+                ? _db.Query(
+                    "SELECT source_id, embedding_model, embedding FROM rag_chunks;",
+                    r => (SourceId: r.GetString(0), Model: r.GetString(1), Blob: r.GetBlob(2)))
+                : _db.Query(
+                    "SELECT source_id, embedding_model, embedding FROM rag_chunks WHERE source_type = ?;",
+                    r => (SourceId: r.GetString(0), Model: r.GetString(1), Blob: r.GetBlob(2)),
+                    sourceTypeFilter);
 
-            // 2. Semantic SIMD cosine similarity ranking
             var semanticScores = new List<(string SourceId, float Sim)>();
             float[]? fallbackQueryVec = null;
 
-            foreach (var doc in candidates)
+            foreach (var row in vectorRows)
             {
-                if (doc.Embedding == null || doc.Embedding.Length == 0) continue;
+                if (row.Blob.Length < sizeof(float)) continue;
+                float[] docVec = SlimeDatabase.BlobToFloats(row.Blob);
 
                 float[]? activeQ = null;
                 if (queryVec != null &&
-                    string.Equals(doc.EmbeddingModel, queryModel, StringComparison.Ordinal) &&
-                    doc.Embedding.Length == queryVec.Length)
+                    string.Equals(row.Model, queryModel, StringComparison.Ordinal) &&
+                    docVec.Length == queryVec.Length)
                 {
                     activeQ = queryVec;
                 }
-                else if (string.Equals(doc.EmbeddingModel, _fallbackEmbedder.ModelName, StringComparison.Ordinal))
+                else if (string.Equals(row.Model, _fallbackEmbedder.ModelName, StringComparison.Ordinal))
                 {
                     fallbackQueryVec ??= LocalHashedEmbeddingProvider.ComputeVector(query);
-                    if (doc.Embedding.Length == fallbackQueryVec.Length) activeQ = fallbackQueryVec;
+                    if (docVec.Length == fallbackQueryVec.Length) activeQ = fallbackQueryVec;
                 }
 
                 if (activeQ == null) continue;
 
-                float sim = CosineSimilarity(activeQ, doc.Embedding);
+                float sim = CosineSimilarity(activeQ, docVec);
                 if (float.IsNaN(sim) || sim < 0.12f) continue;
 
-                semanticScores.Add((doc.SourceId, sim));
+                semanticScores.Add((row.SourceId, sim));
             }
 
             var semanticRanks = semanticScores
                 .OrderByDescending(x => x.Sim)
-                .Take(Math.Max(limit * 4, 20))
+                .Take(candidatePool)
                 .Select((x, idx) => (x.SourceId, Rank: idx + 1))
                 .ToDictionary(x => x.SourceId, x => x.Rank, StringComparer.Ordinal);
 
             // 3. Reciprocal Rank Fusion (RRF)
-            var byId = candidates.ToDictionary(c => c.SourceId, StringComparer.Ordinal);
-            var allIds = lexicalRanks.Keys.Union(semanticRanks.Keys, StringComparer.Ordinal);
-            var fused = new List<RagSearchHit>();
+            var allIds = lexicalRanks.Keys.Union(semanticRanks.Keys, StringComparer.Ordinal).ToList();
+            if (allIds.Count == 0) return [];
 
-            foreach (string id in allIds)
+            var topScoredIds = allIds
+                .Select(id =>
+                {
+                    bool hasLex = lexicalRanks.TryGetValue(id, out int lexRank);
+                    bool hasSem = semanticRanks.TryGetValue(id, out int semRank);
+                    double score = (hasLex ? 1.0 / (RrfK + lexRank) : 0.0)
+                                 + (hasSem ? 1.0 / (RrfK + semRank) : 0.0);
+                    return (Id: id, Score: score, HasLex: hasLex, HasSem: hasSem);
+                })
+                .OrderByDescending(x => x.Score)
+                .Take(limit)
+                .ToList();
+
+            var fused = new List<RagSearchHit>(topScoredIds.Count);
+            foreach (var item in topScoredIds)
             {
-                bool hasLex = lexicalRanks.TryGetValue(id, out int lexRank);
-                bool hasSem = semanticRanks.TryGetValue(id, out int semRank);
-                double score = (hasLex ? 1.0 / (RrfK + lexRank) : 0.0)
-                             + (hasSem ? 1.0 / (RrfK + semRank) : 0.0);
+                var rows = _db.Query(
+                    "SELECT source_type, title, content FROM rag_chunks WHERE source_id = ? LIMIT 1;",
+                    r => (SourceType: r.GetString(0), Title: r.GetString(1), Content: r.GetString(2)),
+                    item.Id);
 
-                if (!byId.TryGetValue(id, out var doc)) continue;
+                if (rows.Count == 0) continue;
+                var doc = rows[0];
                 string snippet = doc.Content.Length > 360 ? doc.Content[..357].TrimEnd() + "..." : doc.Content;
 
                 fused.Add(new RagSearchHit(
                     doc.SourceType,
-                    doc.SourceId,
+                    item.Id,
                     doc.Title,
                     snippet,
-                    Math.Round(score, 6),
-                    hasLex,
-                    hasSem));
+                    Math.Round(item.Score, 6),
+                    item.HasLex,
+                    item.HasSem));
             }
 
-            return fused
-                .OrderByDescending(h => h.Score)
-                .Take(limit)
-                .ToList();
+            return fused;
+        }
+
+        private Dictionary<string, int> QueryFts5Ranks(string query, string? sourceTypeFilter, int maxHits)
+        {
+            var ranks = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (!_db.SupportsFts5) return ranks;
+
+            string ftsQuery = SlimeDatabase.BuildSafeFts5Query(query);
+            if (string.IsNullOrWhiteSpace(ftsQuery)) return ranks;
+
+            try
+            {
+                List<string> ids = string.IsNullOrWhiteSpace(sourceTypeFilter)
+                    ? _db.Query(
+                        "SELECT source_id FROM rag_chunks_fts WHERE rag_chunks_fts MATCH ? ORDER BY bm25(rag_chunks_fts) LIMIT ?;",
+                        r => r.GetString(0),
+                        ftsQuery,
+                        maxHits)
+                    : _db.Query(
+                        "SELECT source_id FROM rag_chunks_fts WHERE rag_chunks_fts MATCH ? AND source_type = ? ORDER BY bm25(rag_chunks_fts) LIMIT ?;",
+                        r => r.GetString(0),
+                        ftsQuery,
+                        sourceTypeFilter,
+                        maxHits);
+
+                for (int i = 0; i < ids.Count; i++)
+                {
+                    ranks[ids[i]] = i + 1;
+                }
+            }
+            catch { }
+
+            return ranks;
         }
 
         public RagIndexStats GetStats()
         {
-            lock (_storeLock)
-            {
-                var store = LoadStoreLocked();
-                int total = store.Count;
-                int mem = store.Values.Count(c => string.Equals(c.SourceType, "memory", StringComparison.OrdinalIgnoreCase));
-                int obs = store.Values.Count(c => string.Equals(c.SourceType, "obsidian", StringComparison.OrdinalIgnoreCase));
-                string model = store.Values
-                    .Select(c => c.EmbeddingModel)
-                    .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m)) ?? "";
-                return new RagIndexStats(total, mem, obs, model);
-            }
+            int total = (int)_db.ExecuteScalarInt64("SELECT COUNT(*) FROM rag_chunks;");
+            int mem = (int)_db.ExecuteScalarInt64("SELECT COUNT(*) FROM rag_chunks WHERE source_type = 'memory';");
+            int obs = (int)_db.ExecuteScalarInt64("SELECT COUNT(*) FROM rag_chunks WHERE source_type = 'obsidian';");
+            string model = _db.ExecuteScalarString("SELECT embedding_model FROM rag_chunks WHERE embedding_model != '' LIMIT 1;") ?? "";
+            return new RagIndexStats(total, mem, obs, model);
         }
 
         public static List<(string SectionTitle, string ChunkText)> ChunkMarkdown(string fileTitle, string markdown)
@@ -364,116 +514,6 @@ namespace SlimeHelper
 
             Flush();
             return results;
-        }
-
-        private static Dictionary<string, int> ComputeBm25Ranks(List<StoredChunk> docs, List<string> queryTokens, int maxHits)
-        {
-            var ranks = new Dictionary<string, int>(StringComparer.Ordinal);
-            if (queryTokens.Count == 0 || docs.Count == 0) return ranks;
-
-            var docTokens = new List<Dictionary<string, int>>(docs.Count);
-            var docLengths = new int[docs.Count];
-            var df = new Dictionary<string, int>(StringComparer.Ordinal);
-            long totalLen = 0;
-
-            for (int i = 0; i < docs.Count; i++)
-            {
-                var tokens = Tokenize($"{docs[i].Title} {docs[i].Tags} {docs[i].Content}");
-                docLengths[i] = tokens.Count;
-                totalLen += tokens.Count;
-
-                var tf = new Dictionary<string, int>(StringComparer.Ordinal);
-                foreach (string t in tokens)
-                {
-                    tf[t] = tf.TryGetValue(t, out int c) ? c + 1 : 1;
-                }
-                docTokens.Add(tf);
-
-                foreach (string uniqueTerm in tf.Keys)
-                {
-                    df[uniqueTerm] = df.TryGetValue(uniqueTerm, out int c) ? c + 1 : 1;
-                }
-            }
-
-            double avgDl = Math.Max(1.0, (double)totalLen / docs.Count);
-            int n = docs.Count;
-            var scored = new List<(string SourceId, double Score)>();
-
-            for (int i = 0; i < docs.Count; i++)
-            {
-                double score = 0;
-                var tfMap = docTokens[i];
-                int dl = docLengths[i];
-
-                foreach (string qTerm in queryTokens)
-                {
-                    if (!tfMap.TryGetValue(qTerm, out int tf)) continue;
-                    int docFreq = df.TryGetValue(qTerm, out int d) ? d : 0;
-                    double idf = Math.Log(1.0 + (n - docFreq + 0.5) / (docFreq + 0.5));
-                    double denom = tf + Bm25K1 * (1.0 - Bm25B + Bm25B * (dl / avgDl));
-                    score += idf * ((tf * (Bm25K1 + 1.0)) / Math.Max(0.0001, denom));
-                }
-
-                if (score > 0)
-                {
-                    scored.Add((docs[i].SourceId, score));
-                }
-            }
-
-            int rank = 1;
-            foreach (var hit in scored.OrderByDescending(s => s.Score).Take(maxHits))
-            {
-                ranks[hit.SourceId] = rank++;
-            }
-
-            return ranks;
-        }
-
-        private static List<string> Tokenize(string text) =>
-            Regex.Matches((text ?? "").ToLowerInvariant(), @"[a-z0-9åäö]{2,}")
-                .Select(m => m.Value)
-                .ToList();
-
-        private Dictionary<string, StoredChunk> LoadStoreLocked()
-        {
-            if (_cache != null) return _cache;
-            var map = new Dictionary<string, StoredChunk>(StringComparer.Ordinal);
-
-            try
-            {
-                if (File.Exists(_indexPath))
-                {
-                    var list = JsonSerializer.Deserialize<List<StoredChunk>>(File.ReadAllText(_indexPath));
-                    if (list != null)
-                    {
-                        foreach (var item in list)
-                        {
-                            if (!string.IsNullOrWhiteSpace(item.SourceId))
-                            {
-                                map[item.SourceId] = item;
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
-
-            _cache = map;
-            return _cache;
-        }
-
-        private void SaveStoreLocked(Dictionary<string, StoredChunk> store)
-        {
-            try
-            {
-                string? dir = Path.GetDirectoryName(_indexPath);
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-
-                string tmp = _indexPath + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(store.Values.ToList()), Encoding.UTF8);
-                File.Move(tmp, _indexPath, overwrite: true);
-            }
-            catch { }
         }
 
         private static string ComputeSha256(string text)
@@ -522,7 +562,10 @@ namespace SlimeHelper
 
         public void Dispose()
         {
-            // No unmanaged handles to release
+            if (_ownsDb)
+            {
+                _db.Dispose();
+            }
         }
     }
 }

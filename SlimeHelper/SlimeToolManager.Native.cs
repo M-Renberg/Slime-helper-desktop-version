@@ -7,6 +7,7 @@ namespace SlimeHelper
         // --- Native Function Calling (Tool Declarations, Conversion & Execution) ---
 
         public static AutomationRuleEngine? CurrentRuleEngine { get; set; }
+        public static ActivityTimelineService? CurrentTimelineService { get; set; }
 
         private static readonly HashSet<string> ReadOnlyToolNames = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -16,6 +17,7 @@ namespace SlimeHelper
             "list_reminders",
             "list_scheduled_tasks",
             "list_rules",
+            "query_activity_timeline",
             "list_skills",
             "load_skill",
             "find_on_pc",
@@ -242,6 +244,17 @@ namespace SlimeHelper
                         ["target"] = new("string", "Rule ID (e.g. rule-abc123) or exact rule name.")
                     },
                     ["target"]),
+
+                new(
+                    "query_activity_timeline",
+                    "Query the user's local SQLite activity timeline (window usage, time per app, and optional local OCR text) for standups, time summaries, or finding what they were looking at.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["from"] = new("string", "Start period: 'today', 'yesterday', 'week', or ISO date (YYYY-MM-DD). Defaults to 'today'."),
+                        ["to"] = new("string", "Optional end ISO date/time (defaults to now)."),
+                        ["query"] = new("string", "Optional keyword or phrase to search window titles and local OCR text via FTS5.")
+                    },
+                    []),
 
                 new(
                     "capture_screen",
@@ -676,6 +689,16 @@ namespace SlimeHelper
                     case "remove_rule":
                         sb.AppendLine($"[DELETE_RULE: {Arg(call, "target", "id", "name")}]");
                         break;
+                    case "query_activity_timeline":
+                    case "activity_timeline":
+                    case "search_timeline":
+                    {
+                        string fromSpec = Arg(call, "from", "start", "period").Replace("|", "").Replace("]", "");
+                        string toSpec = Arg(call, "to", "end").Replace("|", "").Replace("]", "");
+                        string q = Arg(call, "query", "search").Replace("]", ")").Replace("\r", " ").Replace("\n", " ");
+                        sb.AppendLine($"[QUERY_TIMELINE: {fromSpec} | {toSpec} | {q}]");
+                        break;
+                    }
                     case "capture_screen":
                     case "inspect_screen":
                     case "take_screenshot":

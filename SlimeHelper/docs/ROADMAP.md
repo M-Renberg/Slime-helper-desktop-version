@@ -150,11 +150,11 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 | **P1** | **#2** | ✅ Provider-oberoende STT (Gemini / Groq / `whisper-cli`) + Adaptiv C# VAD | Röst | Hög / Medel | Inga | Fas 9 |
 | **P1** | **#12** | ✅ Automatisk LLM-komprimering av trådar & bakgrundsextraktion till minne | Minne | Hög / Låg–Medel | #13 (gärna) | Fas 9 |
 | **P1** | **#13** | ✅ Hybrid modell-routing (Fast/Smart/Lokal) + token- & kostnadsspårning | AI & Kostnad | Hög / Medel | #20 | Fas 9 |
-| **P1** | **#10** | ✅ Hybrid RAG i `SlimeMemory` & Obsidian (BM25 + SIMD-vektorsökning + RRF) | Minne | Hög / Medel–Hög | Inga | Fas 9 |
+| **P1** | **#10** | ✅ Hybrid RAG i `SlimeMemory` & Obsidian (SQLite `winsqlite3.dll` `FTS5` + binära SIMD-vektorer + RRF) | Minne | Hög / Medel–Hög | Inga | Fas 9 |
 | **P2** | **#8** | ✅ Visuella verktygskort & färgkodad kod-diff (`LineDiffEngine` + `ApprovalDiffDialog`) i chatten | UX & Tillit | Medel–Hög / Medel | #20 | Fas 10 |
 | **P2** | **#9** | ✅ Fjärrgodkännande (Human-in-the-Loop) via Discord-knappar | Mobil / Agent | Medel–Hög / Låg–Medel | Inga | Fas 10 |
 | **P2** | **#17** | ✅ Händelsedrivna regler ("If This Then Slime") mellan Watchers & Skills | Proaktivitet | Hög / Medel | #15, #20 | Fas 10 |
-| **P2** | **#11** | Opt-in lokal aktivitetstidslinje + `Windows.Media.Ocr` i SQLite | Kontext | Hög / Medel–Hög | #10 (delar SQLite) | Fas 10 |
+| **P2** | **#11** | ✅ Opt-in lokal aktivitetstidslinje + `Windows.Media.Ocr` i delad SQLite (`slime.db` via `winsqlite3.dll` + `FTS5`) | Kontext | Hög / Medel–Hög | #10 (delar SQLite) | Fas 10 |
 | **P2** | **#16** | E-postintegration (Gmail API) + Telegram-brygga (Long Polling) | Integrationer | Medel–Hög / Medel | #18 | Fas 10 |
 | **P3** | **#3** | Portabelt `.slimeskin`-paketformat (ZIP + `manifest.json` + drag-and-drop) | Avatar | Medel / Medel | Inga | Fas 11 |
 | **P3** | **#5** | "Dev-Tamagotchi"-progression & upplåsbara accessoarer ovanpå Paper-Doll | Retention | Medel / Låg–Medel | #3 (gärna) | Fas 11 |
@@ -299,7 +299,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
   - Låt användaren skapa regler via chatten (`create_rule` / `/rules`) t.ex. *"När CI failar i SlimeHelper → kör `ci-triage`-skillen och summera felet"*.
 - **Varför detta är bäst:** Kopplar ihop allt Slime redan byggt (Watchers + Skills + Agentloop) till äkta proaktiv automation utan ny hårdkodning.
 
-### #11 Opt-in lokal aktivitetstidslinje + `Windows.Media.Ocr` i SQLite `[P2]`
+### #11 Opt-in lokal aktivitetstidslinje + `Windows.Media.Ocr` i SQLite `[P2]` ✅
 - **Nuläge / Problem:** `ActivityWatcher` har inget historiskt minne över vad du jobbade med tidigare under dagen/veckan.
 - **Rekommenderad teknisk lösning (.NET 10 / WPF):**
   - Spara fönsterbyten (`timestamp`, `process_name`, `window_title`, `active_repo`, `duration_sec`) i en `activity_log`-tabell i samma SQLite-databas som #10.

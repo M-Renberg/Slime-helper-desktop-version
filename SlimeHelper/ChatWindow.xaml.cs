@@ -284,6 +284,7 @@ namespace SlimeHelper
                     "• /fast <prompt> | /smart <prompt> — Force Fast/Local or Smart model for a prompt\n" +
                     "• /usage — Show today's and monthly AI token & cost statistics\n" +
                     "• /rag [status|reindex|search <query>] — Inspect, reindex, or search Hybrid RAG (BM25 + Vectors)\n" +
+                    "• /timeline [status|today|yesterday|week|search <query>|on|off|ocr on|ocr off|clear] — Local SQLite activity timeline & opt-in OCR\n" +
                     "• /rules [list|add|toggle|del|test] — Manage event-driven 'If This Then Slime' automation rules\n" +
                     "• /approval [on|off|status] — Toggle Human-in-the-Loop approval prompts\n" +
                     "• /compact — Roll older thread messages into a compact summary\n" +
@@ -701,6 +702,66 @@ namespace SlimeHelper
                 }
 
                 AddSystemMessage("Usage: `/rules list`, `/rules add <trigger> | <filter> | <name> | <prompt>`, `/rules toggle <id>`, `/rules del <id>`, or `/rules test <trigger> [summary]`.");
+                return;
+            }
+
+            if (lower == "/timeline" || lower.StartsWith("/timeline "))
+            {
+                string arg = cmd.Length > 9 ? cmd[9..].Trim() : "status";
+                string argLower = arg.ToLowerInvariant();
+                var s = _mainWindow.LoadFullSettings();
+
+                if (argLower == "status" || string.IsNullOrWhiteSpace(arg))
+                {
+                    var stats = _mainWindow.TimelineService.GetStats();
+                    AddSystemMessage(
+                        $"🕒 **Local Activity Timeline (SQLite {SlimeDatabase.SqliteVersion}):**\n" +
+                        $"• Tracking: **{(s.ActivityTimelineEnabled ? "ON" : "OFF")}**\n" +
+                        $"• Opt-in Local OCR: **{(s.ActivityTimelineOcrEnabled ? "ON" : "OFF")}**\n" +
+                        $"• Tracked today: **{stats.TodayMinutes} min** | Total sessions: **{stats.TotalSessions}** ({stats.SessionsWithOcr} with OCR)\n" +
+                        $"• Database: `{stats.DatabasePath}`\n\n" +
+                        "Commands: `/timeline today`, `/timeline yesterday`, `/timeline week`, `/timeline search <query>`, `/timeline on|off`, `/timeline ocr on|off`, `/timeline clear [today]`");
+                    return;
+                }
+
+                if (argLower == "today" || argLower == "idag" || argLower == "yesterday" || argLower == "igår" || argLower == "week" || argLower == "vecka")
+                {
+                    AddSystemMessage(_mainWindow.TimelineService.BuildFormattedReport(argLower));
+                    return;
+                }
+
+                if (argLower.StartsWith("search "))
+                {
+                    string q = arg[7..].Trim();
+                    AddSystemMessage(_mainWindow.TimelineService.BuildFormattedReport("week", null, q, maxSessions: 12));
+                    return;
+                }
+
+                if (argLower == "on" || argLower == "off")
+                {
+                    s.ActivityTimelineEnabled = argLower == "on";
+                    _mainWindow.SaveFullSettings(s);
+                    AddSystemMessage($"🕒 Activity timeline tracking is now **{(s.ActivityTimelineEnabled ? "ON" : "OFF")}**.");
+                    return;
+                }
+
+                if (argLower == "ocr on" || argLower == "ocr off")
+                {
+                    s.ActivityTimelineOcrEnabled = argLower == "ocr on";
+                    _mainWindow.SaveFullSettings(s);
+                    AddSystemMessage($"🔍 Local `Windows.Media.Ocr` indexing is now **{(s.ActivityTimelineOcrEnabled ? "ON" : "OFF")}** (100% local, privacy-guarded).");
+                    return;
+                }
+
+                if (argLower == "clear" || argLower == "clear today")
+                {
+                    bool todayOnly = argLower == "clear today";
+                    int removed = _mainWindow.TimelineService.Clear(todayOnly);
+                    AddSystemMessage($"🧹 Cleared **{removed}** activity session(s) ({(todayOnly ? "today only" : "all history")}).");
+                    return;
+                }
+
+                AddSystemMessage("Usage: `/timeline [status|today|yesterday|week|search <query>|on|off|ocr on|ocr off|clear [today]]`.");
                 return;
             }
 

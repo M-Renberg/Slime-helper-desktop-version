@@ -260,6 +260,16 @@
                             </StackPanel>
                         </Border>
 
+                        <TextBlock Text="Local Activity Timeline &amp; Screen OCR (100% Local SQLite)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <Border Background="#181C2B" BorderBrush="#2D334A" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                            <StackPanel>
+                                <CheckBox x:Name="TimelineEnabledCheck" Content="Track active window timeline locally (for standups &amp; app time summaries)" Margin="0,0,0,4"/>
+                                <CheckBox x:Name="TimelineOcrCheck" Content="Opt-in: Index local screen text via Windows.Media.Ocr (max every 60s, never leaves PC)" Margin="0,0,0,6"/>
+                                <TextBlock Text="Extra Privacy Exclusions (comma-separated apps/titles — password managers, Incognito &amp; banks are always blocked)" FontSize="11" Foreground="#9AA3C2" TextWrapping="Wrap"/>
+                                <TextBox x:Name="TimelineExcludedBox" Margin="0,2,0,0" ToolTip="e.g. signal, whatsapp, payroll"/>
+                            </StackPanel>
+                        </Border>
+
                         <TextBlock Text="Security &amp; Human-in-the-Loop" FontWeight="SemiBold" Margin="0,0,0,6"/>
                         <CheckBox x:Name="ApprovalGateCheck" Content="Require explicit approval prompts for Google Calendar &amp; external MCP tools"/>
                         <TextBlock Text="Note: Local git commits, Slack sends, GitHub PR comments, and terminal commands ALWAYS require explicit approval."

@@ -70,8 +70,15 @@ namespace SlimeHelper
         private readonly ThreadCompactionService _compactionService = new();
         private readonly UsageTrackerService _usageTracker = new();
         public UsageTrackerService UsageTracker => _usageTracker;
-        private readonly HybridRagIndexService _ragIndex = new();
+        private readonly SlimeDatabase _database = new();
+        private readonly HybridRagIndexService _ragIndex;
         public HybridRagIndexService RagIndex => _ragIndex;
+        private readonly ActivityTimelineService _timelineService;
+        public ActivityTimelineService TimelineService => _timelineService;
+        private readonly WindowsOcrService _ocrService = new();
+        private readonly SemaphoreSlim _ocrLock = new(1, 1);
+        private DateTime _lastOcrRunAt = DateTime.MinValue;
+        private string _lastOcrWindowKey = "";
         private readonly AutomationRuleEngine _ruleEngine = new();
         public AutomationRuleEngine RuleEngine => _ruleEngine;
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<SlimeMemoryMessage>> _pendingCompactionBuffers = new(StringComparer.OrdinalIgnoreCase);
@@ -260,6 +267,10 @@ namespace SlimeHelper
 
         public MainWindow()
         {
+            _ragIndex = new HybridRagIndexService(_database);
+            _timelineService = new ActivityTimelineService(_database);
+            SlimeToolManager.CurrentTimelineService = _timelineService;
+
             InitializeComponent();
 
             // Thread-safe dark WPF Human-in-the-Loop approval & diff dialog (or Discord remote buttons when triggered from Discord)
@@ -330,6 +341,11 @@ namespace SlimeHelper
                 }
             };
             SlimeToolManager.CurrentRuleEngine = _ruleEngine;
+            _activityWatcher.OnActiveWindowSampled += OnActiveWindowSampled;
+            _ = Task.Run(() =>
+            {
+                try { _timelineService.PruneOlderThanDays(settings.ActivityTimelineRetentionDays); } catch { }
+            });
             _activityWatcher.OnReaction += (status, msg) =>
             {
                 HandleWatcherReaction(status, msg);
@@ -601,8 +617,8 @@ namespace SlimeHelper
             GlobalWordWatcher.OnPushToTalkHotkey -= OnGlobalPushToTalkHotkey;
             VoiceService.RecordingAutoStoppedBySilence -= OnVoiceAutoStoppedBySilence;
             _brainManager.MessagesEvicted -= OnBrainMessagesEvicted;
+            _activityWatcher.OnActiveWindowSampled -= OnActiveWindowSampled;
             try { _compactionService.Dispose(); } catch { }
-            try { _ragIndex.Dispose(); } catch { }
             if (_backgroundAgentQueue != null)
             {
                 _backgroundAgentQueue.JobCompleted -= OnBackgroundJobCompleted;
@@ -619,6 +635,10 @@ namespace SlimeHelper
             try { _mcpClient.Dispose(); } catch { }
             try { _discordBridge.Dispose(); } catch { }
             try { VoiceService.Dispose(); } catch { }
+            try { _ragIndex.Dispose(); } catch { }
+            try { _timelineService.Dispose(); } catch { }
+            try { _database.Dispose(); } catch { }
+            try { _ocrLock.Dispose(); } catch { }
             try { _toolDispatchLock.Dispose(); } catch { }
         }
 
@@ -1297,6 +1317,55 @@ namespace SlimeHelper
                 try { return await _ragIndex.SearchAsync(query, embedder: null, limit: limit, ct: ct); }
                 catch { return []; }
             }
+        }
+
+        private void OnActiveWindowSampled(string processName, string windowTitle, string category)
+        {
+            var s = LoadFullSettings();
+            if (!s.ActivityTimelineEnabled) return;
+
+            long sessionId = _timelineService.RecordWindowSample(
+                processName,
+                windowTitle,
+                category,
+                sampleSeconds: 30,
+                customExclusions: s.ActivityTimelineExcludedPatterns);
+
+            if (sessionId <= 0 || !s.ActivityTimelineOcrEnabled) return;
+
+            string windowKey = $"{processName}|{windowTitle}";
+            var now = DateTime.UtcNow;
+            if (string.Equals(windowKey, _lastOcrWindowKey, StringComparison.Ordinal) ||
+                (now - _lastOcrRunAt).TotalSeconds < 60)
+            {
+                return;
+            }
+
+            if (!_ocrLock.Wait(0)) return;
+            _lastOcrRunAt = now;
+            _lastOcrWindowKey = windowKey;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var capture = _activityWatcher.CaptureScreenPng(fullScreen: false);
+                    if (capture.PngBytes != null && capture.PngBytes.Length > 0 &&
+                        !ActivityTimelineService.IsBlocked(processName, capture.WindowLabel, s.ActivityTimelineExcludedPatterns))
+                    {
+                        string? ocrText = await _ocrService.ExtractTextFromPngAsync(capture.PngBytes);
+                        if (!string.IsNullOrWhiteSpace(ocrText))
+                        {
+                            _timelineService.AttachOcrText(sessionId, ocrText);
+                        }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    try { _ocrLock.Release(); } catch { }
+                }
+            });
         }
 
         public int PublishAutomationEvent(SlimeEvent ev, bool bypassCooldown = false)
