@@ -71,6 +71,7 @@ namespace SlimeHelper
             ReposPathBox.Text = s.ReposRootPath ?? "";
             GitHubTokenBox.Text = s.GitHubToken ?? "";
             SlackTokenBox.Text = s.SlackToken ?? "";
+            GmailEnabledCheck.IsChecked = s.GmailEnabled;
 
             DiscordEnabledCheck.IsChecked = s.DiscordBridgeEnabled;
             DiscordTokenBox.Text = s.DiscordBotToken ?? "";
@@ -360,6 +361,7 @@ namespace SlimeHelper
             s.ReposRootPath = ReposPathBox.Text.Trim();
             s.GitHubToken = GitHubTokenBox.Text.Trim();
             s.SlackToken = SlackTokenBox.Text.Trim();
+            s.GmailEnabled = GmailEnabledCheck.IsChecked == true;
 
             s.DiscordBridgeEnabled = DiscordEnabledCheck.IsChecked == true;
             s.DiscordBotToken = DiscordTokenBox.Text.Trim();

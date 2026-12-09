@@ -155,7 +155,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 | **P2** | **#9** | ✅ Fjärrgodkännande (Human-in-the-Loop) via Discord-knappar | Mobil / Agent | Medel–Hög / Låg–Medel | Inga | Fas 10 |
 | **P2** | **#17** | ✅ Händelsedrivna regler ("If This Then Slime") mellan Watchers & Skills | Proaktivitet | Hög / Medel | #15, #20 | Fas 10 |
 | **P2** | **#11** | ✅ Opt-in lokal aktivitetstidslinje + `Windows.Media.Ocr` i delad SQLite (`slime.db` via `winsqlite3.dll` + `FTS5`) | Kontext | Hög / Medel–Hög | #10 (delar SQLite) | Fas 10 |
-| **P2** | **#16** | E-postintegration (Gmail API) + Telegram-brygga (Long Polling) | Integrationer | Medel–Hög / Medel | #18 | Fas 10 |
+| **P2** | **#16** | ✅ E-postintegration (Gmail REST API v1: `search_emails`, `read_email`, `create_email_draft`) *(Telegram flyttad till Backlog)* | Integrationer | Medel–Hög / Medel | #18 | Fas 10 |
 | **P3** | **#3** | Portabelt `.slimeskin`-paketformat (ZIP + `manifest.json` + drag-and-drop) | Avatar | Medel / Medel | Inga | Fas 11 |
 | **P3** | **#5** | "Dev-Tamagotchi"-progression & upplåsbara accessoarer ovanpå Paper-Doll | Retention | Medel / Låg–Medel | #3 (gärna) | Fas 11 |
 | **P3** | **#19** | 1-klicks-installer & auto-updater via Velopack + GitHub Releases | Distribution | Medel–Hög / Medel | #18, #20 | Fas 11 |
@@ -307,12 +307,12 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
   - Exponera verktyget `query_activity_timeline(from, to, query)` för standup-sammanfattningar, tidsloggning och *"var hittade jag den där artikeln igår?"*.
 - **Varför detta är bäst:** Noll molnuppladdning, noll externa OCR-beroenden (Windows inbyggda OCR är extremt snabb och resurssnål) och stenhård integritetskontroll.
 
-### #16 E-postintegration (Gmail API) + Telegram-brygga `[P2]`
-- **Nuläge / Problem:** Ingen e-poståtkomst och bara Discord som mobilkanal.
-- **Rekommenderad teknisk lösning (.NET 10 / WPF):**
-  - **Gmail:** Lägg till `Google.Apis.Gmail.v1` och återanvänd befintlig OAuth-infrastruktur från `Google.Apis.Calendar.v3` (samma `credentials.json`, utökade scopes: `gmail.readonly` + `gmail.compose` för utkast). Skapa `GmailService.cs` + verktyg (`search_emails`, `read_email`, `create_email_draft` – alltid Human-in-the-Loop för skicka/utkast).
-  - **Telegram:** Bygg en lättviktig, beroendefri `TelegramBridgeService.cs` med `HttpClient` mot Bot API `getUpdates` (Long Polling – ingen publik URL/webhook krävs) och strikt allowlist på eget `chat_id` (samma mönster som `DiscordBridgeService.cs`). Stöd även inline-knappar (`callback_query`) för fjärrgodkännande (#9).
-- **Varför detta är bäst:** Återanvänder redan fungerande Google OAuth och ger ett mycket enklare mobilalternativ än Discord-bot-setupen.
+### #16 E-postintegration (Gmail API) `[P2]` ✅
+- **Nuläge / Problem:** Ingen e-poståtkomst från Slime.
+- **Implementerad teknisk lösning (.NET 10 / WPF – 0 nya NuGet-paket):**
+  - Återanvänder befintlig `Google.Apis.Auth` och `credentials.json` med separat lokal token (`gmail_token.json`) och minimala scopes (`gmail.readonly` + `gmail.compose` — enbart utkast).
+  - `GmailService.cs` mot Gmail REST API v1 + verktygen `search_emails` (read-only), `read_email` (read-only) och `create_email_draft` (alltid Human-in-the-Loop-bekräftelse), `/gmail`-kommandon samt reglage i `SettingsWindow`.
+  - *(Telegram-bryggan flyttades till Backlog nedan för eventuell senare implementation.)*
 
 ---
 
@@ -357,6 +357,10 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 ---
 
 ## Parkerade idéer (Backlog)
+
+### Telegram-brygga (Long Polling + fjärrgodkännande)
+- **Status:** Parkerad tills vidare (Discord-bryggan + fjärrgodkännande täcker mobilbehovet idag).
+- **Plan vid behov:** Lättviktig, beroendefri `TelegramBridgeService.cs` med `HttpClient` mot Bot API `getUpdates` (Long Polling, ingen webhook behövs), strikt allowlist på `chat_id`, DPAPI-krypterad token samt inline-knappar (`callback_query`) för Human-in-the-Loop.
 
 ### Lokal LLM-integration (t.ex. Qwen 3.5 4B via Ollama)
 - **Status:** Uppdaterad – se **#13 Hybrid modell-routing** i Fas 9.

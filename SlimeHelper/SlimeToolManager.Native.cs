@@ -8,6 +8,7 @@ namespace SlimeHelper
 
         public static AutomationRuleEngine? CurrentRuleEngine { get; set; }
         public static ActivityTimelineService? CurrentTimelineService { get; set; }
+        public static GmailService? CurrentGmailService { get; set; }
 
         private static readonly HashSet<string> ReadOnlyToolNames = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -18,6 +19,8 @@ namespace SlimeHelper
             "list_scheduled_tasks",
             "list_rules",
             "query_activity_timeline",
+            "search_emails",
+            "read_email",
             "list_skills",
             "load_skill",
             "find_on_pc",
@@ -255,6 +258,37 @@ namespace SlimeHelper
                         ["query"] = new("string", "Optional keyword or phrase to search window titles and local OCR text via FTS5.")
                     },
                     []),
+
+                new(
+                    "search_emails",
+                    "Search the user's Gmail inbox using standard Gmail search syntax (e.g. 'is:unread', 'from:alice', 'newer_than:2d invoice'). Read-only.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["query"] = new("string", "Gmail search query (leave empty for latest emails)."),
+                        ["max_results"] = new("string", "Max emails to return (1-20, default 8).")
+                    },
+                    []),
+
+                new(
+                    "read_email",
+                    "Read the full headers and body text of a specific Gmail message by its message ID (from search_emails). Read-only.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["message_id"] = new("string", "Gmail message ID returned by search_emails.")
+                    },
+                    ["message_id"]),
+
+                new(
+                    "create_email_draft",
+                    "Create a Gmail draft in the user's Drafts folder (never sends automatically; requires explicit Human-in-the-Loop approval).",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["to"] = new("string", "Recipient email address."),
+                        ["subject"] = new("string", "Email subject line."),
+                        ["body"] = new("string", "Plain text body of the draft."),
+                        ["thread_id"] = new("string", "Optional Gmail thread ID when drafting a reply.")
+                    },
+                    ["to", "subject", "body"]),
 
                 new(
                     "capture_screen",
@@ -697,6 +731,33 @@ namespace SlimeHelper
                         string toSpec = Arg(call, "to", "end").Replace("|", "").Replace("]", "");
                         string q = Arg(call, "query", "search").Replace("]", ")").Replace("\r", " ").Replace("\n", " ");
                         sb.AppendLine($"[QUERY_TIMELINE: {fromSpec} | {toSpec} | {q}]");
+                        break;
+                    }
+                    case "search_emails":
+                    case "list_emails":
+                    case "search_gmail":
+                    {
+                        string q = Arg(call, "query", "q").Replace("|", " ").Replace("]", ")");
+                        string maxRes = Arg(call, "max_results", "limit").Replace("|", "").Replace("]", "");
+                        sb.AppendLine($"[SEARCH_EMAILS: {maxRes} | {q}]");
+                        break;
+                    }
+                    case "read_email":
+                    case "get_email":
+                    {
+                        string msgId = Arg(call, "message_id", "id").Replace("]", "");
+                        sb.AppendLine($"[READ_EMAIL: {msgId}]");
+                        break;
+                    }
+                    case "create_email_draft":
+                    case "draft_email":
+                    {
+                        string to = Arg(call, "to", "recipient").Replace("|", "").Replace("]", "");
+                        string subj = Arg(call, "subject").Replace("|", " ").Replace("]", ")");
+                        string tid = Arg(call, "thread_id").Replace("|", "").Replace("]", "");
+                        string body = Arg(call, "body", "text", "content");
+                        string bodyB64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(body));
+                        sb.AppendLine($"[CREATE_EMAIL_DRAFT: {to} | {subj} | {tid} | {bodyB64}]");
                         break;
                     }
                     case "capture_screen":

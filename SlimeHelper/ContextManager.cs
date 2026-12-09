@@ -85,6 +85,7 @@ namespace SlimeHelper
         public bool ActivityTimelineOcrEnabled { get; set; } = false;
         public int ActivityTimelineRetentionDays { get; set; } = 30;
         public string ActivityTimelineExcludedPatterns { get; set; } = "";
+        public bool GmailEnabled { get; set; } = false;
         public List<McpServerConfig> McpServers { get; set; } = new();
 
         public static string GetPrimarySettingsPath()

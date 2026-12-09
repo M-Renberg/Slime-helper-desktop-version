@@ -150,6 +150,15 @@
                         <TextBlock Text="Slack Token (xoxp-... or xoxb-...)" FontWeight="SemiBold" Margin="0,0,0,4"/>
                         <TextBox x:Name="SlackTokenBox" Margin="0,0,0,12"/>
 
+                        <Border Background="#141724" BorderBrush="#2C314A" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="📧 Gmail Integration (OAuth via credentials.json)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <CheckBox x:Name="GmailEnabledCheck" Content="Enable Gmail tools (search_emails, read_email, create_email_draft — drafts require approval)"/>
+                                <TextBlock Text="Uses your existing Google credentials.json with a separate gmail_token.json (read + drafts only, never sends automatically)."
+                                           FontSize="11" Foreground="#9AA3C2" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
                         <Border Background="#141724" BorderBrush="#2C314A" BorderThickness="1" CornerRadius="6" Padding="10">
                             <StackPanel>
                                 <TextBlock Text="🤖 Discord Mobile Bridge" FontWeight="SemiBold" Margin="0,0,0,4"/>

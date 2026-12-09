@@ -1345,6 +1345,153 @@ namespace SlimeHelper
                 },
                 RegexOptions.IgnoreCase);
 
+            // Gmail Integration (#16): SEARCH_EMAILS / READ_EMAIL / CREATE_EMAIL_DRAFT
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[SEARCH_EMAILS:\s*([^\]]*)\]",
+                m =>
+                {
+                    var s = SlimeSettings.Load();
+                    if (!s.GmailEnabled)
+                    {
+                        localFollowUp += "\n[GMAIL]\nGmail integration is disabled. Enable it via Settings -> Integrations or `/gmail on`.\n";
+                        return "\n*(Gmail integration is currently disabled. Enable it with `/gmail on`.)*\n";
+                    }
+                    if (CurrentGmailService == null || !GmailService.HasCredentialsFile())
+                    {
+                        localFollowUp += "\n[GMAIL]\nGoogle credentials.json was not found next to SlimeHelper.\n";
+                        return "\n*(Gmail requires Google OAuth credentials.json.)*\n";
+                    }
+                    var parts = m.Groups[1].Value.Split('|', 2);
+                    int maxRes = parts.Length > 0 && int.TryParse(parts[0].Trim(), out int parsedMax) ? parsedMax : 8;
+                    string query = parts.Length > 1 ? parts[1].Trim() : "";
+                    try
+                    {
+                        var emails = Task.Run(() => CurrentGmailService.SearchEmailsAsync(query, maxRes)).GetAwaiter().GetResult();
+                        var gsb = new System.Text.StringBuilder($"\n[GMAIL SEARCH: \"{query}\" ({emails.Count} results)]\n");
+                        if (emails.Count == 0)
+                        {
+                            gsb.AppendLine("No matching emails found.");
+                        }
+                        else
+                        {
+                            foreach (var e in emails)
+                            {
+                                gsb.AppendLine($"- ID: `{e.Id}` | Thread: `{e.ThreadId}` | Date: {e.Date} | From: {e.From} | Subject: {e.Subject}\n  Snippet: {e.Snippet}");
+                            }
+                        }
+                        localFollowUp += gsb.ToString();
+                        return "\n*(I'm searching your Gmail inbox... 📧)*\n";
+                    }
+                    catch (Exception ex)
+                    {
+                        localFollowUp += $"\n[GMAIL ERROR]\n{ex.Message}\n";
+                        return "\n*(Couldn't search Gmail ❌)*\n";
+                    }
+                },
+                RegexOptions.IgnoreCase);
+
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[READ_EMAIL:\s*([^\]]+)\]",
+                m =>
+                {
+                    var s = SlimeSettings.Load();
+                    if (!s.GmailEnabled)
+                    {
+                        localFollowUp += "\n[GMAIL]\nGmail integration is disabled. Enable it via `/gmail on`.\n";
+                        return "\n*(Gmail integration is currently disabled.)*\n";
+                    }
+                    if (CurrentGmailService == null)
+                    {
+                        localFollowUp += "\n[GMAIL]\nGmail service is unavailable.\n";
+                        return "\n*(Gmail service unavailable.)*\n";
+                    }
+                    string msgId = m.Groups[1].Value.Trim();
+                    try
+                    {
+                        var email = Task.Run(() => CurrentGmailService.ReadEmailAsync(msgId)).GetAwaiter().GetResult();
+                        if (email == null)
+                        {
+                            localFollowUp += $"\n[GMAIL]\nEmail `{msgId}` not found.\n";
+                        }
+                        else
+                        {
+                            localFollowUp += $"\n[GMAIL MESSAGE `{email.Id}` (Thread `{email.ThreadId}`)]\n" +
+                                             $"From: {email.From}\nTo: {email.To}\nDate: {email.Date}\nSubject: {email.Subject}\n\n{email.BodyText}\n";
+                        }
+                        return "\n*(I'm reading that email... 📩)*\n";
+                    }
+                    catch (Exception ex)
+                    {
+                        localFollowUp += $"\n[GMAIL ERROR]\n{ex.Message}\n";
+                        return "\n*(Couldn't read email ❌)*\n";
+                    }
+                },
+                RegexOptions.IgnoreCase);
+
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[CREATE_EMAIL_DRAFT:\s*([^\]]+)\]",
+                m =>
+                {
+                    var s = SlimeSettings.Load();
+                    if (!s.GmailEnabled)
+                    {
+                        localFollowUp += "\n[GMAIL]\nGmail integration is disabled. Enable it via `/gmail on`.\n";
+                        return "\n*(Gmail integration is currently disabled.)*\n";
+                    }
+                    if (CurrentGmailService == null)
+                    {
+                        localFollowUp += "\n[GMAIL]\nGmail service is unavailable.\n";
+                        return "\n*(Gmail service unavailable.)*\n";
+                    }
+                    var parts = m.Groups[1].Value.Split('|', 4);
+                    string to = parts.Length > 0 ? parts[0].Trim() : "";
+                    string subj = parts.Length > 1 ? parts[1].Trim() : "";
+                    string threadId = parts.Length > 2 ? parts[2].Trim() : "";
+                    string bodyB64 = parts.Length > 3 ? parts[3].Trim() : "";
+                    string body = "";
+                    try { body = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(bodyB64)); }
+                    catch { body = bodyB64; }
+
+                    string preview = body.Length > 500 ? body[..497] + "..." : body;
+                    bool allowed = false;
+                    try
+                    {
+                        allowed = ConfirmRun?.Invoke(
+                            "Create Gmail Draft",
+                            $"Save a draft in your Gmail Drafts folder (will NOT send automatically):\n\nTo: {to}\nSubject: {subj}\n\n{preview}") ?? false;
+                    }
+                    catch { allowed = false; }
+
+                    if (!allowed)
+                    {
+                        localFollowUp += "\n[GMAIL DRAFT CANCELLED]\nUser declined creating the Gmail draft.\n";
+                        return "\n*(Cancelled Gmail draft creation.)*\n";
+                    }
+
+                    try
+                    {
+                        var (ok, _, msg) = Task.Run(() => CurrentGmailService.CreateDraftAsync(to, subj, body, threadId)).GetAwaiter().GetResult();
+                        if (ok)
+                        {
+                            ModificationCount++;
+                            AddActivity($"📧 {msg}");
+                            localFollowUp += $"\n[GMAIL DRAFT CREATED]\n{msg}\n";
+                            return $"\n*(Saved Gmail draft to {to} 📧)*\n";
+                        }
+                        localFollowUp += $"\n[GMAIL DRAFT ERROR]\n{msg}\n";
+                        return "\n*(Failed to create Gmail draft ❌)*\n";
+                    }
+                    catch (Exception ex)
+                    {
+                        localFollowUp += $"\n[GMAIL ERROR]\n{ex.Message}\n";
+                        return "\n*(Failed to create Gmail draft ❌)*\n";
+                    }
+                },
+                RegexOptions.IgnoreCase);
+
             // On-Demand Screen Capture Tool: CAPTURE_SCREEN
             cleanResponse = Regex.Replace(
                 cleanResponse,

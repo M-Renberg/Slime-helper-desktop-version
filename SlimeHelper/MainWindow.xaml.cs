@@ -75,6 +75,8 @@ namespace SlimeHelper
         public HybridRagIndexService RagIndex => _ragIndex;
         private readonly ActivityTimelineService _timelineService;
         public ActivityTimelineService TimelineService => _timelineService;
+        private readonly GmailService _gmailService = new();
+        public GmailService GmailService => _gmailService;
         private readonly WindowsOcrService _ocrService = new();
         private readonly SemaphoreSlim _ocrLock = new(1, 1);
         private DateTime _lastOcrRunAt = DateTime.MinValue;
@@ -270,6 +272,7 @@ namespace SlimeHelper
             _ragIndex = new HybridRagIndexService(_database);
             _timelineService = new ActivityTimelineService(_database);
             SlimeToolManager.CurrentTimelineService = _timelineService;
+            SlimeToolManager.CurrentGmailService = _gmailService;
 
             InitializeComponent();
 
@@ -637,6 +640,7 @@ namespace SlimeHelper
             try { VoiceService.Dispose(); } catch { }
             try { _ragIndex.Dispose(); } catch { }
             try { _timelineService.Dispose(); } catch { }
+            try { _gmailService.Dispose(); } catch { }
             try { _database.Dispose(); } catch { }
             try { _ocrLock.Dispose(); } catch { }
             try { _toolDispatchLock.Dispose(); } catch { }

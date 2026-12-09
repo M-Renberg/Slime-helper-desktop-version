@@ -285,6 +285,7 @@ namespace SlimeHelper
                     "• /usage — Show today's and monthly AI token & cost statistics\n" +
                     "• /rag [status|reindex|search <query>] — Inspect, reindex, or search Hybrid RAG (BM25 + Vectors)\n" +
                     "• /timeline [status|today|yesterday|week|search <query>|on|off|ocr on|ocr off|clear] — Local SQLite activity timeline & opt-in OCR\n" +
+                    "• /gmail [status|on|off|search <query>] — Search & draft emails via Gmail API (uses credentials.json)\n" +
                     "• /rules [list|add|toggle|del|test] — Manage event-driven 'If This Then Slime' automation rules\n" +
                     "• /approval [on|off|status] — Toggle Human-in-the-Loop approval prompts\n" +
                     "• /compact — Roll older thread messages into a compact summary\n" +
@@ -762,6 +763,69 @@ namespace SlimeHelper
                 }
 
                 AddSystemMessage("Usage: `/timeline [status|today|yesterday|week|search <query>|on|off|ocr on|ocr off|clear [today]]`.");
+                return;
+            }
+
+            if (lower == "/gmail" || lower.StartsWith("/gmail "))
+            {
+                string arg = cmd.Length > 6 ? cmd[6..].Trim() : "status";
+                string argLower = arg.ToLowerInvariant();
+                var s = _mainWindow.LoadFullSettings();
+
+                if (argLower == "status" || string.IsNullOrWhiteSpace(arg))
+                {
+                    AddSystemMessage(
+                        $"📧 **Gmail Integration:**\n" +
+                        $"• Enabled: **{(s.GmailEnabled ? "ON" : "OFF")}**\n" +
+                        $"• `credentials.json`: **{(GmailService.HasCredentialsFile() ? "Found" : "Missing")}**\n" +
+                        $"• OAuth token (`gmail_token.json`): **{(GmailService.HasSavedToken() ? "Authorized" : "Not yet signed in (opens browser on first search)")}**\n" +
+                        $"• Scopes: `gmail.readonly` + `gmail.compose` (drafts only, always requires approval)\n\n" +
+                        "Commands: `/gmail on`, `/gmail off`, `/gmail search <query>`");
+                    return;
+                }
+
+                if (argLower == "on" || argLower == "off")
+                {
+                    s.GmailEnabled = argLower == "on";
+                    _mainWindow.SaveFullSettings(s);
+                    AddSystemMessage($"📧 Gmail integration is now **{(s.GmailEnabled ? "ON" : "OFF")}**.");
+                    return;
+                }
+
+                if (argLower.StartsWith("search "))
+                {
+                    if (!s.GmailEnabled)
+                    {
+                        AddSystemMessage("⚠️ Gmail is currently disabled. Run `/gmail on` first.");
+                        return;
+                    }
+                    string q = arg[7..].Trim();
+                    AddSystemMessage($"📧 Searching Gmail for `{q}`...");
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            var hits = await _mainWindow.GmailService.SearchEmailsAsync(q, 8);
+                            var gsb = new System.Text.StringBuilder($"📧 **Gmail results for `{q}` ({hits.Count}):**\n\n");
+                            if (hits.Count == 0) gsb.AppendLine("No matching emails found.");
+                            else
+                            {
+                                foreach (var e in hits)
+                                {
+                                    gsb.AppendLine($"• **{e.Subject}** — {e.From} ({e.Date})\n  `{e.Id}` · {e.Snippet}");
+                                }
+                            }
+                            Dispatcher.Invoke(() => AddSystemMessage(gsb.ToString().TrimEnd()));
+                        }
+                        catch (Exception ex)
+                        {
+                            Dispatcher.Invoke(() => AddSystemMessage($"❌ Gmail search failed: {ex.Message}"));
+                        }
+                    });
+                    return;
+                }
+
+                AddSystemMessage("Usage: `/gmail [status|on|off|search <query>]`.");
                 return;
             }
 
