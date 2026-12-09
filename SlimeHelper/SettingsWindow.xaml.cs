@@ -69,6 +69,7 @@ namespace SlimeHelper
 
             ObsidianPathBox.Text = s.ObsidianVaultPath ?? "";
             ReposPathBox.Text = s.ReposRootPath ?? "";
+            WslReposPathBox.Text = s.WslReposRootPath ?? "";
             GitHubTokenBox.Text = s.GitHubToken ?? "";
             SlackTokenBox.Text = s.SlackToken ?? "";
             GmailEnabledCheck.IsChecked = s.GmailEnabled;
@@ -361,6 +362,7 @@ namespace SlimeHelper
             string oldVault = s.ObsidianVaultPath;
             s.ObsidianVaultPath = ObsidianPathBox.Text.Trim();
             s.ReposRootPath = ReposPathBox.Text.Trim();
+            s.WslReposRootPath = WslReposPathBox.Text.Trim();
             s.GitHubToken = GitHubTokenBox.Text.Trim();
             s.SlackToken = SlackTokenBox.Text.Trim();
             s.GmailEnabled = GmailEnabledCheck.IsChecked == true;

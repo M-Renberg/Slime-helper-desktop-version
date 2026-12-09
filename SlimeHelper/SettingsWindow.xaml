@@ -141,8 +141,11 @@
                         <TextBlock Text="Obsidian Vault Path" FontWeight="SemiBold" Margin="0,0,0,4"/>
                         <TextBox x:Name="ObsidianPathBox" Margin="0,0,0,10"/>
 
-                        <TextBlock Text="Repositories Root Path" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBlock Text="Repositories Root Path (Windows)" FontWeight="SemiBold" Margin="0,0,0,4"/>
                         <TextBox x:Name="ReposPathBox" Margin="0,0,0,10"/>
+
+                        <TextBlock Text="WSL Repositories Root Path (optional — e.g. /home/user/repos or \\wsl.localhost\Ubuntu\home\user\repos)" FontWeight="SemiBold" Margin="0,0,0,4" TextWrapping="Wrap"/>
+                        <TextBox x:Name="WslReposPathBox" Margin="0,0,0,10" ToolTip="Leave empty to auto-discover /home/* across installed WSL distros"/>
 
                         <TextBlock Text="GitHub Token (or leave empty to auto-detect from gh CLI)" FontWeight="SemiBold" Margin="0,0,0,4"/>
                         <TextBox x:Name="GitHubTokenBox" Margin="0,0,0,10"/>

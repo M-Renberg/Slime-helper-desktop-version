@@ -286,6 +286,7 @@ namespace SlimeHelper
                     "• /rag [status|reindex|search <query>] — Inspect, reindex, or search Hybrid RAG (BM25 + Vectors)\n" +
                     "• /timeline [status|today|yesterday|week|search <query>|on|off|ocr on|ocr off|clear] — Local SQLite activity timeline & opt-in OCR\n" +
                     "• /gmail [status|on|off|search <query>] — Search & draft emails via Gmail API (uses credentials.json)\n" +
+                    "• /wsl [status|find <query>] — Inspect detected WSL Linux distros & search files inside WSL\n" +
                     "• /rules [list|add|toggle|del|test] — Manage event-driven 'If This Then Slime' automation rules\n" +
                     "• /approval [on|off|status] — Toggle Human-in-the-Loop approval prompts\n" +
                     "• /compact — Roll older thread messages into a compact summary\n" +
@@ -826,6 +827,48 @@ namespace SlimeHelper
                 }
 
                 AddSystemMessage("Usage: `/gmail [status|on|off|search <query>]`.");
+                return;
+            }
+
+            if (lower == "/wsl" || lower.StartsWith("/wsl "))
+            {
+                string arg = cmd.Length > 4 ? cmd[4..].Trim() : "status";
+                string argLower = arg.ToLowerInvariant();
+                var s = _mainWindow.LoadFullSettings();
+
+                if (argLower == "status" || string.IsNullOrWhiteSpace(arg))
+                {
+                    AddSystemMessage("🐧 Checking installed WSL distros...");
+                    string configuredRoot = s.WslReposRootPath ?? "";
+                    _ = Task.Run(() =>
+                    {
+                        var distros = WslBridgeService.ListDistros(forceRefresh: true);
+                        var roots = WslBridgeService.DiscoverSearchRoots(configuredRoot);
+                        string msg =
+                            $"🐧 **WSL Integration:**\n" +
+                            $"• Installed distros: **{(distros.Count > 0 ? string.Join(", ", distros) : "None detected")}**\n" +
+                            $"• Configured WSL Repos Root: `{(string.IsNullOrWhiteSpace(configuredRoot) ? "(auto)" : configuredRoot)}`\n" +
+                            $"• Active search roots ({roots.Count}): {(roots.Count > 0 ? string.Join(", ", roots.Select(r => $"`{r}`")) : "(none)")}\n\n" +
+                            "Commands: `/wsl status`, `/wsl find <name>`";
+                        Dispatcher.Invoke(() => AddSystemMessage(msg));
+                    });
+                    return;
+                }
+
+                if (argLower.StartsWith("find "))
+                {
+                    string q = arg[5..].Trim();
+                    SlimeToolManager.CurrentWslReposRootPath = s.WslReposRootPath ?? "";
+                    AddSystemMessage($"🐧 Searching WSL for `{q}`...");
+                    _ = Task.Run(() =>
+                    {
+                        string res = SlimeToolManager.ExecuteFindOnPc(q, "all", "wsl");
+                        Dispatcher.Invoke(() => AddSystemMessage(res));
+                    });
+                    return;
+                }
+
+                AddSystemMessage("Usage: `/wsl [status|find <query>]`.");
                 return;
             }
 

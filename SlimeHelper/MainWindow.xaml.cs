@@ -1513,6 +1513,7 @@ namespace SlimeHelper
                     {
                         SlimeToolManager.CurrentObsidianVaultPath = settings.ObsidianVaultPath;
                         SlimeToolManager.CurrentReposRootPath = settings.ReposRootPath;
+                        SlimeToolManager.CurrentWslReposRootPath = settings.WslReposRootPath ?? "";
 
                         string turnClean = SlimeToolManager.ProcessAgentResponse(
                             agentResp,
@@ -2366,6 +2367,7 @@ namespace SlimeHelper
                 if (RoamingMenuItem != null) RoamingMenuItem.IsChecked = _allowDesktopRoaming;
                 SlimeToolManager.CurrentObsidianVaultPath = settings.ObsidianVaultPath ?? "";
                 SlimeToolManager.CurrentReposRootPath = settings.ReposRootPath ?? "";
+                SlimeToolManager.CurrentWslReposRootPath = settings.WslReposRootPath ?? "";
             }
             catch { }
         }
@@ -3594,12 +3596,18 @@ namespace SlimeHelper
                     continue;
                 }
 
-                string confirmDetails =
-                    $"Slime wants to run a local PowerShell command:\n\n" +
-                    $"Working directory:\n  {workDir}\n\n" +
-                    $"Command:\n  {req.Command}\n" +
-                    (!string.IsNullOrWhiteSpace(req.Reason) ? $"\nReason: {req.Reason}\n" : "") +
-                    "\nAllow Slime to run this command?";
+                bool isWslTarget = WslBridgeService.TryParseWslUncPath(workDir, out string wslDistro, out string wslLinuxDir);
+                string confirmDetails = isWslTarget
+                    ? $"Slime wants to run a WSL ({wslDistro}) bash command:\n\n" +
+                      $"WSL working directory:\n  {wslLinuxDir}\n\n" +
+                      $"Command:\n  {req.Command}\n" +
+                      (!string.IsNullOrWhiteSpace(req.Reason) ? $"\nReason: {req.Reason}\n" : "") +
+                      "\nAllow Slime to run this command?"
+                    : $"Slime wants to run a local PowerShell command:\n\n" +
+                      $"Working directory:\n  {workDir}\n\n" +
+                      $"Command:\n  {req.Command}\n" +
+                      (!string.IsNullOrWhiteSpace(req.Reason) ? $"\nReason: {req.Reason}\n" : "") +
+                      "\nAllow Slime to run this command?";
 
                 if (!await ConfirmSensitiveActionAsync("Slime wants to run a terminal command", confirmDetails, alwaysRequire: true))
                 {
@@ -3609,6 +3617,20 @@ namespace SlimeHelper
 
                 try
                 {
+                    if (isWslTarget)
+                    {
+                        var (wslExit, wslOutput, wslTimedOut) = await WslBridgeService.RunWslShellCommandAsync(
+                            wslDistro, wslLinuxDir, req.Command, timeoutSeconds: 30);
+                        if (wslTimedOut)
+                        {
+                            sb.AppendLine($"- TIMED OUT (30s): `{req.Command}`");
+                            continue;
+                        }
+                        sb.AppendLine($"WSL ({wslDistro}) Command: `{req.Command}` (exit code {wslExit})");
+                        sb.AppendLine(string.IsNullOrWhiteSpace(wslOutput) ? "(no output)" : wslOutput);
+                        continue;
+                    }
+
                     string encodedCommand = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(req.Command));
                     var psi = new System.Diagnostics.ProcessStartInfo
                     {

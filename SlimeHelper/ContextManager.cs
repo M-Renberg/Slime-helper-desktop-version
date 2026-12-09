@@ -54,6 +54,7 @@ namespace SlimeHelper
         public string SlackToken { get; set; } = "";
         public string ObsidianVaultPath { get; set; } = "";
         public string ReposRootPath { get; set; } = "";
+        public string WslReposRootPath { get; set; } = "";
         public string ResponseLanguage { get; set; } = "Auto";
         public bool AutoStartWithWindows { get; set; } = false;
         public bool AllowDesktopRoaming { get; set; } = true;

@@ -22,7 +22,7 @@ Allt som redan är byggt och levererat (Fas 1–10, **14 av 20 punkter**) finns 
 | **P3** | **#4** | Valfritt Live2D / VRM-stöd via transparent click-through WebView2 | Avatar | Medel / Hög | #3 | Fas 11 |
 | **P3** | **#6** | Global Quick Command Bar (`Alt+Space`) i Raycast/Spotlight-stil | UX & Fart | Hög / Medel | Inga | Fas 11 |
 | **P3** | **#7** | "Context-on-Cursor": läs markerad text & aktivt fönster automatiskt | UX & Fart | Hög / Låg | #6 | Fas 11 |
-| **P2** | **#21** | WSL-integration (`\\wsl.localhost\` + `wsl.exe`) för filer, repos, Git & terminal i Linux | Utveckling / WSL | Hög / Medel | Inga | Fas 12 |
+| **P2** | **#21** | ✅ WSL-integration (`\\wsl.localhost\` + `wsl.exe`) för filer, repos, Git & terminal i Linux | Utveckling / WSL | Hög / Medel | Inga | Fas 12 |
 
 ---
 
@@ -85,7 +85,7 @@ Allt som redan är byggt och levererat (Fas 1–10, **14 av 20 punkter**) finns 
 
 ## Fas 12 – WSL-integration (Linux-filer, Repos & Terminal)
 
-### #21 Full WSL-integration (`\\wsl.localhost\` + `wsl.exe`) `[P2]`
+### #21 Full WSL-integration (`\\wsl.localhost\` + `wsl.exe`) `[P2]` ✅
 - **Nuläge / Problem:** Slimes fil-, repo- och terminalkommandon (`find_on_pc`, `read_file`, `edit_file`, `git_*`, `run_command`, `CodeWatcherService`) letar bara på Windows-sidan och kommer inte åt projekt som ligger inne i WSL (t.ex. `brandaboutme`).
 - **Rekommenderad teknisk lösning (.NET 10 / WPF – 0 nya NuGet-paket):**
   - **Auto-upptäckt av WSL-distros (`WslBridgeService.cs`):** Kör `wsl.exe -l -q` för att hitta installerade distros (t.ex. `Ubuntu`) och konvertera sömlöst mellan Linux-sökvägar (`/home/<user>/...`) och Windows UNC-sökvägar (`\\wsl.localhost\<distro>\home\<user>\...`).

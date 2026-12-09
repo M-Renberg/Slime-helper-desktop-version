@@ -21,7 +21,7 @@ namespace SlimeHelper
                     return "\n*(I'm looking at git status... 🔍)*\n";
                 }
 
-                string statusOut = RunReadOnlyGit(basePath, "status --short --branch");
+                string statusOut = RunReadOnlyGit(basePath, "status", "--short", "--branch");
                 outputs.Add($"[GIT STATUS for {activeThread}]\n{(string.IsNullOrWhiteSpace(statusOut) ? "Clean working tree." : statusOut)}");
                 return "\n*(I'm looking at git status... 🔍)*\n";
             }, RegexOptions.IgnoreCase);
@@ -29,8 +29,8 @@ namespace SlimeHelper
             result = Regex.Replace(result, @"\[GIT_DIFF(?::\s*([^\]]*))?\]", m =>
             {
                 string rawArg = m.Groups[1].Success ? m.Groups[1].Value.Trim() : "";
-                string gitArgs = "diff";
-                string cachedArgs = "diff --cached";
+                string[] gitArgs = ["diff"];
+                string[] cachedArgs = ["diff", "--cached"];
 
                 if (!string.IsNullOrEmpty(rawArg))
                 {
@@ -47,8 +47,8 @@ namespace SlimeHelper
                         return $"\n*(I'm not allowed to read {rawArg} 🔒)*\n";
                     }
                     string safeRel = Path.GetRelativePath(basePath, full).Replace('\\', '/');
-                    gitArgs = $"diff -- \"{safeRel}\"";
-                    cachedArgs = $"diff --cached -- \"{safeRel}\"";
+                    gitArgs = ["diff", "--", safeRel];
+                    cachedArgs = ["diff", "--cached", "--", safeRel];
                 }
 
                 string diffOut = RunReadOnlyGit(basePath, gitArgs);
@@ -76,7 +76,7 @@ namespace SlimeHelper
                     count = Math.Clamp(parsed, 1, 30);
                 }
 
-                string logOut = RunReadOnlyGit(basePath, $"log -n {count} --oneline --decorate");
+                string logOut = RunReadOnlyGit(basePath, "log", "-n", count.ToString(), "--oneline", "--decorate");
                 outputs.Add($"[GIT LOG (last {count} commits)]\n{(string.IsNullOrWhiteSpace(logOut) ? "No commits found." : logOut)}");
                 return "\n*(I'm reading git log... 📖)*\n";
             }, RegexOptions.IgnoreCase);
@@ -117,7 +117,7 @@ namespace SlimeHelper
                 return (false, "[GIT COMMIT: FAILED - commit message cannot be empty]", "*(I couldn't commit: empty commit message ❌)*");
             }
 
-            string porcelain = RunReadOnlyGit(basePath, "status --porcelain");
+            string porcelain = RunReadOnlyGit(basePath, "status", "--porcelain");
             if (string.IsNullOrWhiteSpace(porcelain))
             {
                 return (false, "[GIT COMMIT: NOTHING TO COMMIT - working tree is clean]", "*(I tried to commit, but there are no uncommitted changes ❌)*");
@@ -201,18 +201,26 @@ namespace SlimeHelper
         {
             try
             {
-                var psi = new ProcessStartInfo
+                ProcessStartInfo psi;
+                if (WslBridgeService.TryParseWslUncPath(workingDir, out string distro, out string linuxDir))
                 {
-                    FileName = "git",
-                    WorkingDirectory = workingDir,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = System.Text.Encoding.UTF8,
-                    StandardErrorEncoding = System.Text.Encoding.UTF8
-                };
-                foreach (var a in args) psi.ArgumentList.Add(a);
+                    psi = WslBridgeService.BuildWslExecStartInfo(distro, linuxDir, "git", args);
+                }
+                else
+                {
+                    psi = new ProcessStartInfo
+                    {
+                        FileName = "git",
+                        WorkingDirectory = workingDir,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        StandardOutputEncoding = System.Text.Encoding.UTF8,
+                        StandardErrorEncoding = System.Text.Encoding.UTF8
+                    };
+                    foreach (var a in args) psi.ArgumentList.Add(a);
+                }
 
                 using var proc = Process.Start(psi);
                 if (proc == null) return (-1, "Could not start git.");
@@ -236,25 +244,33 @@ namespace SlimeHelper
             }
         }
 
-        private static string RunReadOnlyGit(string workingDir, string arguments)
+        private static string RunReadOnlyGit(string workingDir, params string[] args)
         {
             if (string.IsNullOrWhiteSpace(workingDir) || !Directory.Exists(workingDir))
                 return "";
 
             try
             {
-                var psi = new ProcessStartInfo
+                ProcessStartInfo psi;
+                if (WslBridgeService.TryParseWslUncPath(workingDir, out string distro, out string linuxDir))
                 {
-                    FileName = "git",
-                    Arguments = arguments,
-                    WorkingDirectory = workingDir,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = System.Text.Encoding.UTF8,
-                    StandardErrorEncoding = System.Text.Encoding.UTF8
-                };
+                    psi = WslBridgeService.BuildWslExecStartInfo(distro, linuxDir, "git", args);
+                }
+                else
+                {
+                    psi = new ProcessStartInfo
+                    {
+                        FileName = "git",
+                        WorkingDirectory = workingDir,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        StandardOutputEncoding = System.Text.Encoding.UTF8,
+                        StandardErrorEncoding = System.Text.Encoding.UTF8
+                    };
+                    foreach (var a in args) psi.ArgumentList.Add(a);
+                }
 
                 using var proc = Process.Start(psi);
                 if (proc == null) return "";

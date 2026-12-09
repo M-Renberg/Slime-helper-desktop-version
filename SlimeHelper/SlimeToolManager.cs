@@ -130,6 +130,7 @@ namespace SlimeHelper
 
         public static string CurrentObsidianVaultPath { get; set; } = "";
         public static string CurrentReposRootPath { get; set; } = "";
+        public static string CurrentWslReposRootPath { get; set; } = "";
         public static Func<int, string?>? CalendarSummaryProvider { get; set; }
         public static Func<long?, string?>? GitHubFailureProvider { get; set; }
         public static Func<string?>? GitHubOpenPrsProvider { get; set; }
@@ -197,7 +198,8 @@ namespace SlimeHelper
 
         private static readonly HashSet<string> PcSearchSkippedDirs = new(StringComparer.OrdinalIgnoreCase)
         {
-            ".git", ".ssh", ".aws", ".gnupg", ".vs", "node_modules", "bin", "obj",
+            ".git", ".ssh", ".aws", ".gnupg", ".vs", ".cache", ".npm", ".nvm", ".cargo", ".rustup", ".local",
+            "node_modules", "bin", "obj",
             "packages", "__pycache__", ".venv", "venv", "Windows", "Program Files",
             "Program Files (x86)", "ProgramData", "AppData", "$Recycle.Bin", "System Volume Information"
         };
@@ -230,6 +232,8 @@ namespace SlimeHelper
                 roots.Add(Environment.GetFolderPath(Environment.SpecialFolder.Desktop));
                 string downloads = Path.Combine(userProfile, "Downloads");
                 if (Directory.Exists(downloads)) roots.Add(downloads);
+                foreach (var wslRoot in WslBridgeService.DiscoverSearchRoots(CurrentWslReposRootPath))
+                    roots.Add(wslRoot);
             }
             else if (rootLower == "repos")
             {
@@ -237,12 +241,25 @@ namespace SlimeHelper
                     roots.Add(CurrentReposRootPath);
                 else if (Directory.Exists(Path.Combine(userProfile, "repos")))
                     roots.Add(Path.Combine(userProfile, "repos"));
+                foreach (var wslRoot in WslBridgeService.DiscoverSearchRoots(CurrentWslReposRootPath))
+                    roots.Add(wslRoot);
+            }
+            else if (rootLower is "wsl" or "linux")
+            {
+                foreach (var wslRoot in WslBridgeService.DiscoverSearchRoots(CurrentWslReposRootPath))
+                    roots.Add(wslRoot);
             }
             else if (rootLower == "documents") roots.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
             else if (rootLower == "desktop") roots.Add(Environment.GetFolderPath(Environment.SpecialFolder.Desktop));
             else if (rootLower == "downloads") roots.Add(Path.Combine(userProfile, "Downloads"));
-            else if (!string.IsNullOrWhiteSpace(rootArg) && Directory.Exists(rootArg.Trim())) roots.Add(rootArg.Trim());
-            else return $"[FIND_ON_PC]\nSearch root '{rootArg}' does not exist.";
+            else
+            {
+                string candidate = WslBridgeService.ResolveConfiguredWslRoot(rootArg);
+                if (!string.IsNullOrWhiteSpace(candidate) && Directory.Exists(candidate))
+                    roots.Add(candidate);
+                else
+                    return $"[FIND_ON_PC]\nSearch root '{rootArg}' does not exist.";
+            }
 
             var distinctRoots = roots
                 .Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r))
@@ -257,6 +274,7 @@ namespace SlimeHelper
             var sw = Stopwatch.StartNew();
             const int maxResults = 30;
             const int maxDepth = 4;
+            int timeoutMs = distinctRoots.Any(WslBridgeService.IsWslUncPath) ? 4500 : 2500;
             bool timedOut = false;
 
             foreach (var root in distinctRoots)
@@ -266,7 +284,7 @@ namespace SlimeHelper
 
                 while (stack.Count > 0 && matches.Count < maxResults)
                 {
-                    if (sw.ElapsedMilliseconds > 2500) { timedOut = true; break; }
+                    if (sw.ElapsedMilliseconds > timeoutMs) { timedOut = true; break; }
                     var (current, depth) = stack.Pop();
 
                     IEnumerable<string> subDirs;
@@ -275,7 +293,7 @@ namespace SlimeHelper
 
                     foreach (var dir in subDirs)
                     {
-                        if (matches.Count >= maxResults || sw.ElapsedMilliseconds > 2500) break;
+                        if (matches.Count >= maxResults || sw.ElapsedMilliseconds > timeoutMs) break;
                         string name = Path.GetFileName(dir);
                         if (string.IsNullOrEmpty(name) || PcSearchSkippedDirs.Contains(name)) continue;
 
@@ -298,7 +316,7 @@ namespace SlimeHelper
 
                         foreach (var file in files)
                         {
-                            if (matches.Count >= maxResults || sw.ElapsedMilliseconds > 2500) break;
+                            if (matches.Count >= maxResults || sw.ElapsedMilliseconds > timeoutMs) break;
                             string fname = Path.GetFileName(file);
                             if (string.IsNullOrEmpty(fname)) continue;
                             if (IsSensitiveFileName(fname)) continue;

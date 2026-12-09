@@ -301,12 +301,12 @@ namespace SlimeHelper
 
                 new(
                     "find_on_pc",
-                    "Search the user's local computer for folders or files by name (across Repos, Documents, Desktop, Downloads, or a specific folder path). Safe read-only search that skips system and secret folders.",
+                    "Search the user's Windows PC AND installed WSL Linux distributions (\\\\wsl.localhost\\<distro>\\home\\...) for folders or files by name (across Repos, WSL home dirs, Documents, Desktop, Downloads, or an explicit Windows/Linux path). Safe read-only search that skips system and secret folders.",
                     new Dictionary<string, AiToolParameter>
                     {
-                        ["query"] = new("string", "Folder or file name substring to search for (case-insensitive, e.g. 'slime-girl' or 'invoice')."),
+                        ["query"] = new("string", "Folder or file name substring to search for (case-insensitive, e.g. 'brandaboutme', 'slime-girl', or 'invoice')."),
                         ["kind"] = new("string", "What to match: 'all' (default), 'folder', or 'file'.", ["all", "folder", "file"]),
-                        ["root"] = new("string", "Optional search root: 'auto' (default: Repos + Documents + Desktop + Downloads), 'repos', 'documents', 'desktop', 'downloads', or an explicit directory path.")
+                        ["root"] = new("string", "Optional search root: 'auto' (default: Windows + WSL), 'wsl' (WSL Linux home dirs only), 'repos', 'documents', 'desktop', 'downloads', or an explicit Windows/Linux path.")
                     },
                     ["query"]),
 
