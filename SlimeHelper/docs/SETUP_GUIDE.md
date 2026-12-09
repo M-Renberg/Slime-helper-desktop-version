@@ -104,11 +104,35 @@ Med Discord-bryggan kan du prata med din lokala Slime från mobilen eller datorn
 
 ---
 
-## 6. Röststöd, Crons & Snabbkommandon
+## 6. Röststöd (Kitten TTS 2 Tiny, Edge Neural, STT & VAD), Crons & Snabbkommandon
 
-- **Global Push-to-Talk:** Tryck **`Ctrl+Alt+V`** i vilket fönster som helst (eller klicka **🎙️** i chatten) för att spela in ett röstmeddelande och tryck igen för att skicka *(kräver Gemini som provider)*.
-- **Voice TTS:** Slå på i **🛡️ Voice & Safety** eller med `/tts on` för att låta Slime läsa upp svar.
+### A. Text-to-Speech (TTS – 100 % gratis 3-stegskedja med realtids-läppsynk)
+Slime använder en automatisk 3-stegskedja (konfigureras i **🛡️ Voice & Safety** i `/settings`):
+1. **Huvudröst – Kitten TTS 2 Tiny (`KittenML/kitten-tts-2-nano`, `Serena`, ~17 MB, 100 % offline på CPU):**
+   - Körs lokalt i ONNX Runtime utan GPU och driver Slimes Paper-Doll-läppsynk i realtid via 30 ms RMS-amplitud.
+   - Engångsinstallation i PowerShell (lättvikts-CPU, **utan PyTorch**):
+     ```powershell
+     pip install --no-deps kittenml
+     pip install onnxruntime huggingface_hub phonemizer soundfile espeakng_loader
+     ```
+   - Första gången du klickar **🔊 Test Voice** laddas `KittenML/kitten-tts-2-nano` (~17 MB) ner automatiskt och hålls därefter varm i minnet (`Scripts/kitten_tts_worker.py`).
+2. **Fallback 1 – Microsoft Edge Neural TTS (`en-US-AvaMultilingualNeural` / `sv-SE-SofieNeural`, 0 MB, 0 % CPU):**
+   - Tar automatiskt över om Kitten TTS inte är installerat (eller för svenska svar när engelska `nano` används) – med `WordBoundary`-synkad läppsynk samt inställbar **Rate** och **Pitch**.
+3. **Fallback 2 – Windows OneCore / SAPI:**
+   - Alltid tillgänglig sista offline-fallback om internet saknas.
+
+Slå på röstsvar i **🛡️ Voice & Safety** eller med `/tts on`, och provlyssna direkt med **🔊 Test Voice**!
+
+### B. Push-to-Talk (STT) & Adaptiv VAD – fungerar med alla chatt-providers
+- **Global Push-to-Talk:** Tryck **`Ctrl+Alt+V`** i vilket fönster som helst (eller klicka **🎙️** i chatten) för att spela in direkt i minnet (inga temp-filer).
+- **Adaptiv VAD & Barge-in:** Börjar du prata medan Slime pratar tystnar hon direkt (*barge-in*). Tystnad i början/slutet trimmas automatiskt, och med **Auto-stop** aktiverat skickas inspelningen automatiskt när du tystnar (~1,4 s).
+- **Provider-oberoende STT** *(välj i **🛡️ Voice & Safety**)*:
+  - **Auto** *(Lokal `whisper-cli.exe` → Groq Whisper gratis-tier → Gemini STT)* – transkriberar talet till text så du kan prata med **Claude, Ollama, DeepSeek, OpenAI och Gemini**.
+
+### C. Crons, Bakgrundsjobb, Hybrid RAG & Säkerhet
 - **Schemalagda jobb (Crons):**
   - Exempel: `/cron add weekdays 08:30 | Morning Briefing | Kolla min kalender, öppna PRs och dagens daily note`
   - Lista/ta bort: `/cron list` och `/cron del <id>`
-- **Säkerhet (Human-in-the-Loop):** Lokala `git commit`, Slack-svar, PR-kommentarer och terminalkommandon (`run_command`) frågar alltid om ditt godkännande innan de körs.
+- **Bakgrundsagenter:** `/bg <prompt>`, `/bg list`, `/bg show <id>`, `/bg cancel <id>`
+- **Hybrid RAG & Modell-routing:** `/rag status`, `/rag reindex`, `/rag search <query>`, `/fast <prompt>`, `/smart <prompt>`, `/usage`
+- **Säkerhet:** Alla API-nycklar och tokens krypteras automatiskt med **Windows DPAPI** (ingen kopia i `%TEMP%`). Lokala `git commit`, Slack-svar, PR-kommentarer och terminalkommandon (`run_command`) frågar alltid om ditt godkännande innan de körs.

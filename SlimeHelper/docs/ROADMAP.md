@@ -116,11 +116,11 @@ Den här filen sammanfattar nästa steg för att utveckla Slime till en ännu st
 
 ---
 
-## Fas 7 – Naturlig AI-röst & Standard-MCP (Pågående)
+## Fas 7 – Naturlig AI-röst & Standard-MCP ✅
 
-### 7.1 Slime pratar tillbaka med egen karaktärsröst *(Se #1 i Fas 9 för full teknisk lösning)*
+### 7.1 Slime pratar tillbaka med egen karaktärsröst ✅ *(Implementerad via #1 i Fas 9)*
 - **Mål:** Uppgradera från grundläggande Windows SAPI-TTS till en naturlig, uttrycksfull AI-röst som passar Slimes personlighet och synkar med hennes prat-animationer.
-- **Tänkbara motorer:** `KokoroSharp`/`KokoroOnnx` (lokal neural TTS via ONNX), Piper TTS eller moln-TTS (Gemini / OpenAI / ElevenLabs) med amplitudstyrd läppsynk.
+- **Implementerat:** 100 % gratis 3-stegskedja i `TtsService.cs`, `AudioEngine.cs`, `VoiceService.cs` och `Scripts/kitten_tts_worker.py`: **Kitten TTS 2 Tiny** (`KittenML/kitten-tts-2-nano`, `Serena`, ~17 MB ONNX på CPU med 30 ms RMS-läppsynk) → **Microsoft Edge Neural TTS** (`en-US-AvaMultilingualNeural` / `sv-SE-SofieNeural` med `WordBoundary`-läppsynk) → **Windows SAPI** offline-fallback.
 
 ### 7.2 Standard-MCP-servrar "out of the box" ✅
 - **Mål:** Skapa/paketera ett standardpaket med MCP-servrar som följer med Slime från start (eller kan slås på med 1 klick i `SettingsWindow`), t.ex. `context7` (dokumentation) och `playwright` (webbläsarautomation).
@@ -223,14 +223,14 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 ## Fas 9 – Naturlig Röst, Smartare Minne & Hybrid-Routing (P1)
 
 ### #1 Naturlig neural TTS (Kitten TTS 2 Tiny `Serena` + Edge Neural `Ava` + SAPI fallback) `[P1]` ✅
-- **Nuläge / Problem:** `VoiceService.cs` använder Windows SAPI (`SAPI.SpVoice`), robotaktigt och utan verklig synk mot munrörelser (`_talkingUntil` är hårdkodad till max 2,2 s).
-- **Rekommenderad teknisk lösning (.NET 10 / WPF – 0 % lokal CPU/RAM, 100 % gratis):**
-  - Inför `ITtsProvider` med tre steg utan nya NuGet-paket:
-    1. **Microsoft Edge Neural TTS (`EdgeTtsProvider` via inbyggd `ClientWebSocket` + `Sec-MS-GEC`):** 0 kr, 0 API-nycklar, 0 % lokal CPU/RAM, utmärkt svenska (`sv-SE-SofieNeural`, `sv-SE-HilleviNeural`) och engelska (`en-US-AnaNeural`, `en-US-JennyNeural`, `en-US-AvaMultilingualNeural`), med valfri **auto-språkdetektering** per svar.
-    2. **Exakt `WordBoundary`-läppsynk:** Edge WebSocket levererar ord-tidstämplar i millisekunder bredvid MP3-ljudet → driver Paper-Doll `PdMouthOpen` (`ScaleY` + synlighet) exakt i takt med talet via WPF `MediaPlayer`, med menings-chunking och omedelbar *barge-in* (`StopSpeaking()`).
-    3. **Windows OneCore / SAPI fallback:** Om internet saknas eller Edge returnerar `403` faller Slime automatiskt och sömlöst tillbaka till installerade Windows-röster.
-  - Röstval, hastighet (`Rate`), tonhöjd (`Pitch`) och *"Test Voice"*-knapp direkt i `SettingsWindow` → *Voice & Safety* samt `/tts voice <namn>`.
-- **Varför detta är bäst:** Ger uttrycksfull neural röst på både svenska och engelska med noll CPU/RAM-belastning, noll kostnad och garanterad offline-fallback.
+- **Nuläge / Problem:** `VoiceService.cs` använde tidigare Windows SAPI (`SAPI.SpVoice`), robotaktigt och utan verklig synk mot munrörelser (`_talkingUntil` var hårdkodad till max 2,2 s).
+- **Implementerad teknisk lösning (.NET 10 / WPF – 100 % gratis, 0 nya NuGet-paket):**
+  - 3-stegs TTS-kedja med menings-chunking, prefetch och omedelbar *barge-in* (`StopSpeaking()`):
+    1. **Huvudröst – Kitten TTS 2 Tiny (`KittenTtsProvider` + `Scripts/kitten_tts_worker.py`):** Varmhållen lokal ONNX-process (~17 MB `KittenML/kitten-tts-2-nano`, röst `Serena`, 3× realtid på CPU utan GPU/PyTorch) som spelas via Win32 `waveOut` (`AudioEngine.cs`) med live 30 ms RMS-amplitud kopplad direkt till Paper-Doll `PdMouthImage`/`PdMouthScale.ScaleY`.
+    2. **Fallback 1 – Microsoft Edge Neural TTS (`EdgeTtsProvider` via inbyggd `ClientWebSocket` + `Sec-MS-GEC`):** 0 MB, 0 % lokal CPU, default `en-US-AvaMultilingualNeural` (samt `Auto`, `sv-SE-SofieNeural`, `en-US-AnaNeural` m.fl.) med **`WordBoundary`-synkad läppsynk** och Rate/Pitch.
+    3. **Fallback 2 – Windows OneCore / SAPI:** Alltid tillgänglig offline-fallback om varken Kitten TTS eller nätverk finns tillgängligt.
+  - Full konfiguration + **🔊 Test Voice**- och **⏹️ Stop**-knappar direkt i `SettingsWindow` → *🛡️ Voice & Safety*.
+- **Varför detta är bäst:** Ger en varm, personlig lokal huvudröst (`Serena`, bara 17 MB) med äkta realtids-läppsynk, 0 kr kostnad och automatisk 0 %-CPU-fallback (`Ava` → SAPI).
 
 ### #2 Provider-oberoende STT (Gemini / Groq / valfri lokal `whisper-cli`) + Adaptiv C# VAD `[P1]` ✅
 - **Nuläge / Problem:** Push-to-Talk via `winmm.dll` MCI skriver temp-filer, saknar tystnadsdetektering och fungerar bara när Gemini är vald chatt-provider.
