@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -29,7 +30,9 @@ namespace SlimeHelper
         private CancellationTokenSource? _cts;
         private Task? _loopTask;
         private string _botUserId = "";
+        private string _activeToken = "";
         private int? _lastSequence;
+        private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _pendingApprovals = new(StringComparer.OrdinalIgnoreCase);
 
         public bool IsRunning => _loopTask != null && !_loopTask.IsCompleted;
 
@@ -74,6 +77,7 @@ namespace SlimeHelper
             }
 
             string trimmedUserId = allowedUserId.Trim();
+            _activeToken = token;
             _cts = new CancellationTokenSource();
             var ct = _cts.Token;
 
@@ -105,6 +109,11 @@ namespace SlimeHelper
 
         public void Stop()
         {
+            foreach (var kv in _pendingApprovals)
+            {
+                kv.Value.TrySetResult(false);
+            }
+            _pendingApprovals.Clear();
             try { _cts?.Cancel(); } catch { }
             try { _cts?.Dispose(); } catch { }
             _cts = null;
@@ -169,6 +178,10 @@ namespace SlimeHelper
                         else if (eventType == "MESSAGE_CREATE" && data != null)
                         {
                             _ = HandleIncomingMessageAsync(data, token, allowedUserId, onAuthorizedMessageAsync);
+                        }
+                        else if (eventType == "INTERACTION_CREATE" && data != null)
+                        {
+                            _ = HandleInteractionPayloadAsync(data, allowedUserId);
                         }
                     }
                 }
@@ -240,6 +253,177 @@ namespace SlimeHelper
                 using var req = new HttpRequestMessage(HttpMethod.Post, $"https://discord.com/api/v10/channels/{channelId}/typing");
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bot", token);
                 using var _ = await _httpClient.SendAsync(req);
+            }
+            catch { }
+        }
+
+        public static JsonObject BuildApprovalMessagePayload(string requestId, string title, string details, int timeoutSeconds)
+        {
+            string safeDetails = (details ?? "").Trim().Replace("```", "'''");
+            if (safeDetails.Length > 1400) safeDetails = safeDetails[..1397] + "...";
+
+            string content =
+                $"🛡️ **Approval Required: {title}**\n" +
+                $"```\n{safeDetails}\n```\n" +
+                $"*Tap Approve or Decline within {timeoutSeconds}s (auto-declines on timeout).*";
+
+            return new JsonObject
+            {
+                ["content"] = content,
+                ["components"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["type"] = 1, // Action Row
+                        ["components"] = new JsonArray
+                        {
+                            new JsonObject
+                            {
+                                ["type"] = 2, // Button
+                                ["style"] = 3, // Success (green)
+                                ["label"] = "✅ Approve",
+                                ["custom_id"] = $"slime_approve:{requestId}"
+                            },
+                            new JsonObject
+                            {
+                                ["type"] = 2, // Button
+                                ["style"] = 4, // Danger (red)
+                                ["label"] = "❌ Decline",
+                                ["custom_id"] = $"slime_decline:{requestId}"
+                            }
+                        }
+                    }
+                }
+            };
+        }
+
+        /// <summary>
+        /// Sends an interactive Discord message with Approve/Decline buttons and awaits the allowlisted user's tap.
+        /// Defaults to false (declined) on timeout, cancellation, or error.
+        /// </summary>
+        public async Task<bool> RequestRemoteApprovalAsync(
+            string channelId,
+            string title,
+            string details,
+            int timeoutSeconds = 120,
+            string? tokenOverride = null,
+            CancellationToken ct = default)
+        {
+            string token = !string.IsNullOrWhiteSpace(tokenOverride) ? tokenOverride : _activeToken;
+            if (string.IsNullOrWhiteSpace(channelId) || string.IsNullOrWhiteSpace(token))
+            {
+                return false;
+            }
+
+            string requestId = Guid.NewGuid().ToString("N")[..10];
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingApprovals[requestId] = tcs;
+
+            try
+            {
+                var payload = BuildApprovalMessagePayload(requestId, title, details, timeoutSeconds);
+                using var req = new HttpRequestMessage(HttpMethod.Post, $"https://discord.com/api/v10/channels/{channelId}/messages")
+                {
+                    Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
+                };
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bot", token);
+
+                using var resp = await _httpClient.SendAsync(req, ct);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    return false;
+                }
+
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 300)));
+                using var reg = timeoutCts.Token.Register(() => tcs.TrySetResult(false));
+
+                return await tcs.Task;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                _pendingApprovals.TryRemove(requestId, out _);
+            }
+        }
+
+        /// <summary>
+        /// Processes a Discord Gateway INTERACTION_CREATE payload, enforcing strict user allowlist verification
+        /// before resolving a pending approval request and acknowledging the button interaction via REST.
+        /// </summary>
+        public async Task<bool> HandleInteractionPayloadAsync(JsonNode data, string allowedUserId, CancellationToken ct = default)
+        {
+            try
+            {
+                string interactionId = data["id"]?.GetValue<string>() ?? "";
+                string interactionToken = data["token"]?.GetValue<string>() ?? "";
+                string customId = data["data"]?["custom_id"]?.GetValue<string>() ?? "";
+                // Guild interactions put user under member.user.id; DM interactions put user under user.id
+                string userId = data["member"]?["user"]?["id"]?.GetValue<string>()
+                             ?? data["user"]?["id"]?.GetValue<string>()
+                             ?? "";
+
+                if (string.IsNullOrWhiteSpace(customId)) return false;
+
+                bool isApprove = customId.StartsWith("slime_approve:", StringComparison.OrdinalIgnoreCase);
+                bool isDecline = customId.StartsWith("slime_decline:", StringComparison.OrdinalIgnoreCase);
+                if (!isApprove && !isDecline) return false;
+
+                if (!string.Equals(userId, allowedUserId, StringComparison.Ordinal))
+                {
+                    // Reject unauthorized button click with ephemeral reply
+                    await SendInteractionCallbackAsync(interactionId, interactionToken, new JsonObject
+                    {
+                        ["type"] = 4, // CHANNEL_MESSAGE_WITH_SOURCE
+                        ["data"] = new JsonObject
+                        {
+                            ["content"] = "⛔ Unauthorized: only the configured Slime owner can approve actions.",
+                            ["flags"] = 64 // Ephemeral
+                        }
+                    }, ct);
+                    return false;
+                }
+
+                string requestId = customId[(customId.IndexOf(':') + 1)..];
+                bool resolved = _pendingApprovals.TryGetValue(requestId, out var tcs) && tcs.TrySetResult(isApprove);
+
+                string statusLine = resolved
+                    ? (isApprove ? "✅ **Approved** remotely via Discord." : "❌ **Declined** remotely via Discord.")
+                    : "⌛ This approval request has already expired or been handled.";
+
+                await SendInteractionCallbackAsync(interactionId, interactionToken, new JsonObject
+                {
+                    ["type"] = 7, // UPDATE_MESSAGE
+                    ["data"] = new JsonObject
+                    {
+                        ["content"] = statusLine,
+                        ["components"] = new JsonArray() // Remove buttons after decision
+                    }
+                }, ct);
+
+                return resolved;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private async Task SendInteractionCallbackAsync(string interactionId, string interactionToken, JsonObject body, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(interactionId) || string.IsNullOrWhiteSpace(interactionToken)) return;
+            try
+            {
+                using var req = new HttpRequestMessage(
+                    HttpMethod.Post,
+                    $"https://discord.com/api/v10/interactions/{interactionId}/{interactionToken}/callback")
+                {
+                    Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
+                };
+                using var _ = await _httpClient.SendAsync(req, ct);
             }
             catch { }
         }

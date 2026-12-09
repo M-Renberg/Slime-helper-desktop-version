@@ -53,6 +53,7 @@ namespace SlimeHelper
         private DateTime _lastReminderCheckAt = DateTime.MinValue;
         private DateTime _lastScheduledTaskCheckAt = DateTime.MinValue;
         private string _activeRequestSource = "App";
+        private string _activeDiscordChannelId = "";
 
         // GitHub Watcher
         private readonly GitHubWatcher _gitHubWatcher = new();
@@ -259,9 +260,23 @@ namespace SlimeHelper
         {
             InitializeComponent();
 
-            // Thread-safe dark WPF Human-in-the-Loop approval & diff dialog before Slime runs checks, commits, or sensitive actions
+            // Thread-safe dark WPF Human-in-the-Loop approval & diff dialog (or Discord remote buttons when triggered from Discord)
             SlimeToolManager.ConfirmRun = (title, message) =>
             {
+                if (string.Equals(_activeRequestSource, "Discord", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (_discordBridge.IsRunning && !string.IsNullOrWhiteSpace(_activeDiscordChannelId))
+                    {
+                        string channelId = _activeDiscordChannelId;
+                        return Task.Run(() => _discordBridge.RequestRemoteApprovalAsync(
+                            channelId,
+                            title,
+                            message,
+                            timeoutSeconds: 120)).GetAwaiter().GetResult();
+                    }
+                    return false;
+                }
+
                 bool ShowPrompt() => ApprovalDiffDialog.ShowApproval(title, message);
                 return Dispatcher.CheckAccess() ? ShowPrompt() : Dispatcher.Invoke(ShowPrompt);
             };
@@ -2377,6 +2392,7 @@ namespace SlimeHelper
                             tcs.TrySetResult("Slime is currently busy with another task on your desktop. Try again in a moment!");
                             return;
                         }
+                        _activeDiscordChannelId = channelId;
                         ProcessAiRequest(
                             messageText,
                             source: "Discord",
@@ -2923,6 +2939,7 @@ namespace SlimeHelper
             {
                 _isAiBusy = false;
                 _activeRequestSource = "App";
+                _activeDiscordChannelId = "";
             }
 
             int displayTime = Math.Max(6, SpeechText.Text.Length / 20);
@@ -3034,14 +3051,31 @@ namespace SlimeHelper
             });
         }
 
-        private bool ConfirmSensitiveAction(string title, string details, bool alwaysRequire = false)
+        private async Task<bool> ConfirmSensitiveActionAsync(string title, string details, bool alwaysRequire = false)
         {
-            // Never block a remote Discord request on an interactive desktop MessageBox while the user is away
-            if (string.Equals(_activeRequestSource, "Discord", StringComparison.OrdinalIgnoreCase))
-                return false;
-
             if (!alwaysRequire && !LoadFullSettings().RequireApprovalForSensitiveActions)
                 return true;
+
+            // Remote Discord Human-in-the-Loop approval via interactive Approve/Decline buttons (non-blocking async!)
+            if (string.Equals(_activeRequestSource, "Discord", StringComparison.OrdinalIgnoreCase))
+            {
+                if (_discordBridge.IsRunning && !string.IsNullOrWhiteSpace(_activeDiscordChannelId))
+                {
+                    try
+                    {
+                        return await _discordBridge.RequestRemoteApprovalAsync(
+                            _activeDiscordChannelId,
+                            title,
+                            details,
+                            timeoutSeconds: 120);
+                    }
+                    catch
+                    {
+                        return false;
+                    }
+                }
+                return false;
+            }
 
             try
             {
@@ -3078,7 +3112,7 @@ namespace SlimeHelper
                     (!string.IsNullOrWhiteSpace(req.Description) ? $"Description: {req.Description}\n" : "") +
                     "\nAllow this calendar change?";
 
-                if (!ConfirmSensitiveAction("Slime wants to modify Google Calendar", confirmDetails))
+                if (!await ConfirmSensitiveActionAsync("Slime wants to modify Google Calendar", confirmDetails))
                 {
                     sb.AppendLine($"- DECLINED BY USER ({req.Title}): The user declined the calendar {actionVerb.ToLowerInvariant()} confirmation. Do not retry unless asked.");
                     continue;
@@ -3254,7 +3288,7 @@ namespace SlimeHelper
                     $"\nMessage:\n{req.Text}\n\n" +
                     "Send this message to Slack?";
 
-                if (!ConfirmSensitiveAction("Slime wants to send a Slack message", confirmDetails, alwaysRequire: true))
+                if (!await ConfirmSensitiveActionAsync("Slime wants to send a Slack message", confirmDetails, alwaysRequire: true))
                 {
                     sb.AppendLine($"- DECLINED BY USER ({req.Channel}): The user declined sending this Slack message. Do not retry unless asked.");
                     continue;
@@ -3305,7 +3339,7 @@ namespace SlimeHelper
                     $"{req.Body}\n\n" +
                     "Post this PR comment to GitHub?";
 
-                if (!ConfirmSensitiveAction("Slime wants to comment on a GitHub PR", confirmDetails, alwaysRequire: true))
+                if (!await ConfirmSensitiveActionAsync("Slime wants to comment on a GitHub PR", confirmDetails, alwaysRequire: true))
                 {
                     sb.AppendLine($"- DECLINED BY USER (PR #{req.PrNumber}): The user declined posting this PR comment. Do not retry unless asked.");
                     continue;
@@ -3353,7 +3387,7 @@ namespace SlimeHelper
                     (!string.IsNullOrWhiteSpace(req.Reason) ? $"\nReason: {req.Reason}\n" : "") +
                     "\nAllow Slime to run this command?";
 
-                if (!ConfirmSensitiveAction("Slime wants to run a terminal command", confirmDetails, alwaysRequire: true))
+                if (!await ConfirmSensitiveActionAsync("Slime wants to run a terminal command", confirmDetails, alwaysRequire: true))
                 {
                     sb.AppendLine($"- DECLINED BY USER: The user declined running `{req.Command}`. Do not retry unless asked.");
                     continue;
@@ -3435,7 +3469,7 @@ namespace SlimeHelper
                     $"{argPreview}\n\n" +
                     "Allow this MCP tool call?";
 
-                if (!ConfirmSensitiveAction("Slime wants to call an external MCP tool", confirmDetails))
+                if (!await ConfirmSensitiveActionAsync("Slime wants to call an external MCP tool", confirmDetails))
                 {
                     sb.AppendLine($"Tool `{call.Name}`: DECLINED BY USER (or blocked from remote Discord session). Do not retry unless asked.");
                     continue;
