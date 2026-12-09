@@ -35,6 +35,16 @@ namespace SlimeHelper
         public bool HasLiveAmplitude => _hasLiveAmplitude;
         public float CurrentSpeechAmplitude => Volatile.Read(ref _currentAmplitude);
         public string LastTtsProviderUsed { get; private set; } = "";
+        public string LastTtsError { get; private set; } = "";
+
+        public void ResetTtsCooldowns()
+        {
+            _kittenTts.ResetCooldown();
+            LastTtsError = "";
+        }
+
+        public string GetTtsDiagnostics(SlimeSettings cfg) =>
+            $"Enabled={cfg.VoiceTtsEnabled}, Engine={cfg.VoiceTtsEngine}, LastUsed={(string.IsNullOrWhiteSpace(LastTtsProviderUsed) ? "(none)" : LastTtsProviderUsed)}, KittenErr={(string.IsNullOrWhiteSpace(_kittenTts.LastError) ? "none" : _kittenTts.LastError)}, EdgeErr={(string.IsNullOrWhiteSpace(_edgeTts.LastError) ? "none" : _edgeTts.LastError)}, PipelineErr={(string.IsNullOrWhiteSpace(LastTtsError) ? "none" : LastTtsError)}";
 
         public event Action? RecordingAutoStoppedBySilence;
 
@@ -145,7 +155,10 @@ namespace SlimeHelper
                 }
             }
             catch (OperationCanceledException) { }
-            catch { }
+            catch (Exception ex)
+            {
+                LastTtsError = ex.Message;
+            }
             finally
             {
                 if (!ct.IsCancellationRequested)

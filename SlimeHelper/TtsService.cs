@@ -110,6 +110,12 @@ namespace SlimeHelper
         private DateTime _unavailableUntil = DateTime.MinValue;
         public string LastError { get; private set; } = "";
 
+        public void ResetCooldown()
+        {
+            _unavailableUntil = DateTime.MinValue;
+            LastError = "";
+        }
+
         public async Task<TtsAudioClip?> SynthesizeAsync(
             string text,
             string modelId = "KittenML/kitten-tts-2-nano",
@@ -152,7 +158,7 @@ namespace SlimeHelper
                 await _process.StandardInput.FlushAsync(ct);
 
                 using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
 
                 string? line = await _process.StandardOutput.ReadLineAsync(timeoutCts.Token);
                 if (string.IsNullOrWhiteSpace(line))

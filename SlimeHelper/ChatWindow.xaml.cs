@@ -1374,7 +1374,7 @@ namespace SlimeHelper
                 }
                 else
                 {
-                    AddSystemMessage($"🔊 Voice TTS is currently **{(settings.VoiceTtsEnabled ? "ON" : "OFF")}**. Use `/tts on` or `/tts off`.");
+                    AddSystemMessage($"🔊 Voice TTS is currently **{(settings.VoiceTtsEnabled ? "ON" : "OFF")}**. Use `/tts on` or `/tts off`.\n`{_mainWindow.VoiceService.GetTtsDiagnostics(settings)}`");
                 }
                 return;
             }

@@ -371,8 +371,8 @@
                                         </Expander>
 
                                         <!-- Message Content (Selectable + Markdown rendered) -->
-                                        <RichTextBox local:MarkdownHelper.Markdown="{Binding Text, Mode=OneWay}"
-                                                     Foreground="{Binding TextColor}"
+                                        <RichTextBox Foreground="{Binding TextColor}"
+                                                     local:MarkdownHelper.Markdown="{Binding Text, Mode=OneWay}"
                                                      FontSize="13"
                                                      FontFamily="Segoe UI"
                                                      IsReadOnly="True"

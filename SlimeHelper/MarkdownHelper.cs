@@ -73,9 +73,13 @@ namespace SlimeHelper
             {
                 PagePadding = new Thickness(0),
                 FontFamily = rtb.FontFamily,
-                FontSize = rtb.FontSize,
-                Foreground = rtb.Foreground
+                FontSize = rtb.FontSize
             };
+            // Bind FlowDocument.Foreground dynamically to RichTextBox.Foreground so XAML binding order never leaves black text
+            doc.SetBinding(FlowDocument.ForegroundProperty, new System.Windows.Data.Binding(nameof(Control.Foreground))
+            {
+                Source = rtb
+            });
 
             var para = new Paragraph { Margin = new Thickness(0) };
             PopulateInlines(para.Inlines, markdown, rtb.FontSize);

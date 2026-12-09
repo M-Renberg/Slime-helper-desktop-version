@@ -70,7 +70,7 @@ namespace SlimeHelper
         {
             get
             {
-                if (IsSystem) return new SolidColorBrush(Color.FromRgb(156, 163, 175)); // Muted gray
+                if (IsSystem) return new SolidColorBrush(Color.FromRgb(203, 213, 225)); // Crisp readable light slate
                 return Brushes.White;
             }
         }

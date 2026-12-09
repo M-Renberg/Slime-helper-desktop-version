@@ -304,6 +304,7 @@ namespace SlimeHelper
         {
             var previewSettings = _mainWindow.LoadFullSettings();
             ApplyVoiceControlsToSettings(previewSettings);
+            _mainWindow.VoiceService.ResetTtsCooldowns();
             _mainWindow.VoiceService.SpeakAsync(
                 "Hey! Your build passed with zero errors, and you have a meeting in fifteen minutes.",
                 previewSettings);
@@ -391,6 +392,7 @@ namespace SlimeHelper
                 _brainManager.RelocateToObsidian(s.ObsidianVaultPath);
             }
 
+            _mainWindow.VoiceService.ResetTtsCooldowns();
             if (!s.VoiceTtsEnabled)
             {
                 _mainWindow.VoiceService.StopSpeaking();

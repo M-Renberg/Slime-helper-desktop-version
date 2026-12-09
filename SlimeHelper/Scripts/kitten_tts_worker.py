@@ -107,6 +107,11 @@ def main():
 
         tts = KittenTTS2Tiny(model_id, backend="onnx")
         sample_rate = getattr(tts, "sample_rate", 24000)
+        # Pre-warm spaCy/Misaki/ONNX frontend during startup so the first sentence never hits a synthesis timeout
+        try:
+            _ = tts.generate("Hi.", voice="Serena", speed=1.0)
+        except Exception:
+            pass
         send_json({"ready": True, "model": model_id, "sample_rate": sample_rate})
     except Exception as ex:
         send_json({"ready": False, "error": str(ex)})
