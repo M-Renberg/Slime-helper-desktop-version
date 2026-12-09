@@ -89,6 +89,7 @@ namespace SlimeHelper
 
             VadAutoStopCheck.IsChecked = s.VoiceVadAutoStopEnabled;
             PttHotkeyCombo.Text = string.IsNullOrWhiteSpace(s.VoicePttHotkey) ? GlobalHotkeyHelper.DefaultPttHotkey : s.VoicePttHotkey;
+            SelectComboByTag(PttMouseCombo, string.IsNullOrWhiteSpace(s.VoicePttMouseButton) ? "Mouse5" : s.VoicePttMouseButton);
             SelectComboByTag(SttProviderCombo, string.IsNullOrWhiteSpace(s.VoiceSttProvider) ? "Auto" : s.VoiceSttProvider);
             GroqKeyBox.Text = s.GroqApiKey ?? "";
             WhisperCliPathBox.Text = s.WhisperCliPath ?? "";
@@ -327,6 +328,7 @@ namespace SlimeHelper
 
             s.VoiceVadAutoStopEnabled = VadAutoStopCheck.IsChecked == true;
             s.VoicePttHotkey = string.IsNullOrWhiteSpace(PttHotkeyCombo.Text) ? GlobalHotkeyHelper.DefaultPttHotkey : PttHotkeyCombo.Text.Trim();
+            s.VoicePttMouseButton = (PttMouseCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Mouse5";
             s.VoiceSttProvider = (SttProviderCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Auto";
             s.GroqApiKey = GroqKeyBox.Text.Trim();
             s.WhisperCliPath = WhisperCliPathBox.Text.Trim();
@@ -403,6 +405,7 @@ namespace SlimeHelper
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
             }
+            _mainWindow.ConfigureMousePttButton(s.VoicePttMouseButton);
             _mainWindow.StartDiscordBridgeIfConfigured();
             _mainWindow.RefreshPhase5MenuChecks();
 

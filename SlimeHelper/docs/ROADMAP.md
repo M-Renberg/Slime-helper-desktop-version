@@ -97,15 +97,20 @@ Allt som redan är byggt och levererat (Fas 1–10, **14 av 20 punkter**) finns 
 
 ## Parkerade idéer (Backlog)
 
+### GitHub-integration för WSL-repos (`get_open_prs`, CI-loggar & `GitHubWatcher`)
+- **Status:** Parkerad tills vidare (WSL-filsökning, `\\wsl.localhost\`-sökvägar och WSL-git/terminal fungerar via #21).
+- **Plan vid behov:**
+  - Låt `GitHubService` / `GitHubWatcher` lösa `git remote get-url origin` via `WslBridgeService` när ett bundet eller nämnt repo ligger under `\\wsl.localhost\<distro>\...` (t.ex. `brandaboutme`).
+  - Lägg till valfri `repo`-parameter (t.ex. `owner/repo` eller lokal/WSL-sökväg) på `get_open_prs`, `get_github_failure_logs` och `comment_github_pr` samt stöd för att binda WSL-repos direkt till trådar/watchers.
+
 ### TTS-inställningar & röstmotor-diagnostik
 - **Status:** Parkerad tills vidare (Kitten TTS 2 Tiny `Serena` fungerar nu direkt när den väljs i Settings).
 - **Förbättringar att ta senare:**
   - Visa tydligt i `SettingsWindow` vilken TTS-motor som faktiskt spelades vid **🔊 Test Voice** (samt ev. felorsak i klartext om en motor faller tillbaka i `Auto`-läge).
   - Bättre `Auto`-prioritering / nollställning av `_unavailableUntil`-cooldown när användaren ändrar inställningar eller sparar i `SettingsWindow` (så ett tillfälligt fel inte låser bort Kitten TTS i 5 minuter).
 
-### Push-to-Talk via musens sidoknappar (`Mouse 4` / `Mouse 5`)
-- **Status:** Parkerad tills vidare (`Win+Alt+V` via Win32 `RegisterHotKey` täcker tangentbordsbehovet konfliktfri idag).
-- **Plan vid behov:** Lättviktig opt-in `WH_MOUSE_LL` (eller Raw Input `WM_INPUT`) lyssnare för `XBUTTON1` (`Mouse 4`) / `XBUTTON2` (`Mouse 5`) så man kan koda och prata helt utan tangentbordsgenväg.
+### Push-to-Talk via musens sidoknappar (`Mouse 5` / `Mouse 4`) ✅
+- **Status:** Implementerad via `GlobalMousePttWatcher.cs` (`WH_MOUSE_LL`, `XBUTTON2` = Framåt / `Mouse 5` som default, sväljer framåt/bakåt-navigering i webbläsare och IDE, konfigurerbar i `SettingsWindow`).
 
 ### Telegram-brygga (Long Polling + fjärrgodkännande)
 - **Status:** Parkerad tills vidare (Discord-bryggan + fjärrgodkännande täcker mobilbehovet idag).

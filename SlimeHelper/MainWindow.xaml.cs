@@ -88,6 +88,7 @@ namespace SlimeHelper
         private BackgroundAgentQueue _backgroundAgentQueue = null!;
         public BackgroundAgentQueue BackgroundAgents => _backgroundAgentQueue;
         private readonly DiscordBridgeService _discordBridge = new();
+        private readonly GlobalMousePttWatcher _mousePttWatcher = new();
         public VoiceService VoiceService { get; } = new();
         public SlackWatcher SlackWatcher => _slackWatcher;
 
@@ -606,6 +607,8 @@ namespace SlimeHelper
             RunStatusCheck();
             RefreshPhase5MenuChecks();
             VoiceService.RecordingAutoStoppedBySilence += OnVoiceAutoStoppedBySilence;
+            _mousePttWatcher.OnPushToTalkPressed += OnMousePushToTalkPressed;
+            _mousePttWatcher.Configure(settings.VoicePttMouseButton);
             SourceInitialized += OnMainWindowSourceInitialized;
 
             Closed += (s, e) => DisposeAllServices();
@@ -618,6 +621,8 @@ namespace SlimeHelper
             _servicesDisposed = true;
 
             VoiceService.RecordingAutoStoppedBySilence -= OnVoiceAutoStoppedBySilence;
+            _mousePttWatcher.OnPushToTalkPressed -= OnMousePushToTalkPressed;
+            try { _mousePttWatcher.Dispose(); } catch { }
             UnregisterPttHotkey();
             if (_hotkeyHwndSource != null)
             {
@@ -2473,6 +2478,16 @@ namespace SlimeHelper
             }
         }
 
+        public void ConfigureMousePttButton(string? mouseButtonSetting)
+        {
+            _mousePttWatcher.Configure(mouseButtonSetting);
+        }
+
+        private void OnMousePushToTalkPressed()
+        {
+            Dispatcher.InvokeAsync(ToggleGlobalPushToTalk);
+        }
+
         private IntPtr WndProcHotkeyHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             if (msg == GlobalHotkeyHelper.WM_HOTKEY && wParam.ToInt32() == PttHotkeyId)
@@ -2517,7 +2532,10 @@ namespace SlimeHelper
 
                 PlaySounds("Poke.wav");
                 _chatWindow?.SetPushToTalkRecordingUi();
-                string hk = string.IsNullOrWhiteSpace(ActivePttHotkeyLabel) ? GlobalHotkeyHelper.DefaultPttHotkey : ActivePttHotkeyLabel;
+                string mouseLabel = GlobalMousePttWatcher.FormatButtonLabel(settings.VoicePttMouseButton);
+                string hk = !string.IsNullOrWhiteSpace(mouseLabel)
+                    ? mouseLabel
+                    : (string.IsNullOrWhiteSpace(ActivePttHotkeyLabel) ? GlobalHotkeyHelper.DefaultPttHotkey : ActivePttHotkeyLabel);
                 string stopHint = settings.VoiceVadAutoStopEnabled ? $"pause speaking or press {hk}" : $"press {hk} again";
                 ShowTempMessage($"🎙️ Listening... {stopHint} to send!", "THINKING", 15);
                 _chatWindow?.AddSystemMessage($"🎙️ Listening... {stopHint} to send.");
