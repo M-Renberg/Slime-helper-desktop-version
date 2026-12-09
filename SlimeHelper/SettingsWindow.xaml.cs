@@ -77,6 +77,20 @@ namespace SlimeHelper
             DiscordUserIdBox.Text = s.DiscordAllowedUserId ?? "";
 
             VoiceTtsCheck.IsChecked = s.VoiceTtsEnabled;
+            SelectComboByTag(TtsEngineCombo, string.IsNullOrWhiteSpace(s.VoiceTtsEngine) ? "Auto" : s.VoiceTtsEngine);
+            KittenModelCombo.Text = string.IsNullOrWhiteSpace(s.KittenTtsModel) ? "KittenML/kitten-tts-2-nano" : s.KittenTtsModel;
+            KittenVoiceBox.Text = string.IsNullOrWhiteSpace(s.KittenTtsVoice) ? "Serena" : s.KittenTtsVoice;
+            KittenSpeedBox.Text = (s.KittenTtsSpeed <= 0 ? 1.0 : s.KittenTtsSpeed).ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture);
+            EdgeVoiceCombo.Text = string.IsNullOrWhiteSpace(s.EdgeTtsVoice) ? "en-US-AvaMultilingualNeural" : s.EdgeTtsVoice;
+            EdgeRateBox.Text = string.IsNullOrWhiteSpace(s.EdgeTtsRate) ? "+0%" : s.EdgeTtsRate;
+            EdgePitchBox.Text = string.IsNullOrWhiteSpace(s.EdgeTtsPitch) ? "+0Hz" : s.EdgeTtsPitch;
+
+            VadAutoStopCheck.IsChecked = s.VoiceVadAutoStopEnabled;
+            SelectComboByTag(SttProviderCombo, string.IsNullOrWhiteSpace(s.VoiceSttProvider) ? "Auto" : s.VoiceSttProvider);
+            GroqKeyBox.Text = s.GroqApiKey ?? "";
+            WhisperCliPathBox.Text = s.WhisperCliPath ?? "";
+            WhisperModelPathBox.Text = s.WhisperModelPath ?? "";
+
             ApprovalGateCheck.IsChecked = s.RequireApprovalForSensitiveActions;
             RoamingCheck.IsChecked = s.AllowDesktopRoaming;
             AutoStartCheck.IsChecked = s.AutoStartWithWindows;
@@ -266,6 +280,52 @@ namespace SlimeHelper
             }
         }
 
+        private static void SelectComboByTag(ComboBox combo, string tag)
+        {
+            combo.SelectedIndex = 0;
+            foreach (ComboBoxItem item in combo.Items)
+            {
+                if (string.Equals(item.Tag?.ToString(), tag, StringComparison.OrdinalIgnoreCase))
+                {
+                    combo.SelectedItem = item;
+                    return;
+                }
+            }
+        }
+
+        private void TestVoice_Click(object sender, RoutedEventArgs e)
+        {
+            var previewSettings = _mainWindow.LoadFullSettings();
+            ApplyVoiceControlsToSettings(previewSettings);
+            _mainWindow.VoiceService.SpeakAsync(
+                "Hey! Your build passed with zero errors, and you have a meeting in fifteen minutes.",
+                previewSettings);
+        }
+
+        private void StopVoice_Click(object sender, RoutedEventArgs e)
+        {
+            _mainWindow.VoiceService.StopSpeaking();
+        }
+
+        private void ApplyVoiceControlsToSettings(SlimeSettings s)
+        {
+            s.VoiceTtsEnabled = VoiceTtsCheck.IsChecked == true;
+            s.VoiceTtsEngine = (TtsEngineCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Auto";
+            s.KittenTtsModel = KittenModelCombo.Text.Trim();
+            s.KittenTtsVoice = string.IsNullOrWhiteSpace(KittenVoiceBox.Text) ? "Serena" : KittenVoiceBox.Text.Trim();
+            if (double.TryParse(KittenSpeedBox.Text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double spd))
+                s.KittenTtsSpeed = Math.Clamp(spd, 0.7, 1.5);
+            s.EdgeTtsVoice = string.IsNullOrWhiteSpace(EdgeVoiceCombo.Text) ? "en-US-AvaMultilingualNeural" : EdgeVoiceCombo.Text.Trim();
+            s.EdgeTtsRate = string.IsNullOrWhiteSpace(EdgeRateBox.Text) ? "+0%" : EdgeRateBox.Text.Trim();
+            s.EdgeTtsPitch = string.IsNullOrWhiteSpace(EdgePitchBox.Text) ? "+0Hz" : EdgePitchBox.Text.Trim();
+
+            s.VoiceVadAutoStopEnabled = VadAutoStopCheck.IsChecked == true;
+            s.VoiceSttProvider = (SttProviderCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Auto";
+            s.GroqApiKey = GroqKeyBox.Text.Trim();
+            s.WhisperCliPath = WhisperCliPathBox.Text.Trim();
+            s.WhisperModelPath = WhisperModelPathBox.Text.Trim();
+        }
+
         private void OpenSkillsFolder_Click(object sender, RoutedEventArgs e)
         {
             string folder = _brainManager.SkillsFolderPath;
@@ -302,7 +362,7 @@ namespace SlimeHelper
             s.DiscordBotToken = DiscordTokenBox.Text.Trim();
             s.DiscordAllowedUserId = DiscordUserIdBox.Text.Trim();
 
-            s.VoiceTtsEnabled = VoiceTtsCheck.IsChecked == true;
+            ApplyVoiceControlsToSettings(s);
             s.RequireApprovalForSensitiveActions = ApprovalGateCheck.IsChecked == true;
             s.AllowDesktopRoaming = RoamingCheck.IsChecked == true;
             s.AutoStartWithWindows = AutoStartCheck.IsChecked == true;

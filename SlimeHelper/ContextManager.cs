@@ -62,6 +62,25 @@ namespace SlimeHelper
         public string DiscordBotToken { get; set; } = "";
         public string DiscordAllowedUserId { get; set; } = "";
         public bool VoiceTtsEnabled { get; set; } = false;
+        /// <summary>
+        /// TTS engine mode: "Auto" (KittenTTS -> Edge Neural -> SAPI), "KittenTTS", "EdgeNeural", or "WindowsSapi".
+        /// </summary>
+        public string VoiceTtsEngine { get; set; } = "Auto";
+        public string KittenTtsModel { get; set; } = "KittenML/kitten-tts-2-nano";
+        public string KittenTtsVoice { get; set; } = "Serena";
+        public double KittenTtsSpeed { get; set; } = 1.0;
+        public string KittenPythonPath { get; set; } = "python";
+        public string EdgeTtsVoice { get; set; } = "en-US-AvaMultilingualNeural";
+        public string EdgeTtsRate { get; set; } = "+0%";
+        public string EdgeTtsPitch { get; set; } = "+0Hz";
+        /// <summary>
+        /// STT engine mode: "Auto" (WhisperCli -> Groq -> Gemini), "Gemini", "Groq", or "WhisperCli".
+        /// </summary>
+        public string VoiceSttProvider { get; set; } = "Auto";
+        public string GroqApiKey { get; set; } = "";
+        public string WhisperCliPath { get; set; } = "";
+        public string WhisperModelPath { get; set; } = "";
+        public bool VoiceVadAutoStopEnabled { get; set; } = true;
         public List<McpServerConfig> McpServers { get; set; } = new();
 
         public static string GetPrimarySettingsPath()

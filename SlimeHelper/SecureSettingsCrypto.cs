@@ -122,6 +122,19 @@ namespace SlimeHelper
                 DiscordBotToken = Protect(source.DiscordBotToken),
                 DiscordAllowedUserId = source.DiscordAllowedUserId,
                 VoiceTtsEnabled = source.VoiceTtsEnabled,
+                VoiceTtsEngine = source.VoiceTtsEngine,
+                KittenTtsModel = source.KittenTtsModel,
+                KittenTtsVoice = source.KittenTtsVoice,
+                KittenTtsSpeed = source.KittenTtsSpeed,
+                KittenPythonPath = source.KittenPythonPath,
+                EdgeTtsVoice = source.EdgeTtsVoice,
+                EdgeTtsRate = source.EdgeTtsRate,
+                EdgeTtsPitch = source.EdgeTtsPitch,
+                VoiceSttProvider = source.VoiceSttProvider,
+                GroqApiKey = Protect(source.GroqApiKey),
+                WhisperCliPath = source.WhisperCliPath,
+                WhisperModelPath = source.WhisperModelPath,
+                VoiceVadAutoStopEnabled = source.VoiceVadAutoStopEnabled,
                 McpServers = new List<McpServerConfig>()
             };
 
@@ -190,6 +203,7 @@ namespace SlimeHelper
             settings.GitHubToken = UnprotectField(settings.GitHubToken);
             settings.SlackToken = UnprotectField(settings.SlackToken);
             settings.DiscordBotToken = UnprotectField(settings.DiscordBotToken);
+            settings.GroqApiKey = UnprotectField(settings.GroqApiKey);
 
             if (settings.McpServers != null)
             {

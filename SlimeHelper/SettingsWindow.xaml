@@ -168,10 +168,97 @@
             <TabItem Header="🛡️ Voice &amp; Safety">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
                     <StackPanel>
-                        <TextBlock Text="Voice &amp; Audio" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                        <CheckBox x:Name="VoiceTtsCheck" Content="Enable Voice TTS (Windows SAPI reads Slime's replies aloud)"/>
-                        <TextBlock Text="Tip: Press Ctrl+Alt+V anywhere on Windows (or click 🎙️ in Chat) to toggle Push-to-Talk voice recording."
-                                   FontSize="12" Foreground="#9AA3C2" TextWrapping="Wrap" Margin="0,2,0,14"/>
+                        <TextBlock Text="Voice &amp; Text-to-Speech (100% Free Stack)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <CheckBox x:Name="VoiceTtsCheck" Content="Enable Voice TTS (reads Slime's replies aloud with live lip-sync)"/>
+
+                        <Border Background="#141724" BorderBrush="#2C314A" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,4,0,12">
+                            <StackPanel>
+                                <TextBlock Text="TTS Engine Priority" FontSize="12" Foreground="#9AA3C2"/>
+                                <ComboBox x:Name="TtsEngineCombo" Height="30" Margin="0,2,0,8">
+                                    <ComboBoxItem Content="Auto (Kitten TTS 2 → Edge Neural → SAPI)" Tag="Auto"/>
+                                    <ComboBoxItem Content="Kitten TTS 2 Tiny (Local 17 MB ONNX)" Tag="KittenTTS"/>
+                                    <ComboBoxItem Content="Microsoft Edge Neural (0 MB, 0% CPU)" Tag="EdgeNeural"/>
+                                    <ComboBoxItem Content="Windows SAPI (Offline Fallback)" Tag="WindowsSapi"/>
+                                </ComboBox>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="2*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="70"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                        <TextBlock Text="Kitten TTS Model" FontSize="11" Foreground="#9AA3C2"/>
+                                        <ComboBox x:Name="KittenModelCombo" Height="28" IsEditable="True">
+                                            <ComboBoxItem Content="KittenML/kitten-tts-2-nano"/>
+                                            <ComboBoxItem Content="KittenML/kitten-tts-2-mini"/>
+                                            <ComboBoxItem Content="KittenML/kitten-tts-2-pico"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="0,0,6,0">
+                                        <TextBlock Text="Kitten Voice" FontSize="11" Foreground="#9AA3C2"/>
+                                        <TextBox x:Name="KittenVoiceBox"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Speed" FontSize="11" Foreground="#9AA3C2"/>
+                                        <TextBox x:Name="KittenSpeedBox"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="2*"/>
+                                        <ColumnDefinition Width="80"/>
+                                        <ColumnDefinition Width="80"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                        <TextBlock Text="Edge Neural Fallback Voice" FontSize="11" Foreground="#9AA3C2"/>
+                                        <ComboBox x:Name="EdgeVoiceCombo" Height="28" IsEditable="True">
+                                            <ComboBoxItem Content="en-US-AvaMultilingualNeural"/>
+                                            <ComboBoxItem Content="en-US-AvaNeural"/>
+                                            <ComboBoxItem Content="Auto"/>
+                                            <ComboBoxItem Content="sv-SE-SofieNeural"/>
+                                            <ComboBoxItem Content="sv-SE-HilleviNeural"/>
+                                            <ComboBoxItem Content="en-US-EmmaMultilingualNeural"/>
+                                            <ComboBoxItem Content="en-US-AnaNeural"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="0,0,6,0">
+                                        <TextBlock Text="Rate" FontSize="11" Foreground="#9AA3C2"/>
+                                        <TextBox x:Name="EdgeRateBox"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Pitch" FontSize="11" Foreground="#9AA3C2"/>
+                                        <TextBox x:Name="EdgePitchBox"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="🔊 Test Voice" Margin="0,0,8,0" Click="TestVoice_Click"/>
+                                    <Button Content="⏹️ Stop" Click="StopVoice_Click"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#141724" BorderBrush="#2C314A" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="🎙️ Speech-to-Text &amp; Adaptive VAD (Push-to-Talk: Ctrl+Alt+V)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <CheckBox x:Name="VadAutoStopCheck" Content="Auto-stop recording when you pause speaking (Adaptive VAD)"/>
+                                <TextBlock Text="STT Provider (works with any chat LLM)" FontSize="12" Foreground="#9AA3C2" Margin="0,4,0,2"/>
+                                <ComboBox x:Name="SttProviderCombo" Height="30" Margin="0,0,0,8">
+                                    <ComboBoxItem Content="Auto (Whisper CLI → Groq → Gemini)" Tag="Auto"/>
+                                    <ComboBoxItem Content="Gemini Multimodal STT (uses Gemini Key)" Tag="Gemini"/>
+                                    <ComboBoxItem Content="Groq Whisper (Free Tier, ultra-fast)" Tag="Groq"/>
+                                    <ComboBoxItem Content="Local whisper-cli.exe (100% Offline)" Tag="WhisperCli"/>
+                                </ComboBox>
+                                <TextBlock Text="Groq API Key (optional, free tier — DPAPI encrypted)" FontSize="11" Foreground="#9AA3C2"/>
+                                <TextBox x:Name="GroqKeyBox" Margin="0,2,0,6"/>
+                                <TextBlock Text="Local whisper-cli.exe Path (optional)" FontSize="11" Foreground="#9AA3C2"/>
+                                <TextBox x:Name="WhisperCliPathBox" Margin="0,2,0,6"/>
+                                <TextBlock Text="Local Whisper GGML Model Path (optional, e.g. ggml-small.bin)" FontSize="11" Foreground="#9AA3C2"/>
+                                <TextBox x:Name="WhisperModelPathBox" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
 
                         <TextBlock Text="Security &amp; Human-in-the-Loop" FontWeight="SemiBold" Margin="0,0,0,6"/>
                         <CheckBox x:Name="ApprovalGateCheck" Content="Require explicit approval prompts for Google Calendar &amp; external MCP tools"/>

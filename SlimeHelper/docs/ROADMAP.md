@@ -146,8 +146,8 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 | **P0** | **#14** | ✅ MCP 2.0: `Env`-variabler, Streamable HTTP/SSE, `resources` & `prompts` | Ekosystem | Hög / Låg–Medel | #18 (för tokens) | Fas 8 |
 | **P0** | **#20** | ✅ Modularisera agentloopen (`SlimeAgentRunner`) + `SlimeHelper.Tests` | Arkitektur | Hög / Medel | Inga | Fas 8 |
 | **P1** | **#15** | ✅ Parallella read-only-verktyg (`Task.WhenAll`) & bakgrundsagenter | Agentkraft | Hög / Medel | #20 | Fas 8 |
-| **P1** | **#1** | Naturlig neural TTS (`KokoroSharp` / moln-TTS) + amplitud-läppsynk | Röst | Hög / Medel | Inga | Fas 9 |
-| **P1** | **#2** | Provider-oberoende lokal STT (`Whisper.net`) + Silero VAD (`VadSharp`) | Röst | Hög / Medel | Inga | Fas 9 |
+| **P1** | **#1** | ✅ Naturlig neural TTS (Kitten TTS 2 Tiny `Serena` + Edge Neural `Ava` + SAPI) + realtids-läppsynk | Röst | Hög / Medel | Inga | Fas 9 |
+| **P1** | **#2** | ✅ Provider-oberoende STT (Gemini / Groq / `whisper-cli`) + Adaptiv C# VAD | Röst | Hög / Medel | Inga | Fas 9 |
 | **P1** | **#12** | ✅ Automatisk LLM-komprimering av trådar & bakgrundsextraktion till minne | Minne | Hög / Låg–Medel | #13 (gärna) | Fas 9 |
 | **P1** | **#13** | ✅ Hybrid modell-routing (Fast/Smart/Lokal) + token- & kostnadsspårning | AI & Kostnad | Hög / Medel | #20 | Fas 9 |
 | **P1** | **#10** | ✅ Hybrid RAG i `SlimeMemory` & Obsidian (BM25 + SIMD-vektorsökning + RRF) | Minne | Hög / Medel–Hög | Inga | Fas 9 |
@@ -222,25 +222,26 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 
 ## Fas 9 – Naturlig Röst, Smartare Minne & Hybrid-Routing (P1)
 
-### #1 Naturlig neural TTS (`KokoroSharp` / moln-TTS) + amplitudstyrd läppsynk `[P1]`
-- **Nuläge / Problem:** `VoiceService.cs` använder Windows SAPI (`SAPI.SpVoice`), robotaktigt och utan verklig synk mot munrörelser.
-- **Rekommenderad teknisk lösning (.NET 10 / WPF):**
-  - Inför ett `ITtsProvider`-gränssnitt med tre valbara motorer i `SettingsWindow`:
-    1. **Lokal Neural (Rekommenderad default, gratis & offline):** `KokoroSharp` / `KokoroOnnx` (82M-parametermodell på `Microsoft.ML.OnnxRuntime`, hög kvalitet på CPU, ~300 MB modell som laddas ner on-demand första gången) eller **Piper ONNX** för ultrasnabb CPU-respons inkl. svenska röster.
-    2. **Moln-TTS (högsta uttrycksfullhet):** Gemini TTS / OpenAI `/v1/audio/speech` / ElevenLabs via `HttpClient` (återanvänder befintliga API-nycklar).
-    3. **Windows SAPI** som noll-nedladdnings-fallback.
-  - Spela upp PCM/WAV via `NAudio` (`WaveOutEvent`) och räkna ut RMS-ljudnivå per 30 ms-frame som direkt driver `mouth-open` (`ScaleY`) i Paper-Doll-motorn!
-  - Stöd menings-chunking (börja spela mening 1 medan LLM:en fortfarande strömmar mening 2) + direkt `StopSpeaking()` vid avbrott (*barge-in*).
-- **Varför detta är bäst:** Ger låg latens (strömmat ljud), riktig amplitudsynkad läppsynk och valfrihet mellan gratis lokal neural röst och molnkvalitet.
+### #1 Naturlig neural TTS (Kitten TTS 2 Tiny `Serena` + Edge Neural `Ava` + SAPI fallback) `[P1]` ✅
+- **Nuläge / Problem:** `VoiceService.cs` använder Windows SAPI (`SAPI.SpVoice`), robotaktigt och utan verklig synk mot munrörelser (`_talkingUntil` är hårdkodad till max 2,2 s).
+- **Rekommenderad teknisk lösning (.NET 10 / WPF – 0 % lokal CPU/RAM, 100 % gratis):**
+  - Inför `ITtsProvider` med tre steg utan nya NuGet-paket:
+    1. **Microsoft Edge Neural TTS (`EdgeTtsProvider` via inbyggd `ClientWebSocket` + `Sec-MS-GEC`):** 0 kr, 0 API-nycklar, 0 % lokal CPU/RAM, utmärkt svenska (`sv-SE-SofieNeural`, `sv-SE-HilleviNeural`) och engelska (`en-US-AnaNeural`, `en-US-JennyNeural`, `en-US-AvaMultilingualNeural`), med valfri **auto-språkdetektering** per svar.
+    2. **Exakt `WordBoundary`-läppsynk:** Edge WebSocket levererar ord-tidstämplar i millisekunder bredvid MP3-ljudet → driver Paper-Doll `PdMouthOpen` (`ScaleY` + synlighet) exakt i takt med talet via WPF `MediaPlayer`, med menings-chunking och omedelbar *barge-in* (`StopSpeaking()`).
+    3. **Windows OneCore / SAPI fallback:** Om internet saknas eller Edge returnerar `403` faller Slime automatiskt och sömlöst tillbaka till installerade Windows-röster.
+  - Röstval, hastighet (`Rate`), tonhöjd (`Pitch`) och *"Test Voice"*-knapp direkt i `SettingsWindow` → *Voice & Safety* samt `/tts voice <namn>`.
+- **Varför detta är bäst:** Ger uttrycksfull neural röst på både svenska och engelska med noll CPU/RAM-belastning, noll kostnad och garanterad offline-fallback.
 
-### #2 Provider-oberoende lokal STT (`Whisper.net`) + Silero VAD (`VadSharp`) `[P1]`
-- **Nuläge / Problem:** Push-to-Talk via `winmm.dll` kräver Gemini för ljudförståelse och saknar VAD/handsfree.
-- **Rekommenderad teknisk lösning (.NET 10 / WPF):**
-  - Byt inspelning i `VoiceService.cs` från MCI (`mciSendString`) till **`NAudio` (`WaveInEvent`, 16 kHz mono PCM)** för direkt strömmande ljudbuffert utan temporära WAV-filer på disk.
-  - Lägg till **`VadSharp`** (Silero VAD v5 på ONNX, ~2 MB, <1 ms/frame) för att automatiskt klippa bort tystnad och valfritt detektera när användaren slutar prata (handsfree-läge).
-  - Lägg till **`Whisper.net`** (C#-wrapper för `whisper.cpp` med `ggml-base` eller `ggml-small` för bra svenska+engelska) som lokal STT-motor – plus valfri snabb moln-STT (Groq/OpenAI Whisper API) om datorn har begränsad CPU.
-  - Transkriberad text skickas in i den vanliga agentloopen – vilket gör att röststyrning nu fungerar med **alla** providers (Claude, OpenAI, DeepSeek, Ollama, Gemini).
-- **Varför detta är bäst:** Universellt röststöd oavsett LLM, bättre integritet (ljud lämnar inte datorn) och grund för framtida wake-word/samtalsläge.
+### #2 Provider-oberoende STT (Gemini / Groq / valfri lokal `whisper-cli`) + Adaptiv C# VAD `[P1]` ✅
+- **Nuläge / Problem:** Push-to-Talk via `winmm.dll` MCI skriver temp-filer, saknar tystnadsdetektering och fungerar bara när Gemini är vald chatt-provider.
+- **Rekommenderad teknisk lösning (.NET 10 / WPF – 0 % lokal CPU som default, 100 % gratis):**
+  - Byt inspelning i `VoiceService.cs` från MCI till Win32 **`winmm.dll` `waveInOpen`** (16 kHz, 16-bit mono PCM direkt i minnet, inga temp-filer på disk).
+  - Lägg till en lättviktig **adaptiv energi + ZCR VAD i ren C#** (<0,05 ms/frame, 0 MB): trimmar tystnad i början/slutet, stöder valfritt **auto-stopp efter tystnad** (t.ex. 1,3 s) och triggar direkt *barge-in* som tystar pågående TTS när du trycker PTT.
+  - Inför `ISpeechToTextProvider` med tre gratis alternativ:
+    1. **Gemini Multimodal STT** (gratis tier via befintlig `GeminiKey` → transkriberar WAV till text så du kan prata med **Claude, Ollama, DeepSeek, OpenAI och Gemini**).
+    2. **Groq Whisper (`whisper-large-v3-turbo`)** (gratis API-tier, ~200 ms, toppklass på svenska).
+    3. **Valfri lokal `whisper-cli.exe`** (`whisper.cpp`) om du vill köra 100 % offline.
+- **Varför detta är bäst:** Gör Push-to-Talk (`Ctrl+Alt+V`) universellt oavsett chatt-LLM utan att lasta laptopens CPU/RAM.
 
 ### #12 Automatisk LLM-komprimering av trådar & minnesextraktion `[P1]` ✅
 - **Nuläge / Problem:** `AppendToThreadSummary` klipper bara äldre textrader; viktiga beslut i chatten måste sparas manuellt till minnet.

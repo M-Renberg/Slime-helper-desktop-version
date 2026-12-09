@@ -514,6 +514,7 @@ namespace SlimeHelper
             RunStatusCheck();
             RefreshPhase5MenuChecks();
             GlobalWordWatcher.OnPushToTalkHotkey += OnGlobalPushToTalkHotkey;
+            VoiceService.RecordingAutoStoppedBySilence += OnVoiceAutoStoppedBySilence;
 
             Closed += (s, e) => DisposeAllServices();
         }
@@ -525,6 +526,7 @@ namespace SlimeHelper
             _servicesDisposed = true;
 
             GlobalWordWatcher.OnPushToTalkHotkey -= OnGlobalPushToTalkHotkey;
+            VoiceService.RecordingAutoStoppedBySilence -= OnVoiceAutoStoppedBySilence;
             _brainManager.MessagesEvicted -= OnBrainMessagesEvicted;
             try { _compactionService.Dispose(); } catch { }
             try { _ragIndex.Dispose(); } catch { }
@@ -2255,19 +2257,32 @@ namespace SlimeHelper
             Dispatcher.InvokeAsync(ToggleGlobalPushToTalk);
         }
 
+        private void OnVoiceAutoStoppedBySilence()
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (VoiceService.IsRecording)
+                {
+                    ToggleGlobalPushToTalk();
+                }
+            });
+        }
+
         private void ToggleGlobalPushToTalk()
         {
+            var settings = LoadFullSettings();
             if (!VoiceService.IsRecording)
             {
-                var settings = LoadFullSettings();
-                if (!string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase))
+                var stt = SttProviderFactory.Resolve(settings);
+                bool canFallbackGeminiAudio = string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase);
+                if (stt == null && !canFallbackGeminiAudio)
                 {
-                    ShowTempMessage("Push-to-Talk voice requires Gemini provider!", "UNSURE", 4);
-                    _chatWindow?.AddSystemMessage($"⚠️ Push-to-Talk voice messages require Gemini (current provider: {settings.SelectedProvider}).");
+                    ShowTempMessage("Configure Gemini, Groq, or Whisper CLI in /settings for voice input!", "UNSURE", 4);
+                    _chatWindow?.AddSystemMessage("⚠️ No Speech-to-Text provider configured. Add a Gemini key, free Groq API key, or local whisper-cli path in `/settings` → Voice & Safety.");
                     return;
                 }
 
-                var (ok, err) = VoiceService.StartRecording();
+                var (ok, err) = VoiceService.StartRecording(enableVadAutoStop: settings.VoiceVadAutoStopEnabled);
                 if (!ok)
                 {
                     ShowTempMessage($"Mic error: {err}", "ERROR", 4);
@@ -2275,30 +2290,66 @@ namespace SlimeHelper
                 }
 
                 PlaySounds("Poke.wav");
-                ShowTempMessage("🎙️ Listening... press Ctrl+Alt+V again to send!", "THINKING", 15);
-                _chatWindow?.AddSystemMessage("🎙️ Global Push-to-Talk recording... Press Ctrl+Alt+V again to send.");
+                string stopHint = settings.VoiceVadAutoStopEnabled ? "pause speaking or press Ctrl+Alt+V" : "press Ctrl+Alt+V again";
+                ShowTempMessage($"🎙️ Listening... {stopHint} to send!", "THINKING", 15);
+                _chatWindow?.AddSystemMessage($"🎙️ Listening... {stopHint} to send.");
             }
             else
             {
-                var (wavBytes, err) = VoiceService.StopRecordingAndGetWavBytes();
+                var (wavBytes, err) = VoiceService.StopRecordingAndGetWavBytes(trimSilence: true);
+                _chatWindow?.ResetPushToTalkButtonUi();
                 if (wavBytes == null || wavBytes.Length == 0)
                 {
                     ShowTempMessage($"Voice cancelled: {err}", "UNSURE", 3);
                     return;
                 }
 
-                var audioAttachment = new AiImageAttachment(
-                    "audio/wav",
-                    Convert.ToBase64String(wavBytes),
-                    $"Voice Message ({wavBytes.Length / 1024} KB)");
-
                 string activeThread = _chatWindow?.CurrentThread ?? "General";
-                _chatWindow?.AddSystemMessage("🎙️ Sending voice message to Slime...");
-                ProcessAiRequest(
-                    "Listen to my attached voice message and respond to it naturally.",
-                    requestedThread: activeThread,
-                    images: [audioAttachment]);
+                _ = ProcessRecordedVoiceAsync(wavBytes, activeThread);
             }
+        }
+
+        /// <summary>
+        /// Provider-independent voice handler: transcribes WAV via configured STT (Whisper CLI / Groq / Gemini)
+        /// so Push-to-Talk works with ANY chat LLM (Claude, Ollama, DeepSeek, OpenAI, Gemini).
+        /// </summary>
+        public async Task ProcessRecordedVoiceAsync(byte[] wavBytes, string activeThread)
+        {
+            var settings = LoadFullSettings();
+            var stt = SttProviderFactory.Resolve(settings);
+
+            if (stt != null)
+            {
+                ShowTempMessage($"🎙️ Transcribing ({stt.Name})...", "THINKING", 8);
+                _chatWindow?.AddSystemMessage($"🎙️ Transcribing voice via **{stt.Name}**...");
+
+                var (ok, transcript, err) = await stt.TranscribeAsync(wavBytes);
+                if (ok && !string.IsNullOrWhiteSpace(transcript))
+                {
+                    _chatWindow?.AddSystemMessage($"🗣️ *\"{transcript}\"*");
+                    ProcessAiRequest(transcript, requestedThread: activeThread, source: "Voice");
+                    return;
+                }
+
+                if (!string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase))
+                {
+                    ShowTempMessage($"STT failed: {err}", "ERROR", 4);
+                    _chatWindow?.AddSystemMessage($"⚠️ Speech-to-Text failed ({stt.Name}): {err}");
+                    return;
+                }
+            }
+
+            // Fallback: send raw WAV directly when Gemini is the active chat provider
+            var audioAttachment = new AiImageAttachment(
+                "audio/wav",
+                Convert.ToBase64String(wavBytes),
+                $"Voice Message ({wavBytes.Length / 1024} KB)");
+
+            _chatWindow?.AddSystemMessage("🎙️ Sending voice message to Slime...");
+            ProcessAiRequest(
+                "Listen to my attached voice message and respond to it naturally.",
+                requestedThread: activeThread,
+                images: [audioAttachment]);
         }
 
         public void StartDiscordBridgeIfConfigured()
@@ -2826,7 +2877,7 @@ namespace SlimeHelper
                 onCompleted?.Invoke(cleanResponse);
                 if (settings.VoiceTtsEnabled && !string.IsNullOrWhiteSpace(spokenResponse))
                 {
-                    VoiceService.SpeakAsync(spokenResponse);
+                    VoiceService.SpeakAsync(spokenResponse, settings);
                 }
                 ShowSlimeReaction("IDLE", "");
                 PlaySounds("Idle.wav");
@@ -4094,7 +4145,8 @@ namespace SlimeHelper
             if (_activePaperDoll == null || PaperDollHost == null || PaperDollHost.Visibility != Visibility.Visible) return;
 
             bool isIdleAwake = _currentPlayingState == "IDLE" && !_isAsleep && !_isAfkSleeping;
-            bool isTalking = DateTime.Now < _talkingUntil && _currentPlayingState != "SLEEP" && !_isAsleep && !_isAfkSleeping;
+            bool voiceSpeaking = VoiceService.IsSpeaking;
+            bool isTalking = (voiceSpeaking || DateTime.Now < _talkingUntil) && _currentPlayingState != "SLEEP" && !_isAsleep && !_isAfkSleeping;
             bool isModularRig = _activePaperDoll.Head != null || _activePaperDoll.BaseChest != null;
 
             // 1. Proximity-only Cursor Eye-Tracking (~320px radius around Slime) + 2.5D Head Parallax
@@ -4339,16 +4391,33 @@ namespace SlimeHelper
 
                 if (isTalking && _activePaperDoll.MouthOpen != null && (_activePaperDoll.MouthClosed != null || _activePaperDoll.MouthSmile != null))
                 {
-                    double syllableWave = Math.Sin(t * 16.0) + 0.55 * Math.Sin(t * 27.0);
-                    bool openPhase = syllableWave > -0.15;
-                    desiredMode = openPhase ? 1 : 0;
-                    desiredBmp = openPhase
-                        ? _activePaperDoll.MouthOpen
-                        : (_activePaperDoll.MouthClosed ?? _activePaperDoll.MouthSmile);
-
-                    if (PdMouthScale != null)
+                    if (voiceSpeaking && VoiceService.HasLiveAmplitude)
                     {
-                        PdMouthScale.ScaleY = openPhase ? (0.88 + Math.Clamp((syllableWave + 0.15) * 0.18, 0, 0.24)) : 1.0;
+                        float amp = VoiceService.CurrentSpeechAmplitude;
+                        bool openPhase = amp > 0.08f;
+                        desiredMode = openPhase ? 1 : 0;
+                        desiredBmp = openPhase
+                            ? _activePaperDoll.MouthOpen
+                            : (_activePaperDoll.MouthClosed ?? _activePaperDoll.MouthSmile);
+
+                        if (PdMouthScale != null)
+                        {
+                            PdMouthScale.ScaleY = openPhase ? (0.76 + Math.Clamp(amp * 0.48, 0.0, 0.48)) : 1.0;
+                        }
+                    }
+                    else
+                    {
+                        double syllableWave = Math.Sin(t * 16.0) + 0.55 * Math.Sin(t * 27.0);
+                        bool openPhase = syllableWave > -0.15;
+                        desiredMode = openPhase ? 1 : 0;
+                        desiredBmp = openPhase
+                            ? _activePaperDoll.MouthOpen
+                            : (_activePaperDoll.MouthClosed ?? _activePaperDoll.MouthSmile);
+
+                        if (PdMouthScale != null)
+                        {
+                            PdMouthScale.ScaleY = openPhase ? (0.88 + Math.Clamp((syllableWave + 0.15) * 0.18, 0, 0.24)) : 1.0;
+                        }
                     }
                 }
                 else if (_currentMoodValue >= 55 && _activePaperDoll.MouthSmile != null)

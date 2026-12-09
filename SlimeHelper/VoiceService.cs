@@ -1,149 +1,335 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
 
 namespace SlimeHelper
 {
     /// <summary>
     /// Zero-dependency Windows voice service:
-    /// - Push-to-Talk microphone recording via Win32 winmm.dll (WAV bytes for multimodal AI input)
-    /// - Native Windows SAPI Text-to-Speech (COM SAPI.SpVoice) synced with Slime's speech
+    /// - In-memory Win32 waveIn recording with Adaptive VAD (silence trimming + optional auto-stop + barge-in)
+    /// - 3-tier 100% free TTS pipeline: Kitten TTS 2 Tiny (Serena, ~17 MB) -> Edge Neural (Ava) -> Windows SAPI
+    /// - Live RMS / WordBoundary amplitude signal for Paper-Doll lip-sync
     /// </summary>
     public sealed class VoiceService : IDisposable
     {
-        private const string RecordAlias = "slime_ptt_rec";
-        private string? _recordingTempPath;
-        private bool _isRecording;
+        private readonly WaveInRecorder _recorder = new();
+        private readonly WaveOutPcmPlayer _wavPlayer = new();
+        private readonly KittenTtsProvider _kittenTts = new();
+        private readonly EdgeTtsProvider _edgeTts = new();
+
         private readonly object _ttsLock = new();
+        private CancellationTokenSource? _speakCts;
         private dynamic? _sapiVoice;
+        private MediaPlayer? _mp3Player;
 
-        public bool IsRecording => _isRecording;
+        private volatile bool _isSpeaking;
+        private volatile bool _hasLiveAmplitude;
+        private float _currentAmplitude;
 
-        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
-        private static extern int mciSendString(string command, StringBuilder? returnValue, int returnLength, IntPtr winHandle);
+        public bool IsRecording => _recorder.IsRecording;
+        public bool IsSpeaking => _isSpeaking;
+        public bool HasLiveAmplitude => _hasLiveAmplitude;
+        public float CurrentSpeechAmplitude => Volatile.Read(ref _currentAmplitude);
+        public string LastTtsProviderUsed { get; private set; } = "";
 
-        public (bool Ok, string Error) StartRecording()
+        public event Action? RecordingAutoStoppedBySilence;
+
+        public VoiceService()
         {
-            if (_isRecording) return (true, "");
-
-            try
-            {
-                mciSendString($"close {RecordAlias}", null, 0, IntPtr.Zero);
-                int openErr = mciSendString($"open new type waveaudio alias {RecordAlias}", null, 0, IntPtr.Zero);
-                if (openErr != 0)
-                    return (false, $"Could not open microphone (MCI error {openErr}).");
-
-                mciSendString($"set {RecordAlias} time format ms bitspersample 16 channels 1 samplespersec 16000", null, 0, IntPtr.Zero);
-                int recErr = mciSendString($"record {RecordAlias}", null, 0, IntPtr.Zero);
-                if (recErr != 0)
-                {
-                    mciSendString($"close {RecordAlias}", null, 0, IntPtr.Zero);
-                    return (false, $"Could not start recording (MCI error {recErr}).");
-                }
-
-                _recordingTempPath = Path.Combine(Path.GetTempPath(), $"slime_ptt_{Guid.NewGuid():N}.wav");
-                _isRecording = true;
-                return (true, "");
-            }
-            catch (Exception ex)
-            {
-                _isRecording = false;
-                return (false, ex.Message);
-            }
+            _recorder.AutoStopSilenceDetected += () => RecordingAutoStoppedBySilence?.Invoke();
         }
 
-        public (byte[]? WavBytes, string Error) StopRecordingAndGetWavBytes()
+        public (bool Ok, string Error) StartRecording(bool enableVadAutoStop = false, int autoStopSilenceMs = 1400)
         {
-            if (!_isRecording) return (null, "Not currently recording.");
-            _isRecording = false;
-
-            string? path = _recordingTempPath;
-            _recordingTempPath = null;
-
-            try
-            {
-                mciSendString($"stop {RecordAlias}", null, 0, IntPtr.Zero);
-                if (!string.IsNullOrEmpty(path))
-                {
-                    int saveErr = mciSendString($"save {RecordAlias} \"{path}\"", null, 0, IntPtr.Zero);
-                    mciSendString($"close {RecordAlias}", null, 0, IntPtr.Zero);
-
-                    if (saveErr != 0 || !File.Exists(path))
-                        return (null, $"Could not save recorded audio (MCI error {saveErr}).");
-
-                    byte[] bytes = File.ReadAllBytes(path);
-                    try { File.Delete(path); } catch { }
-                    return bytes.Length > 44 ? (bytes, "") : (null, "Recording was too short or silent.");
-                }
-
-                mciSendString($"close {RecordAlias}", null, 0, IntPtr.Zero);
-                return (null, "No recording path available.");
-            }
-            catch (Exception ex)
-            {
-                try { mciSendString($"close {RecordAlias}", null, 0, IntPtr.Zero); } catch { }
-                if (!string.IsNullOrEmpty(path)) { try { File.Delete(path); } catch { } }
-                return (null, ex.Message);
-            }
+            // Barge-in: immediately silence Slime when the user starts speaking
+            StopSpeaking();
+            return _recorder.Start(enableVadAutoStop, autoStopSilenceMs);
         }
 
-        public void SpeakAsync(string rawText)
+        public (byte[]? WavBytes, string Error) StopRecordingAndGetWavBytes(bool trimSilence = true) =>
+            _recorder.StopAndGetWavBytes(trimSilence);
+
+        /// <summary>
+        /// Speaks text using the configured free TTS chain (Kitten TTS 2 Tiny -> Edge Neural -> Windows SAPI)
+        /// with sentence-level prefetching and real-time lip-sync amplitude updates.
+        /// </summary>
+        public void SpeakAsync(string rawText, SlimeSettings? settings = null)
         {
-            string clean = SanitizeForSpeech(rawText);
-            if (string.IsNullOrWhiteSpace(clean)) return;
+            var sentences = TtsSentenceChunker.SplitIntoSentences(rawText);
+            if (sentences.Count == 0) return;
 
-            Task.Run(() =>
+            SlimeSettings cfg = settings ?? SlimeSettings.Load();
+            CancellationToken ct;
+
+            lock (_ttsLock)
             {
-                lock (_ttsLock)
-                {
-                    try
-                    {
-                        if (_sapiVoice == null)
-                        {
-                            Type? sapiType = Type.GetTypeFromProgID("SAPI.SpVoice");
-                            if (sapiType == null) return;
-                            _sapiVoice = Activator.CreateInstance(sapiType);
-                        }
+                CancelActiveSpeechLocked();
+                _speakCts = new CancellationTokenSource();
+                ct = _speakCts.Token;
+            }
 
-                        // SVSFlagsAsync (1) | SVSFPurgeBeforeSpeak (2) = 3
-                        _sapiVoice?.Speak(clean, 3);
-                    }
-                    catch { }
-                }
-            });
+            _ = Task.Run(() => RunSpeechPipelineAsync(sentences, cfg, ct), ct);
         }
 
         public void StopSpeaking()
         {
             lock (_ttsLock)
             {
-                try { _sapiVoice?.Speak("", 3); } catch { }
+                CancelActiveSpeechLocked();
+            }
+            _wavPlayer.StopImmediate();
+            StopMp3PlayerOnUi();
+            StopSapiImmediate();
+            _isSpeaking = false;
+            _hasLiveAmplitude = false;
+            Volatile.Write(ref _currentAmplitude, 0f);
+        }
+
+        private void CancelActiveSpeechLocked()
+        {
+            if (_speakCts != null)
+            {
+                try { _speakCts.Cancel(); } catch { }
+                try { _speakCts.Dispose(); } catch { }
+                _speakCts = null;
             }
         }
 
-        private static string SanitizeForSpeech(string text)
+        private async Task RunSpeechPipelineAsync(List<string> sentences, SlimeSettings cfg, CancellationToken ct)
         {
-            if (string.IsNullOrWhiteSpace(text)) return "";
-            string s = Regex.Replace(text, @"```[\s\S]*?```", " code block omitted. ");
-            s = Regex.Replace(s, @"`([^`]+)`", "$1");
-            s = Regex.Replace(s, @"\[([^\]]+)\]\([^\)]+\)", "$1");
-            s = Regex.Replace(s, @"[*_#~>|]", " ");
-            s = Regex.Replace(s, @"\s+", " ").Trim();
-            if (s.Length > 500) s = s[..500];
-            return s;
+            _isSpeaking = true;
+            try
+            {
+                Task<TtsAudioClip?>? nextSynthTask = SynthesizeSentenceAsync(sentences[0], cfg, ct);
+
+                for (int i = 0; i < sentences.Count; i++)
+                {
+                    if (ct.IsCancellationRequested) break;
+
+                    TtsAudioClip? clip = nextSynthTask != null ? await nextSynthTask : null;
+
+                    // Prefetch next sentence while current sentence plays
+                    nextSynthTask = (i + 1 < sentences.Count && !ct.IsCancellationRequested)
+                        ? SynthesizeSentenceAsync(sentences[i + 1], cfg, ct)
+                        : null;
+
+                    if (ct.IsCancellationRequested) break;
+
+                    if (clip != null && clip.AudioBytes.Length > 0)
+                    {
+                        LastTtsProviderUsed = clip.ProviderUsed;
+                        if (string.Equals(clip.Format, "wav", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _hasLiveAmplitude = true;
+                            await _wavPlayer.PlayWavBytesAsync(
+                                clip.AudioBytes,
+                                amp => Volatile.Write(ref _currentAmplitude, amp),
+                                ct);
+                        }
+                        else
+                        {
+                            await PlayMp3WithWordTimingsAsync(clip.AudioBytes, clip.WordTimings, ct);
+                        }
+                    }
+                    else
+                    {
+                        // Guaranteed offline fallback: Windows SAPI
+                        LastTtsProviderUsed = "Windows SAPI";
+                        _hasLiveAmplitude = false;
+                        await SpeakWithSapiAsync(sentences[i], ct);
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+            finally
+            {
+                if (!ct.IsCancellationRequested)
+                {
+                    _isSpeaking = false;
+                    _hasLiveAmplitude = false;
+                    Volatile.Write(ref _currentAmplitude, 0f);
+                }
+            }
         }
+
+        private async Task<TtsAudioClip?> SynthesizeSentenceAsync(string sentence, SlimeSettings cfg, CancellationToken ct)
+        {
+            string engine = (cfg.VoiceTtsEngine ?? "Auto").Trim().ToLowerInvariant();
+
+            if (engine is "windowssapi" or "sapi")
+            {
+                return null;
+            }
+
+            // Tier 1: Kitten TTS 2 Tiny (local ~17 MB int8 ONNX, Serena)
+            if (engine is "auto" or "kittentts" or "kitten")
+            {
+                bool skipKittenForSwedish = engine == "auto" &&
+                    TtsSentenceChunker.LooksLikeSwedish(sentence) &&
+                    (cfg.KittenTtsModel ?? "").Contains("nano", StringComparison.OrdinalIgnoreCase);
+
+                if (!skipKittenForSwedish)
+                {
+                    var kittenClip = await _kittenTts.SynthesizeAsync(
+                        sentence,
+                        cfg.KittenTtsModel ?? "KittenML/kitten-tts-2-nano",
+                        cfg.KittenTtsVoice ?? "Serena",
+                        cfg.KittenTtsSpeed,
+                        cfg.KittenPythonPath ?? "python",
+                        ct);
+                    if (kittenClip != null) return kittenClip;
+                }
+
+                if (engine is "kittentts" or "kitten")
+                {
+                    // Explicit Kitten mode still falls back to Edge -> SAPI if worker failed
+                }
+            }
+
+            // Tier 2: Microsoft Edge Neural TTS (0 MB, 0% CPU, Ava Multilingual / Sofie)
+            if (engine is "auto" or "edgeneural" or "edge" or "kittentts" or "kitten")
+            {
+                var edgeClip = await _edgeTts.SynthesizeAsync(
+                    sentence,
+                    cfg.EdgeTtsVoice,
+                    cfg.EdgeTtsRate,
+                    cfg.EdgeTtsPitch,
+                    ct);
+                if (edgeClip != null) return edgeClip;
+            }
+
+            return null;
+        }
+
+        private async Task PlayMp3WithWordTimingsAsync(byte[] mp3Bytes, List<WordTiming> timings, CancellationToken ct)
+        {
+            string tempMp3 = Path.Combine(Path.GetTempPath(), $"slime_tts_{Guid.NewGuid():N}.mp3");
+            try
+            {
+                await File.WriteAllBytesAsync(tempMp3, mp3Bytes, ct);
+                var endedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher == null) return;
+
+                await dispatcher.InvokeAsync(() =>
+                {
+                    StopMp3PlayerLockedUi();
+                    _mp3Player = new MediaPlayer();
+                    _mp3Player.MediaEnded += (_, _) => endedTcs.TrySetResult();
+                    _mp3Player.MediaFailed += (_, _) => endedTcs.TrySetResult();
+                    _mp3Player.Open(new Uri(tempMp3));
+                    _mp3Player.Play();
+                });
+
+                _hasLiveAmplitude = timings.Count > 0;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+
+                while (!endedTcs.Task.IsCompleted && !ct.IsCancellationRequested)
+                {
+                    if (_hasLiveAmplitude)
+                    {
+                        double nowMs = sw.Elapsed.TotalMilliseconds;
+                        float amp = ComputeWordBoundaryAmplitude(timings, nowMs);
+                        Volatile.Write(ref _currentAmplitude, amp);
+                    }
+
+                    if (sw.Elapsed.TotalSeconds > 35) break;
+                    try { await Task.Delay(25, ct); }
+                    catch (OperationCanceledException) { break; }
+                }
+
+                StopMp3PlayerOnUi();
+            }
+            finally
+            {
+                Volatile.Write(ref _currentAmplitude, 0f);
+                _hasLiveAmplitude = false;
+                try { if (File.Exists(tempMp3)) File.Delete(tempMp3); } catch { }
+            }
+        }
+
+        public static float ComputeWordBoundaryAmplitude(IReadOnlyList<WordTiming> timings, double elapsedMs)
+        {
+            if (timings == null || timings.Count == 0) return 0f;
+            foreach (var w in timings)
+            {
+                if (elapsedMs >= w.StartMs && elapsedMs <= w.StartMs + w.DurationMs)
+                {
+                    double phase = (elapsedMs - w.StartMs) / Math.Max(1.0, w.DurationMs);
+                    // Smooth bell curve across each spoken word
+                    return (float)(0.25 + 0.70 * Math.Sin(phase * Math.PI));
+                }
+            }
+            return 0.04f;
+        }
+
+        private Task SpeakWithSapiAsync(string text, CancellationToken ct)
+        {
+            return Task.Run(() =>
+            {
+                if (ct.IsCancellationRequested) return;
+                try
+                {
+                    if (_sapiVoice == null)
+                    {
+                        Type? sapiType = Type.GetTypeFromProgID("SAPI.SpVoice");
+                        if (sapiType == null) return;
+                        _sapiVoice = Activator.CreateInstance(sapiType);
+                    }
+
+                    // SVSFDefault (0) synchronous per sentence so sequential chunking + cancellation stays clean
+                    _sapiVoice?.Speak(text, 0);
+                }
+                catch { }
+            }, ct);
+        }
+
+        private void StopSapiImmediate()
+        {
+            try
+            {
+                // SVSFlagsAsync (1) | SVSFPurgeBeforeSpeak (2) = 3
+                _sapiVoice?.Speak("", 3);
+            }
+            catch { }
+        }
+
+        private void StopMp3PlayerOnUi()
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher == null) return;
+            try
+            {
+                dispatcher.InvokeAsync(StopMp3PlayerLockedUi);
+            }
+            catch { }
+        }
+
+        private void StopMp3PlayerLockedUi()
+        {
+            if (_mp3Player != null)
+            {
+                try { _mp3Player.Stop(); } catch { }
+                try { _mp3Player.Close(); } catch { }
+                _mp3Player = null;
+            }
+        }
+
+        public static string SanitizeForSpeech(string rawText) =>
+            TtsSentenceChunker.SanitizeForSpeech(rawText);
 
         public void Dispose()
         {
-            if (_isRecording)
-            {
-                try { mciSendString($"close {RecordAlias}", null, 0, IntPtr.Zero); } catch { }
-                _isRecording = false;
-            }
             StopSpeaking();
+            _recorder.Dispose();
+            _wavPlayer.Dispose();
+            _kittenTts.Dispose();
         }
     }
 }

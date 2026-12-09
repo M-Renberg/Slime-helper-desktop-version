@@ -2145,19 +2145,31 @@ namespace SlimeHelper
             ToggleMoreChipsButton.Content = expanding ? "▴ Less" : "⋯ More";
         }
 
+        public void ResetPushToTalkButtonUi()
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!IsLoaded) return;
+                PushToTalkButton.Content = "🎙️";
+                PushToTalkButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#262A3E"));
+            });
+        }
+
         private void PushToTalkButton_Click(object sender, RoutedEventArgs e)
         {
             var voice = _mainWindow.VoiceService;
+            var settings = _mainWindow.LoadFullSettings();
             if (!voice.IsRecording)
             {
-                var settings = _mainWindow.LoadFullSettings();
-                if (!string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase))
+                var stt = SttProviderFactory.Resolve(settings);
+                bool canFallbackGeminiAudio = string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase);
+                if (stt == null && !canFallbackGeminiAudio)
                 {
-                    AddSystemMessage($"⚠️ Push-to-Talk voice messages require Gemini (current provider: {settings.SelectedProvider}). Switch provider to Gemini in `/settings` to use voice input.");
+                    AddSystemMessage("⚠️ No Speech-to-Text provider configured. Add a Gemini key, free Groq API key, or local whisper-cli path in `/settings` → Voice & Safety.");
                     return;
                 }
 
-                var (ok, err) = voice.StartRecording();
+                var (ok, err) = voice.StartRecording(enableVadAutoStop: settings.VoiceVadAutoStopEnabled);
                 if (!ok)
                 {
                     AddSystemMessage($"⚠️ Could not start microphone recording: {err}");
@@ -2166,11 +2178,12 @@ namespace SlimeHelper
 
                 PushToTalkButton.Content = "⏹️";
                 PushToTalkButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#C62828"));
-                AddSystemMessage("🎙️ Recording voice message... Click ⏹️ when done.");
+                string hint = settings.VoiceVadAutoStopEnabled ? "Pause speaking or click ⏹️ when done." : "Click ⏹️ when done.";
+                AddSystemMessage($"🎙️ Recording voice message... {hint}");
             }
             else
             {
-                var (wavBytes, err) = voice.StopRecordingAndGetWavBytes();
+                var (wavBytes, err) = voice.StopRecordingAndGetWavBytes(trimSilence: true);
                 PushToTalkButton.Content = "🎙️";
                 PushToTalkButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#262A3E"));
 
@@ -2180,16 +2193,7 @@ namespace SlimeHelper
                     return;
                 }
 
-                var audioAttachment = new AiImageAttachment(
-                    "audio/wav",
-                    Convert.ToBase64String(wavBytes),
-                    $"Voice Message ({wavBytes.Length / 1024} KB)");
-
-                AddSystemMessage("🎙️ Sending voice message to Slime...");
-                _mainWindow.ProcessAiRequest(
-                    "Listen to my attached voice message and respond to it naturally.",
-                    requestedThread: CurrentThread,
-                    images: [audioAttachment]);
+                _ = _mainWindow.ProcessRecordedVoiceAsync(wavBytes, CurrentThread);
             }
         }
 
