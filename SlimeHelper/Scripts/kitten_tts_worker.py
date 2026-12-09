@@ -39,23 +39,35 @@ def install_lightweight_oov_fallback():
             self._memo = {}
             self.used = []
             self.skipped = []
-            self._espeak_fn = None
+            self._espeak = None
             try:
-                from kittenml.kittentts2_tiny.frontend import espeak as espeak_mod
-                self._espeak_fn = espeak_mod.phonemize_espeak
+                from kittenml.kittentts2_tiny.frontend.espeak import EspeakFallback
+                self._espeak = EspeakFallback(british=False)
             except Exception:
                 pass
 
         def _bart(self, word: str) -> str:
             if word not in self._memo:
                 ph = ""
-                if self._espeak_fn is not None:
+                if self._espeak is not None:
                     try:
-                        ph = (self._espeak_fn(word, "en-us") or "").strip()
+                        class _Tok:
+                            def __init__(self, t):
+                                self.text = t
+                        res, _ = self._espeak(_Tok(word))
+                        if res:
+                            ph = res.strip()
                     except Exception:
                         ph = ""
-                self._memo[word] = ph.replace("ɾ", "T").replace("ʔ", "t")
+                self._memo[word] = ph
             return self._memo[word]
+
+        def __call__(self, token):
+            ps, rating = super().__call__(token)
+            # Never return None for phonemes: misaki 0.7.4 concatenates t.phonemes + t.whitespace
+            if ps is None:
+                return "", self.RATING
+            return ps, rating
 
     en_mod.Fallback = CpuOnlyFallback
 
