@@ -4607,9 +4607,14 @@ namespace SlimeHelper
                 PdBaseChestScale.ScaleX = 1.0 + chestBreath * 0.008;
             }
 
-            // 2. Organic lip-sync while talking, smile when happy, closed otherwise
+            // 2. Clean frame-swapped lip-sync while talking (never ScaleY-distort full-canvas PNG layers)
             if (PdMouthImage != null)
             {
+                if (PdMouthScale != null && PdMouthScale.ScaleY != 1.0)
+                {
+                    PdMouthScale.ScaleY = 1.0;
+                }
+
                 int desiredMode;
                 BitmapImage? desiredBmp = null;
 
@@ -4618,43 +4623,41 @@ namespace SlimeHelper
                     if (voiceSpeaking && VoiceService.HasLiveAmplitude)
                     {
                         float amp = VoiceService.CurrentSpeechAmplitude;
-                        bool openPhase = amp > 0.08f;
-                        desiredMode = openPhase ? 1 : 0;
-                        desiredBmp = openPhase
-                            ? _activePaperDoll.MouthOpen
-                            : (_activePaperDoll.MouthClosed ?? _activePaperDoll.MouthSmile);
-
-                        if (PdMouthScale != null)
+                        if (amp > 0.14f)
                         {
-                            PdMouthScale.ScaleY = openPhase ? (0.76 + Math.Clamp(amp * 0.48, 0.0, 0.48)) : 1.0;
+                            desiredMode = 1;
+                            desiredBmp = _activePaperDoll.MouthOpen;
+                        }
+                        else if (amp > 0.05f && _activePaperDoll.MouthSmile != null)
+                        {
+                            desiredMode = 2;
+                            desiredBmp = _activePaperDoll.MouthSmile;
+                        }
+                        else
+                        {
+                            desiredMode = 0;
+                            desiredBmp = _activePaperDoll.MouthClosed ?? _activePaperDoll.MouthSmile;
                         }
                     }
                     else
                     {
-                        double syllableWave = Math.Sin(t * 16.0) + 0.55 * Math.Sin(t * 27.0);
-                        bool openPhase = syllableWave > -0.15;
+                        double syllableWave = Math.Sin(t * 15.0) + 0.45 * Math.Sin(t * 25.0);
+                        bool openPhase = syllableWave > 0.05;
                         desiredMode = openPhase ? 1 : 0;
                         desiredBmp = openPhase
                             ? _activePaperDoll.MouthOpen
                             : (_activePaperDoll.MouthClosed ?? _activePaperDoll.MouthSmile);
-
-                        if (PdMouthScale != null)
-                        {
-                            PdMouthScale.ScaleY = openPhase ? (0.88 + Math.Clamp((syllableWave + 0.15) * 0.18, 0, 0.24)) : 1.0;
-                        }
                     }
                 }
                 else if (_currentMoodValue >= 55 && _activePaperDoll.MouthSmile != null)
                 {
                     desiredMode = 2;
                     desiredBmp = _activePaperDoll.MouthSmile;
-                    if (PdMouthScale != null) PdMouthScale.ScaleY = 1.0;
                 }
                 else
                 {
                     desiredMode = 0;
                     desiredBmp = _activePaperDoll.MouthClosed ?? _activePaperDoll.MouthSmile ?? _activePaperDoll.MouthOpen;
-                    if (PdMouthScale != null) PdMouthScale.ScaleY = 1.0;
                 }
 
                 if (desiredMode != _lastMouthMode && desiredBmp != null)

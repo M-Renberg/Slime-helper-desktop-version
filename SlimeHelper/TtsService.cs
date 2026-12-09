@@ -281,7 +281,7 @@ namespace SlimeHelper
     public sealed class EdgeTtsProvider
     {
         private const string TrustedClientToken = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
-        private const string ChromiumFullVersion = "130.0.2849.68";
+        private const string ChromiumFullVersion = "143.0.3650.75";
         private const string SecMsGecVersion = "1-" + ChromiumFullVersion;
         private const string WebSocketBaseUrl = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1";
         private const string VoiceListUrl = "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list?trustedclienttoken=" + TrustedClientToken;
