@@ -152,6 +152,13 @@ namespace SlimeHelper
                         _hasLiveAmplitude = false;
                         await SpeakWithSapiAsync(sentences[i], ct);
                     }
+
+                    // Natural breath pause between sentences so Slime never rushes through lists
+                    if (i + 1 < sentences.Count && !ct.IsCancellationRequested)
+                    {
+                        try { await Task.Delay(220, ct); }
+                        catch (OperationCanceledException) { break; }
+                    }
                 }
             }
             catch (OperationCanceledException) { }
@@ -182,8 +189,11 @@ namespace SlimeHelper
             // Tier 1: Kitten TTS 2 Tiny (local ~17 MB int8 ONNX, Serena)
             if (engine is "auto" or "kittentts" or "kitten")
             {
+                string sysLang = (cfg.ResponseLanguage ?? "Auto").Trim().ToLowerInvariant();
+                bool treatAsSwedish = sysLang is "swedish" or "svenska" or "sv"
+                    || (sysLang is "" or "auto" && TtsSentenceChunker.LooksLikeSwedish(sentence));
                 bool skipKittenForSwedish = engine == "auto" &&
-                    TtsSentenceChunker.LooksLikeSwedish(sentence) &&
+                    treatAsSwedish &&
                     (cfg.KittenTtsModel ?? "").Contains("nano", StringComparison.OrdinalIgnoreCase);
 
                 if (!skipKittenForSwedish)

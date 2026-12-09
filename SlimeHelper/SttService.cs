@@ -23,13 +23,29 @@ namespace SlimeHelper
     public sealed class GeminiSttProvider : ISpeechToTextProvider
     {
         private readonly string _apiKey;
+        private readonly string _preferredLanguage;
         private readonly HttpClient _http;
         public string Name => "Gemini STT";
 
-        public GeminiSttProvider(string apiKey, HttpClient? httpClient = null)
+        public GeminiSttProvider(string apiKey, HttpClient? httpClient = null, string preferredLanguage = "Auto")
         {
             _apiKey = apiKey ?? "";
+            _preferredLanguage = string.IsNullOrWhiteSpace(preferredLanguage) ? "Auto" : preferredLanguage.Trim();
             _http = httpClient ?? AiMemoryStorage.SharedHttpClient;
+        }
+
+        public static string BuildTranscriptionPrompt(string preferredLanguage)
+        {
+            string lang = (preferredLanguage ?? "Auto").Trim().ToLowerInvariant();
+            if (lang is "english" or "en")
+            {
+                return "Transcribe this voice recording in English. Do NOT translate it into Swedish. Preserve developer terms like GitHub, WSL, PR, git, repo. Return ONLY the exact spoken text, with no quotes or commentary.";
+            }
+            if (lang is "swedish" or "svenska" or "sv")
+            {
+                return "Transcribe this voice recording in Swedish (preserving English developer terms like GitHub, WSL, PR). Return ONLY the exact spoken text, with no quotes or commentary.";
+            }
+            return "Transcribe this voice recording accurately in the exact language spoken (English or Swedish) without translating. Preserve developer terms like GitHub, WSL, PR. Return ONLY the exact spoken text, with no quotes or commentary.";
         }
 
         public async Task<(bool Ok, string Text, string Error)> TranscribeAsync(byte[] wavBytes, CancellationToken ct = default)
@@ -50,7 +66,7 @@ namespace SlimeHelper
                         {
                             ["parts"] = new JsonArray
                             {
-                                new JsonObject { ["text"] = "Transcribe this voice recording accurately in its original language (Swedish or English). Return ONLY the exact spoken text, with no quotes or commentary." },
+                                new JsonObject { ["text"] = BuildTranscriptionPrompt(_preferredLanguage) },
                                 new JsonObject
                                 {
                                     ["inline_data"] = new JsonObject
@@ -99,6 +115,7 @@ namespace SlimeHelper
         private readonly string _apiKey;
         private readonly string _endpointUrl;
         private readonly string _model;
+        private readonly string _isoLanguage;
         private readonly HttpClient _http;
         public string Name => "Groq Whisper";
 
@@ -106,11 +123,13 @@ namespace SlimeHelper
             string apiKey,
             string endpointUrl = "https://api.groq.com/openai/v1/audio/transcriptions",
             string model = "whisper-large-v3-turbo",
-            HttpClient? httpClient = null)
+            HttpClient? httpClient = null,
+            string preferredLanguage = "Auto")
         {
             _apiKey = apiKey ?? "";
             _endpointUrl = string.IsNullOrWhiteSpace(endpointUrl) ? "https://api.groq.com/openai/v1/audio/transcriptions" : endpointUrl.Trim();
             _model = string.IsNullOrWhiteSpace(model) ? "whisper-large-v3-turbo" : model.Trim();
+            _isoLanguage = SttProviderFactory.ToIsoLanguageCode(preferredLanguage);
             _http = httpClient ?? AiMemoryStorage.SharedHttpClient;
         }
 
@@ -129,6 +148,10 @@ namespace SlimeHelper
                 form.Add(fileContent, "file", "voice.wav");
                 form.Add(new StringContent(_model), "model");
                 form.Add(new StringContent("json"), "response_format");
+                if (!string.IsNullOrWhiteSpace(_isoLanguage))
+                {
+                    form.Add(new StringContent(_isoLanguage), "language");
+                }
 
                 using var req = new HttpRequestMessage(HttpMethod.Post, _endpointUrl) { Content = form };
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
@@ -163,12 +186,14 @@ namespace SlimeHelper
     {
         private readonly string _exePath;
         private readonly string _modelPath;
+        private readonly string _isoLanguage;
         public string Name => "Local Whisper CLI";
 
-        public LocalWhisperCliSttProvider(string exePath, string modelPath)
+        public LocalWhisperCliSttProvider(string exePath, string modelPath, string preferredLanguage = "Auto")
         {
             _exePath = (exePath ?? "").Trim();
             _modelPath = (modelPath ?? "").Trim();
+            _isoLanguage = SttProviderFactory.ToIsoLanguageCode(preferredLanguage);
         }
 
         public async Task<(bool Ok, string Text, string Error)> TranscribeAsync(byte[] wavBytes, CancellationToken ct = default)
@@ -185,7 +210,7 @@ namespace SlimeHelper
                 var psi = new ProcessStartInfo
                 {
                     FileName = _exePath,
-                    Arguments = $"-m \"{_modelPath}\" -f \"{tempWav}\" --no-timestamps -l auto",
+                    Arguments = $"-m \"{_modelPath}\" -f \"{tempWav}\" --no-timestamps -l {(string.IsNullOrWhiteSpace(_isoLanguage) ? "auto" : _isoLanguage)}",
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     UseShellExecute = false,
@@ -219,24 +244,39 @@ namespace SlimeHelper
 
     public static class SttProviderFactory
     {
+        public static string ToIsoLanguageCode(string? systemLanguage)
+        {
+            string lang = (systemLanguage ?? "").Trim().ToLowerInvariant();
+            return lang switch
+            {
+                "english" or "en" => "en",
+                "swedish" or "svenska" or "sv" => "sv",
+                "german" or "deutsch" or "de" => "de",
+                "spanish" or "español" or "es" => "es",
+                "french" or "français" or "fr" => "fr",
+                "japanese" or "ja" => "ja",
+                _ => ""
+            };
+        }
+
         public static ISpeechToTextProvider? Resolve(SlimeSettings settings, HttpClient? httpClient = null)
         {
             string mode = (settings.VoiceSttProvider ?? "Auto").Trim().ToLowerInvariant();
 
             if (mode == "whispercli")
             {
-                return new LocalWhisperCliSttProvider(settings.WhisperCliPath, settings.WhisperModelPath);
+                return new LocalWhisperCliSttProvider(settings.WhisperCliPath, settings.WhisperModelPath, settings.ResponseLanguage);
             }
             if (mode == "groq")
             {
                 return !string.IsNullOrWhiteSpace(settings.GroqApiKey)
-                    ? new GroqWhisperSttProvider(settings.GroqApiKey, httpClient: httpClient)
+                    ? new GroqWhisperSttProvider(settings.GroqApiKey, httpClient: httpClient, preferredLanguage: settings.ResponseLanguage)
                     : null;
             }
             if (mode == "gemini")
             {
                 return !string.IsNullOrWhiteSpace(settings.GeminiKey)
-                    ? new GeminiSttProvider(settings.GeminiKey, httpClient)
+                    ? new GeminiSttProvider(settings.GeminiKey, httpClient, settings.ResponseLanguage)
                     : null;
             }
 
@@ -244,15 +284,15 @@ namespace SlimeHelper
             if (!string.IsNullOrWhiteSpace(settings.WhisperCliPath) && File.Exists(settings.WhisperCliPath) &&
                 !string.IsNullOrWhiteSpace(settings.WhisperModelPath) && File.Exists(settings.WhisperModelPath))
             {
-                return new LocalWhisperCliSttProvider(settings.WhisperCliPath, settings.WhisperModelPath);
+                return new LocalWhisperCliSttProvider(settings.WhisperCliPath, settings.WhisperModelPath, settings.ResponseLanguage);
             }
             if (!string.IsNullOrWhiteSpace(settings.GroqApiKey))
             {
-                return new GroqWhisperSttProvider(settings.GroqApiKey, httpClient: httpClient);
+                return new GroqWhisperSttProvider(settings.GroqApiKey, httpClient: httpClient, preferredLanguage: settings.ResponseLanguage);
             }
             if (!string.IsNullOrWhiteSpace(settings.GeminiKey) && settings.GeminiKey != "Enter your Key here!")
             {
-                return new GeminiSttProvider(settings.GeminiKey, httpClient);
+                return new GeminiSttProvider(settings.GeminiKey, httpClient, settings.ResponseLanguage);
             }
 
             return null;

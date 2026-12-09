@@ -32,17 +32,23 @@ namespace SlimeHelper
         public static string SanitizeForSpeech(string rawText)
         {
             if (string.IsNullOrWhiteSpace(rawText)) return "";
-            string s = Regex.Replace(rawText, @"```[\s\S]*?```", " code block ", RegexOptions.Multiline);
+            string s = Regex.Replace(rawText, @"```[\s\S]*?```", " code block. ", RegexOptions.Multiline);
+            // Skip noisy parenthesized git branch arrows like (feat/long-branch-name -> main)
+            s = Regex.Replace(s, @"\(\s*`?[^)\r\n]*->[^)\r\n]*`?\s*\)", " ");
             s = Regex.Replace(s, @"`([^`]*)`", "$1");
             s = Regex.Replace(s, @"\[([^\]]+)\]\([^\)]+\)", "$1");
             s = Regex.Replace(s, @"https?://\S+", "");
-            s = Regex.Replace(s, @"[#*_~>|]", " ");
-            s = Regex.Replace(s, @"\s+", " ").Trim();
+            // Turn line breaks and bullet separators into sentence breaks so lists have natural pauses
+            s = Regex.Replace(s, @"\r?\n\s*[•\-\*]\s*", ". ");
+            s = Regex.Replace(s, @"\r?\n+", ". ");
+            s = Regex.Replace(s, @"[#*_~>|•]", " ");
+            s = Regex.Replace(s, @"\s+", " ");
+            s = Regex.Replace(s, @"(?:\.\s*){2,}", ". ").Trim();
             if (s.Length > 1200) s = s[..1200];
             return s;
         }
 
-        public static List<string> SplitIntoSentences(string rawText, int maxChunkChars = 240)
+        public static List<string> SplitIntoSentences(string rawText, int maxChunkChars = 160)
         {
             string clean = SanitizeForSpeech(rawText);
             if (string.IsNullOrWhiteSpace(clean)) return [];

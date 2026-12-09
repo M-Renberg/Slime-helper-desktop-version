@@ -124,7 +124,7 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Text="Reply Language" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBlock Text="System Language (AI replies, Speech-to-Text &amp; Voice TTS)" FontWeight="SemiBold" Margin="0,0,0,4"/>
                         <ComboBox x:Name="LanguageCombo" Height="32" Width="200" HorizontalAlignment="Left">
                             <ComboBoxItem Content="Auto"/>
                             <ComboBoxItem Content="Swedish"/>
