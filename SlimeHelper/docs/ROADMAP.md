@@ -153,7 +153,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 | **P1** | **#10** | ✅ Hybrid RAG i `SlimeMemory` & Obsidian (BM25 + SIMD-vektorsökning + RRF) | Minne | Hög / Medel–Hög | Inga | Fas 9 |
 | **P2** | **#8** | ✅ Visuella verktygskort & färgkodad kod-diff (`LineDiffEngine` + `ApprovalDiffDialog`) i chatten | UX & Tillit | Medel–Hög / Medel | #20 | Fas 10 |
 | **P2** | **#9** | ✅ Fjärrgodkännande (Human-in-the-Loop) via Discord-knappar | Mobil / Agent | Medel–Hög / Låg–Medel | Inga | Fas 10 |
-| **P2** | **#17** | Händelsedrivna regler ("If This Then Slime") mellan Watchers & Skills | Proaktivitet | Hög / Medel | #15, #20 | Fas 10 |
+| **P2** | **#17** | ✅ Händelsedrivna regler ("If This Then Slime") mellan Watchers & Skills | Proaktivitet | Hög / Medel | #15, #20 | Fas 10 |
 | **P2** | **#11** | Opt-in lokal aktivitetstidslinje + `Windows.Media.Ocr` i SQLite | Kontext | Hög / Medel–Hög | #10 (delar SQLite) | Fas 10 |
 | **P2** | **#16** | E-postintegration (Gmail API) + Telegram-brygga (Long Polling) | Integrationer | Medel–Hög / Medel | #18 | Fas 10 |
 | **P3** | **#3** | Portabelt `.slimeskin`-paketformat (ZIP + `manifest.json` + drag-and-drop) | Avatar | Medel / Medel | Inga | Fas 11 |
@@ -291,7 +291,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
   - Koppla in i `SlimeToolManager.ConfirmRun` när förfrågan har ursprung `Discord`.
 - **Varför detta är bäst:** Bevarar strikt säkerhet utan nya tunga Discord-bibliotek, och gör Slime till en riktig fjärrassistent i fickan.
 
-### #17 Händelsedrivna regler ("If This Then Slime") `[P2]`
+### #17 Händelsedrivna regler ("If This Then Slime") `[P2]` ✅
 - **Nuläge / Problem:** Watchers har hårdkodade reaktioner; Crons är bara tidsstyrda.
 - **Rekommenderad teknisk lösning (.NET 10 / WPF):**
   - Inför en lättviktig intern event-buss (`SlimeEventBus`) där befintliga watchers (`GitHubWatcher`, `CodeWatcherService`, `SlackWatcher`, `CalendarWatcher`, `ActivityWatcher`) publicerar typade händelser (`ci_failed`, `pr_opened`, `meeting_soon`, `slack_mention`, `git_dirty_long`).

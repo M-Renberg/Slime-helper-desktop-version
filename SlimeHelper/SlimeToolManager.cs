@@ -1261,6 +1261,70 @@ namespace SlimeHelper
                 },
                 RegexOptions.IgnoreCase);
 
+            // Event-Driven Automation Rules (#17): CREATE_RULE / LIST_RULES / DELETE_RULE
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[CREATE_RULE:\s*([^\]]+)\]",
+                m =>
+                {
+                    if (CurrentRuleEngine == null) return "\n*(Automation rule engine is not active.)*\n";
+                    var parts = m.Groups[1].Value.Split('|', 5);
+                    string trigger = parts.Length > 0 ? parts[0].Trim() : "";
+                    string filter = parts.Length > 1 ? parts[1].Trim() : "";
+                    string name = parts.Length > 2 ? parts[2].Trim() : "";
+                    int cooldown = parts.Length > 3 && int.TryParse(parts[3].Trim(), out int cd) ? cd : 20;
+                    string promptTxt = parts.Length > 4 ? parts[4].Trim() : "";
+
+                    var (ok, msg, _) = CurrentRuleEngine.AddRule(trigger, name, promptTxt, filter, activeThread, cooldown);
+                    if (ok)
+                    {
+                        ModificationCount++;
+                        string line = $"*(I created automation rule: {msg} ⚡)*";
+                        AddActivity(line);
+                        return $"\n{line}\n";
+                    }
+                    return $"\n*(Could not create rule: {msg} ❌)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            if (Regex.IsMatch(cleanResponse, @"\[LIST_RULES\]", RegexOptions.IgnoreCase))
+            {
+                cleanResponse = Regex.Replace(cleanResponse, @"\[LIST_RULES\]", "", RegexOptions.IgnoreCase);
+                var rules = CurrentRuleEngine?.ListRules() ?? [];
+                var rsb = new System.Text.StringBuilder("\n[AUTOMATION RULES]\n");
+                if (rules.Count == 0)
+                {
+                    rsb.AppendLine("No event-driven automation rules configured yet.");
+                }
+                else
+                {
+                    foreach (var r in rules)
+                    {
+                        string filterPart = string.IsNullOrWhiteSpace(r.Filter) ? "" : $" | filter='{r.Filter}'";
+                        rsb.AppendLine($"- {r.Id} [{(r.Enabled ? "ON" : "OFF")}] {r.Name}: on `{r.Trigger}`{filterPart} (cooldown {r.CooldownMinutes}m, runs {r.TriggerCount}) -> {r.PromptOrSkill}");
+                    }
+                }
+                localFollowUp += rsb.ToString();
+            }
+
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[DELETE_RULE:\s*([^\]]+)\]",
+                m =>
+                {
+                    if (CurrentRuleEngine == null) return "\n*(Automation rule engine is not active.)*\n";
+                    string target = m.Groups[1].Value.Trim();
+                    if (CurrentRuleEngine.DeleteRule(target))
+                    {
+                        ModificationCount++;
+                        string line = $"*(I deleted automation rule `{target}` ⚡)*";
+                        AddActivity(line);
+                        return $"\n{line}\n";
+                    }
+                    return $"\n*(No automation rule matching `{target}` was found ❌)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
             // On-Demand Screen Capture Tool: CAPTURE_SCREEN
             cleanResponse = Regex.Replace(
                 cleanResponse,

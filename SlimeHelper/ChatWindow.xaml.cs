@@ -284,6 +284,7 @@ namespace SlimeHelper
                     "• /fast <prompt> | /smart <prompt> — Force Fast/Local or Smart model for a prompt\n" +
                     "• /usage — Show today's and monthly AI token & cost statistics\n" +
                     "• /rag [status|reindex|search <query>] — Inspect, reindex, or search Hybrid RAG (BM25 + Vectors)\n" +
+                    "• /rules [list|add|toggle|del|test] — Manage event-driven 'If This Then Slime' automation rules\n" +
                     "• /approval [on|off|status] — Toggle Human-in-the-Loop approval prompts\n" +
                     "• /compact — Roll older thread messages into a compact summary\n" +
                     "• /clear — Clear current chat screen\n" +
@@ -617,6 +618,89 @@ namespace SlimeHelper
                 }
 
                 AddSystemMessage("Usage: `/cron list`, `/cron add <schedule> | <prompt>`, or `/cron del <id>`.");
+                return;
+            }
+
+            if (lower == "/rules" || lower.StartsWith("/rules "))
+            {
+                string arg = cmd.Length > 6 ? cmd[6..].Trim() : "list";
+                string argLower = arg.ToLowerInvariant();
+
+                if (argLower == "list" || string.IsNullOrWhiteSpace(arg))
+                {
+                    var rules = _mainWindow.RuleEngine.ListRules();
+                    if (rules.Count == 0)
+                    {
+                        AddSystemMessage(
+                            $"⚡ No event-driven rules configured yet.\n" +
+                            $"Known triggers: `{string.Join("`, `", AutomationRuleEngine.KnownTriggers)}`\n\n" +
+                            "Add one with:\n`/rules add ci_failed | SlimeHelper | CI Triage | Analyze {{log}} and summarize the root cause`");
+                    }
+                    else
+                    {
+                        var sb = new System.Text.StringBuilder($"⚡ **Automation Rules ({rules.Count}):**\n\n");
+                        foreach (var r in rules)
+                        {
+                            string state = r.Enabled ? "🟢 ON" : "⚪ OFF";
+                            string filter = string.IsNullOrWhiteSpace(r.Filter) ? "*" : $"`{r.Filter}`";
+                            sb.AppendLine($"• {state} `{r.Id}` **{r.Name}** — on `{r.Trigger}` (filter: {filter}, cooldown: {r.CooldownMinutes}m, runs: {r.TriggerCount})\n  → {r.PromptOrSkill}");
+                        }
+                        sb.AppendLine("\nCommands: `/rules add <trigger> | <filter> | <name> | <prompt>`, `/rules toggle <id>`, `/rules del <id>`, `/rules test <trigger> [summary]`");
+                        AddSystemMessage(sb.ToString().TrimEnd());
+                    }
+                    return;
+                }
+
+                if (argLower.StartsWith("add "))
+                {
+                    var parts = arg[4..].Split('|', 4);
+                    if (parts.Length < 4)
+                    {
+                        AddSystemMessage("Usage: `/rules add <trigger> | <filter or blank> | <name> | <prompt or skill:name>`");
+                        return;
+                    }
+                    var (ok, msg, _) = _mainWindow.RuleEngine.AddRule(
+                        trigger: parts[0].Trim(),
+                        filter: parts[1].Trim(),
+                        name: parts[2].Trim(),
+                        promptOrSkill: parts[3].Trim(),
+                        threadId: CurrentThread);
+                    AddSystemMessage(ok ? $"✅ {msg}" : $"⚠️ {msg}");
+                    return;
+                }
+
+                if (argLower.StartsWith("toggle "))
+                {
+                    string target = arg[7..].Trim();
+                    var (found, enabled, rule) = _mainWindow.RuleEngine.ToggleRule(target);
+                    AddSystemMessage(found
+                        ? $"⚡ Rule **{rule!.Name}** (`{rule.Id}`) is now **{(enabled ? "ENABLED" : "DISABLED")}**."
+                        : $"⚠️ No rule matching `{target}` found.");
+                    return;
+                }
+
+                if (argLower.StartsWith("del ") || argLower.StartsWith("remove "))
+                {
+                    var delParts = arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+                    string target = delParts.Length > 1 ? delParts[1].Trim() : "";
+                    bool removed = _mainWindow.RuleEngine.DeleteRule(target);
+                    AddSystemMessage(removed ? $"✅ Deleted rule `{target}`." : $"⚠️ No rule matching `{target}` found.");
+                    return;
+                }
+
+                if (argLower.StartsWith("test "))
+                {
+                    var tokens = arg[5..].Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+                    string trig = tokens.Length > 0 ? tokens[0] : "";
+                    string summary = tokens.Length > 1 ? tokens[1] : $"Simulated {trig} event";
+                    int fired = _mainWindow.PublishAutomationEvent(new SlimeEvent(trig, "ManualTest", summary), bypassCooldown: true);
+                    AddSystemMessage(fired > 0
+                        ? $"⚡ Simulated `{trig}` — matched and queued **{fired}** rule(s) in background!"
+                        : $"ℹ️ Simulated `{trig}` — no enabled rules matched.");
+                    return;
+                }
+
+                AddSystemMessage("Usage: `/rules list`, `/rules add <trigger> | <filter> | <name> | <prompt>`, `/rules toggle <id>`, `/rules del <id>`, or `/rules test <trigger> [summary]`.");
                 return;
             }
 

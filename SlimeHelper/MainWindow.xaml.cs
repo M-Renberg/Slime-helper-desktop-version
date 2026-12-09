@@ -72,6 +72,8 @@ namespace SlimeHelper
         public UsageTrackerService UsageTracker => _usageTracker;
         private readonly HybridRagIndexService _ragIndex = new();
         public HybridRagIndexService RagIndex => _ragIndex;
+        private readonly AutomationRuleEngine _ruleEngine = new();
+        public AutomationRuleEngine RuleEngine => _ruleEngine;
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<SlimeMemoryMessage>> _pendingCompactionBuffers = new(StringComparer.OrdinalIgnoreCase);
         private readonly SemaphoreSlim _toolDispatchLock = new(1, 1);
         private BackgroundAgentQueue _backgroundAgentQueue = null!;
@@ -327,8 +329,30 @@ namespace SlimeHelper
                     return SlimeResponses.PickIdleChatter(now, random);
                 }
             };
-            _activityWatcher.OnReaction += (status, msg) => HandleWatcherReaction(status, msg);
-            _codeWatcher.OnReaction += (status, msg) => HandleWatcherReaction(status, msg);
+            SlimeToolManager.CurrentRuleEngine = _ruleEngine;
+            _activityWatcher.OnReaction += (status, msg) =>
+            {
+                HandleWatcherReaction(status, msg);
+                string? trigger = status.ToUpperInvariant() switch
+                {
+                    "WARNING" => "high_cpu",
+                    "BREAK" => "break_due",
+                    "STREAK" => "code_streak",
+                    _ => null
+                };
+                if (trigger != null) PublishAutomationEvent(new SlimeEvent(trigger, "ActivityWatcher", msg));
+            };
+            _codeWatcher.OnReaction += (status, msg) =>
+            {
+                HandleWatcherReaction(status, msg);
+                string? trigger = status.ToUpperInvariant() switch
+                {
+                    "DIRTY" => "git_dirty",
+                    "PUSH" => "git_unpushed",
+                    _ => null
+                };
+                if (trigger != null) PublishAutomationEvent(new SlimeEvent(trigger, "CodeWatcher", msg));
+            };
             _wordWatcher.RegisterInstance();
             _wordWatcher.OnReaction += (status, msg) => HandleWatcherReaction(status, msg);
 
@@ -365,6 +389,19 @@ namespace SlimeHelper
                     {
                         _chatWindow?.DisplayWorkflowFailure(run, logSnippet);
                     }
+
+                    PublishAutomationEvent(new SlimeEvent(
+                        "ci_failed",
+                        "GitHubWatcher",
+                        failureMsg,
+                        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                        {
+                            ["repo"] = repoLabel ?? "",
+                            ["branch"] = run.HeadBranch ?? "",
+                            ["workflow"] = run.Name ?? "",
+                            ["run_id"] = run.Id.ToString(),
+                            ["log"] = logSnippet ?? ""
+                        }));
                 });
             };
 
@@ -378,6 +415,18 @@ namespace SlimeHelper
                     string repoPrefix = !string.IsNullOrEmpty(repoLabel) ? $"{repoLabel}: " : "";
                     string successMsg = $"CI passed on {repoPrefix}{run.Name} ({run.HeadBranch})!";
                     ShowTempMessage(successMsg, "HURRAY", 6);
+
+                    PublishAutomationEvent(new SlimeEvent(
+                        "ci_succeeded",
+                        "GitHubWatcher",
+                        successMsg,
+                        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                        {
+                            ["repo"] = repoLabel ?? "",
+                            ["branch"] = run.HeadBranch ?? "",
+                            ["workflow"] = run.Name ?? "",
+                            ["run_id"] = run.Id.ToString()
+                        }));
                 });
             };
 
@@ -417,6 +466,18 @@ namespace SlimeHelper
                     string bubbleMsg = $"💬 Slack ({kindLabel}) från {item.SenderName} i {item.ChannelName}:{waitingNotice}\n\"{snippet}\"";
                     ShowTempMessage(bubbleMsg, matchedWaiting != null ? "HURRAY" : "NOTES", 8);
                     _chatWindow?.AddSystemMessage(bubbleMsg);
+
+                    PublishAutomationEvent(new SlimeEvent(
+                        "slack_mention",
+                        "SlackWatcher",
+                        bubbleMsg,
+                        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                        {
+                            ["channel"] = item.ChannelName ?? "",
+                            ["sender"] = item.SenderName ?? "",
+                            ["text"] = item.Text ?? "",
+                            ["is_dm"] = (item.Kind != "mention").ToString()
+                        }));
                 });
             };
 
@@ -1236,6 +1297,27 @@ namespace SlimeHelper
                 try { return await _ragIndex.SearchAsync(query, embedder: null, limit: limit, ct: ct); }
                 catch { return []; }
             }
+        }
+
+        public int PublishAutomationEvent(SlimeEvent ev, bool bypassCooldown = false)
+        {
+            if (_backgroundAgentQueue == null) return 0;
+
+            var plans = _ruleEngine.EvaluateEvent(ev, bypassCooldownAndRateLimit: bypassCooldown);
+            foreach (var plan in plans)
+            {
+                var job = _backgroundAgentQueue.Enqueue(
+                    title: $"⚡ {plan.Rule.Name}",
+                    prompt: plan.RenderedPrompt,
+                    threadId: plan.Rule.ThreadId,
+                    source: $"Rule:{plan.Rule.Id}");
+
+                Dispatcher.InvokeAsync(() =>
+                {
+                    _chatWindow?.AddSystemMessage($"⚡ Automation rule **{plan.Rule.Name}** triggered on `{ev.Trigger}` → started background job `{job.Id}`.");
+                });
+            }
+            return plans.Count;
         }
 
         private void OnBackgroundJobCompleted(BackgroundAgentJob job)
@@ -3621,6 +3703,15 @@ namespace SlimeHelper
                     }
 
                     ShowTempMessage(message, "NOTES", 6);
+                    PublishAutomationEvent(new SlimeEvent(
+                        "meeting_soon",
+                        "CalendarWatcher",
+                        message,
+                        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                        {
+                            ["title"] = rawTitle,
+                            ["event"] = nextEvent
+                        }));
                 }
             }
             catch (Exception ex)

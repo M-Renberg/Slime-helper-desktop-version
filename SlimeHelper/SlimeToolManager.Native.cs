@@ -6,6 +6,8 @@ namespace SlimeHelper
     {
         // --- Native Function Calling (Tool Declarations, Conversion & Execution) ---
 
+        public static AutomationRuleEngine? CurrentRuleEngine { get; set; }
+
         private static readonly HashSet<string> ReadOnlyToolNames = new(StringComparer.OrdinalIgnoreCase)
         {
             "recall_memory",
@@ -13,6 +15,7 @@ namespace SlimeHelper
             "get_calendar_events",
             "list_reminders",
             "list_scheduled_tasks",
+            "list_rules",
             "list_skills",
             "load_skill",
             "find_on_pc",
@@ -209,6 +212,34 @@ namespace SlimeHelper
                     new Dictionary<string, AiToolParameter>
                     {
                         ["target"] = new("string", "Task ID or keyword matching the task name/prompt.")
+                    },
+                    ["target"]),
+
+                new(
+                    "create_rule",
+                    "Create an event-driven automation rule ('If This Then Slime') that triggers automatically on watcher events (ci_failed, ci_succeeded, slack_mention, meeting_soon, git_dirty, git_unpushed, high_cpu, break_due, code_streak).",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["trigger"] = new("string", "Event trigger name.", AutomationRuleEngine.KnownTriggers),
+                        ["name"] = new("string", "Short descriptive name for the rule."),
+                        ["prompt"] = new("string", "Action prompt (can use {{summary}}, {{repo}}, {{branch}}, {{sender}}) or 'skill:<name>'."),
+                        ["filter"] = new("string", "Optional case-insensitive filter (e.g. repo or channel name)."),
+                        ["cooldown_minutes"] = new("string", "Minimum minutes between runs (default 20).")
+                    },
+                    ["trigger", "name", "prompt"]),
+
+                new(
+                    "list_rules",
+                    "List all configured event-driven automation rules and their trigger counts.",
+                    new Dictionary<string, AiToolParameter>(),
+                    []),
+
+                new(
+                    "delete_rule",
+                    "Delete an event-driven automation rule by ID or name.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["target"] = new("string", "Rule ID (e.g. rule-abc123) or exact rule name.")
                     },
                     ["target"]),
 
@@ -626,6 +657,24 @@ namespace SlimeHelper
                     case "remove_scheduled_task":
                     case "delete_cron":
                         sb.AppendLine($"[DELETE_SCHEDULED_TASK: {Arg(call, "target", "id", "name")}]");
+                        break;
+                    case "create_rule":
+                    case "add_rule":
+                    {
+                        string trigger = Arg(call, "trigger").Replace("|", "").Replace("]", "");
+                        string filter = Arg(call, "filter").Replace("|", "").Replace("]", "");
+                        string ruleName = Arg(call, "name").Replace("|", "").Replace("]", "");
+                        string promptTxt = Arg(call, "prompt", "action", "skill").Replace("]", ")").Replace("\r", " ").Replace("\n", " ");
+                        string cd = Arg(call, "cooldown_minutes", "cooldown").Replace("|", "").Replace("]", "");
+                        sb.AppendLine($"[CREATE_RULE: {trigger} | {filter} | {ruleName} | {cd} | {promptTxt}]");
+                        break;
+                    }
+                    case "list_rules":
+                        sb.AppendLine("[LIST_RULES]");
+                        break;
+                    case "delete_rule":
+                    case "remove_rule":
+                        sb.AppendLine($"[DELETE_RULE: {Arg(call, "target", "id", "name")}]");
                         break;
                     case "capture_screen":
                     case "inspect_screen":
