@@ -309,6 +309,67 @@
                                                Margin="0,2,0,6"
                                                HorizontalAlignment="Left"/>
 
+                                        <!-- Collapsible Tool Activity Cards (#8) -->
+                                        <Expander Visibility="{Binding ToolActivitiesVisibility}"
+                                                  Header="{Binding ToolActivitiesHeader}"
+                                                  IsExpanded="False"
+                                                  Foreground="#A5B4FC"
+                                                  Background="#1B1F30"
+                                                  BorderBrush="#323852"
+                                                  BorderThickness="1"
+                                                  FontSize="11"
+                                                  Margin="0,2,0,6"
+                                                  Padding="4,2">
+                                            <ItemsControl ItemsSource="{Binding ToolActivities}" Margin="0,4,0,2">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="{x:Type local:ToolActivityEntry}">
+                                                        <Border Background="#131624"
+                                                                BorderBrush="#2A3046"
+                                                                BorderThickness="1"
+                                                                CornerRadius="6"
+                                                                Padding="6,4"
+                                                                Margin="0,2">
+                                                            <StackPanel>
+                                                                <Grid>
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                        <ColumnDefinition Width="*"/>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <TextBlock Grid.Column="0" Text="{Binding Icon}" Margin="0,0,5,0" FontSize="11"/>
+                                                                    <TextBlock Grid.Column="1" FontSize="11" Foreground="#E2E8F0" TextTrimming="CharacterEllipsis">
+                                                                        <Run Text="{Binding ToolName}" FontWeight="SemiBold" Foreground="#93C5FD"/>
+                                                                        <Run Text=" — " Foreground="#64748B"/>
+                                                                        <Run Text="{Binding Summary}" Foreground="#CBD5E1"/>
+                                                                    </TextBlock>
+                                                                    <Border Grid.Column="2"
+                                                                            Visibility="{Binding DiffBadgeVisibility}"
+                                                                            Background="#1E293B"
+                                                                            CornerRadius="4"
+                                                                            Padding="5,1"
+                                                                            Margin="6,0,0,0">
+                                                                        <TextBlock Text="{Binding DiffBadge}" FontFamily="Consolas" FontSize="10" Foreground="#6EE7B7"/>
+                                                                    </Border>
+                                                                </Grid>
+                                                                <TextBox Visibility="{Binding DetailsVisibility}"
+                                                                         Text="{Binding Details, Mode=OneWay}"
+                                                                         IsReadOnly="True"
+                                                                         Background="Transparent"
+                                                                         BorderThickness="0"
+                                                                         Foreground="#94A3B8"
+                                                                         FontFamily="Consolas"
+                                                                         FontSize="10.5"
+                                                                         TextWrapping="Wrap"
+                                                                         MaxHeight="120"
+                                                                         VerticalScrollBarVisibility="Auto"
+                                                                         Margin="0,3,0,0"/>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Expander>
+
                                         <!-- Message Content (Selectable + Markdown rendered) -->
                                         <RichTextBox local:MarkdownHelper.Markdown="{Binding Text, Mode=OneWay}"
                                                      Foreground="{Binding TextColor}"

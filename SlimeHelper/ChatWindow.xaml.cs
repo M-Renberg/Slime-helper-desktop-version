@@ -21,6 +21,7 @@ namespace SlimeHelper
 
         public string CurrentThread { get; private set; } = "General";
         private ChatUiMessage? _streamingMessage;
+        private readonly List<ToolActivityEntry> _pendingToolActivities = new();
         private AiImageAttachment? _pendingAttachment;
         private ImageSource? _pendingPreviewImage;
 
@@ -57,6 +58,7 @@ namespace SlimeHelper
             _mainWindow.AiStatusChanged += OnAiStatusChanged;
             _mainWindow.AiStreamChunkReceived += OnAiStreamChunkReceived;
             _mainWindow.AiResponseReceived += OnAiResponseReceived;
+            _mainWindow.AiToolActivityReported += OnAiToolActivityReported;
             _mainWindow.AiErrorOccurred += OnAiErrorOccurred;
             _mainWindow.AiUserMessageReceived += OnAiUserMessageReceived;
             _mainWindow.FocusTimerCompleted += OnFocusTimerCompleted;
@@ -88,6 +90,7 @@ namespace SlimeHelper
             _mainWindow.AiStatusChanged -= OnAiStatusChanged;
             _mainWindow.AiStreamChunkReceived -= OnAiStreamChunkReceived;
             _mainWindow.AiResponseReceived -= OnAiResponseReceived;
+            _mainWindow.AiToolActivityReported -= OnAiToolActivityReported;
             _mainWindow.AiErrorOccurred -= OnAiErrorOccurred;
             _mainWindow.AiUserMessageReceived -= OnAiUserMessageReceived;
             _mainWindow.FocusTimerCompleted -= OnFocusTimerCompleted;
@@ -1902,6 +1905,22 @@ namespace SlimeHelper
             });
         }
 
+        private void OnAiToolActivityReported(string thread, ToolActivityEntry entry)
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!IsLoaded) return;
+                if (_streamingMessage != null && Messages.Contains(_streamingMessage))
+                {
+                    _streamingMessage.AddToolActivity(entry);
+                }
+                else
+                {
+                    _pendingToolActivities.Add(entry);
+                }
+            });
+        }
+
         private void OnAiResponseReceived(string thread, string response)
         {
             Dispatcher.Invoke(() =>
@@ -1914,20 +1933,32 @@ namespace SlimeHelper
                 if (sameThread || wasWaiting)
                 {
                     string senderLabel = sameThread ? "Slime" : $"Slime ({thread})";
+                    ChatUiMessage targetMsg;
                     if (_streamingMessage != null && Messages.Contains(_streamingMessage))
                     {
                         _streamingMessage.Text = response;
+                        targetMsg = _streamingMessage;
                         _streamingMessage = null;
                     }
                     else
                     {
-                        Messages.Add(new ChatUiMessage
+                        targetMsg = new ChatUiMessage
                         {
                             Sender = senderLabel,
                             Text = response,
                             IsUser = false,
                             Timestamp = DateTime.Now.ToString("HH:mm")
-                        });
+                        };
+                        Messages.Add(targetMsg);
+                    }
+
+                    if (_pendingToolActivities.Count > 0)
+                    {
+                        foreach (var act in _pendingToolActivities)
+                        {
+                            targetMsg.AddToolActivity(act);
+                        }
+                        _pendingToolActivities.Clear();
                     }
 
                     if (!sameThread)
@@ -1940,6 +1971,7 @@ namespace SlimeHelper
                 else
                 {
                     _streamingMessage = null;
+                    _pendingToolActivities.Clear();
                 }
             });
         }

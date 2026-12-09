@@ -140,6 +140,7 @@ namespace SlimeHelper
         public event Action<string>? AiStatusChanged;
         public event Action<string, string>? AiStreamChunkReceived;
         public event Action<string, string>? AiResponseReceived;
+        public event Action<string, ToolActivityEntry>? AiToolActivityReported;
         public event Action<string>? AiErrorOccurred;
         public event Action<string, string, string>? AiUserMessageReceived;
         public event Action<string>? FocusTimerCompleted;
@@ -258,14 +259,10 @@ namespace SlimeHelper
         {
             InitializeComponent();
 
-            // Thread-safe Human-in-the-Loop confirmation dialog before Slime runs checks, commits, or sensitive actions
+            // Thread-safe dark WPF Human-in-the-Loop approval & diff dialog before Slime runs checks, commits, or sensitive actions
             SlimeToolManager.ConfirmRun = (title, message) =>
             {
-                bool ShowPrompt() =>
-                    System.Windows.MessageBox.Show(this, message, title,
-                        System.Windows.MessageBoxButton.YesNo,
-                        System.Windows.MessageBoxImage.Question) == System.Windows.MessageBoxResult.Yes;
-
+                bool ShowPrompt() => ApprovalDiffDialog.ShowApproval(title, message);
                 return Dispatcher.CheckAccess() ? ShowPrompt() : Dispatcher.Invoke(ShowPrompt);
             };
 
@@ -2778,6 +2775,35 @@ namespace SlimeHelper
                                 out string turnFollowUp,
                                 out var pendingChecks,
                                 out _);
+
+                            if (agentResp.ToolCalls.Count > 0)
+                            {
+                                foreach (var tc in agentResp.ToolCalls)
+                                {
+                                    string icon = tc.Name switch
+                                    {
+                                        var n when McpClientService.IsMcpToolName(n) => "🔌",
+                                        "edit_file" or "write_code" or "write_doc" => "✏️",
+                                        "run_command" or "run_check" => "💻",
+                                        var n when SlimeToolManager.IsReadOnlyTool(n) => "📖",
+                                        _ => "🔧"
+                                    };
+                                    string argSummary = tc.Arguments.Count == 0
+                                        ? "no arguments"
+                                        : string.Join(", ", tc.Arguments.Take(2).Select(kv =>
+                                        {
+                                            string v = (kv.Value ?? "").Replace("\r", " ").Replace("\n", " ");
+                                            if (v.Length > 48) v = v[..45] + "...";
+                                            return $"{kv.Key}={v}";
+                                        }));
+                                    AiToolActivityReported?.Invoke(activeThread, new ToolActivityEntry
+                                    {
+                                        Icon = icon,
+                                        ToolName = tc.Name,
+                                        Summary = argSummary
+                                    });
+                                }
+                            }
 
                             if (isFirstTurn)
                             {

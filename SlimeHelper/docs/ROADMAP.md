@@ -151,7 +151,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 | **P1** | **#12** | ✅ Automatisk LLM-komprimering av trådar & bakgrundsextraktion till minne | Minne | Hög / Låg–Medel | #13 (gärna) | Fas 9 |
 | **P1** | **#13** | ✅ Hybrid modell-routing (Fast/Smart/Lokal) + token- & kostnadsspårning | AI & Kostnad | Hög / Medel | #20 | Fas 9 |
 | **P1** | **#10** | ✅ Hybrid RAG i `SlimeMemory` & Obsidian (BM25 + SIMD-vektorsökning + RRF) | Minne | Hög / Medel–Hög | Inga | Fas 9 |
-| **P2** | **#8** | Visuella verktygskort & färgkodad kod-diff (`DiffPlex`) i chatten | UX & Tillit | Medel–Hög / Medel | #20 | Fas 10 |
+| **P2** | **#8** | ✅ Visuella verktygskort & färgkodad kod-diff (`LineDiffEngine` + `ApprovalDiffDialog`) i chatten | UX & Tillit | Medel–Hög / Medel | #20 | Fas 10 |
 | **P2** | **#9** | Fjärrgodkännande (Human-in-the-Loop) via Discord-knappar | Mobil / Agent | Medel–Hög / Låg–Medel | Inga | Fas 10 |
 | **P2** | **#17** | Händelsedrivna regler ("If This Then Slime") mellan Watchers & Skills | Proaktivitet | Hög / Medel | #15, #20 | Fas 10 |
 | **P2** | **#11** | Opt-in lokal aktivitetstidslinje + `Windows.Media.Ocr` i SQLite | Kontext | Hög / Medel–Hög | #10 (delar SQLite) | Fas 10 |
@@ -274,7 +274,7 @@ Sorterad efter **högst nytta per nedlagd timme** och tekniska beroenden, basera
 
 ## Fas 10 – Proaktiv Tidslinje, Fjärrgodkännande & Automation (P2)
 
-### #8 Visuella verktygskort & färgkodad kod-diff (`DiffPlex`) i chatten `[P2]`
+### #8 Visuella verktygskort & färgkodad kod-diff (`LineDiffEngine` + `ApprovalDiffDialog`) i chatten `[P2]` ✅
 - **Nuläge / Problem:** Verktygsanrop och kodändringar presenteras som platt text utan visuell diff.
 - **Rekommenderad teknisk lösning (.NET 10 / WPF):**
   - Lägg till NuGet **`DiffPlex`** (lättviktig ren C#-diffmotor) för att beräkna inline- och side-by-side-diffar före filskrivning (`edit_file`/`write_file`).

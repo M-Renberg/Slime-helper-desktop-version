@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
@@ -5,10 +6,34 @@ using System.Windows.Media;
 
 namespace SlimeHelper
 {
+    public sealed class ToolActivityEntry
+    {
+        public string Icon { get; init; } = "🔧";
+        public string ToolName { get; init; } = "";
+        public string Summary { get; init; } = "";
+        public string Details { get; init; } = "";
+        public string DiffBadge { get; init; } = "";
+        public Visibility DetailsVisibility => string.IsNullOrWhiteSpace(Details) ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility DiffBadgeVisibility => string.IsNullOrWhiteSpace(DiffBadge) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     public class ChatUiMessage : INotifyPropertyChanged
     {
         private string _text = "";
         public string Sender { get; set; } = "";
+
+        public ObservableCollection<ToolActivityEntry> ToolActivities { get; } = new();
+        public Visibility ToolActivitiesVisibility => ToolActivities.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        public string ToolActivitiesHeader => ToolActivities.Count == 1
+            ? $"🔧 1 tool call ({ToolActivities[0].ToolName})"
+            : $"🔧 {ToolActivities.Count} tool calls — click to inspect";
+
+        public void AddToolActivity(ToolActivityEntry entry)
+        {
+            ToolActivities.Add(entry);
+            OnPropertyChanged(nameof(ToolActivitiesVisibility));
+            OnPropertyChanged(nameof(ToolActivitiesHeader));
+        }
 
         public string Text
         {
