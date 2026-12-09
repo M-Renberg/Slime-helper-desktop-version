@@ -104,7 +104,8 @@ namespace SlimeHelper
 
         public sealed record GitHubQueryRequest(
             string Kind, // "failure" or "prs"
-            long? RunId = null);
+            long? RunId = null,
+            string? RepoHint = null);
 
         public sealed record SlackSendRequest(
             string Channel,
@@ -113,7 +114,8 @@ namespace SlimeHelper
 
         public sealed record GitHubPrCommentRequest(
             int PrNumber,
-            string Body);
+            string Body,
+            string? RepoHint = null);
 
         public sealed record ShellCommandRequest(
             string Command,
@@ -1538,14 +1540,22 @@ namespace SlimeHelper
                 m =>
                 {
                     var parts = m.Groups[1].Value.Split('|', 2, StringSplitOptions.TrimEntries);
-                    if (parts.Length < 2 || !int.TryParse(parts[0].TrimStart('#'), out int prNum) || prNum <= 0 || string.IsNullOrWhiteSpace(parts[1]))
+                    string prSpec = parts.Length >= 1 ? parts[0] : "";
+                    string? repoHint = null;
+                    int atIdx = prSpec.IndexOf('@');
+                    if (atIdx > 0)
+                    {
+                        repoHint = prSpec[(atIdx + 1)..].Trim();
+                        prSpec = prSpec[..atIdx].Trim();
+                    }
+                    if (parts.Length < 2 || !int.TryParse(prSpec.TrimStart('#'), out int prNum) || prNum <= 0 || string.IsNullOrWhiteSpace(parts[1]))
                     {
                         return "\n*(I couldn't prepare that PR comment: use [COMMENT_GH_PR: pr_number | body] ❌)*\n";
                     }
                     string body = parts[1].Replace("\\n", "\n");
                     lock (PendingGitHubPrComments)
                     {
-                        PendingGitHubPrComments.Add(new GitHubPrCommentRequest(prNum, body));
+                        PendingGitHubPrComments.Add(new GitHubPrCommentRequest(prNum, body, repoHint));
                     }
                     return $"\n*(I'm preparing a comment on PR #{prNum} for your approval... 🐙)*\n";
                 },
@@ -1677,19 +1687,28 @@ namespace SlimeHelper
                 m =>
                 {
                     long? runId = null;
-                    if (m.Groups[1].Success && long.TryParse(m.Groups[1].Value.Trim().TrimStart('#'), out long parsedId) && parsedId > 0)
+                    string? repoHint = null;
+                    if (m.Groups[1].Success)
                     {
-                        runId = parsedId;
+                        var parts = m.Groups[1].Value.Split('|', 2, StringSplitOptions.TrimEntries);
+                        if (parts.Length > 0 && long.TryParse(parts[0].TrimStart('#'), out long parsedId) && parsedId > 0)
+                        {
+                            runId = parsedId;
+                        }
+                        if (parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]))
+                        {
+                            repoHint = parts[1];
+                        }
                     }
 
-                    if (GitHubFailureProvider != null)
+                    if (GitHubFailureProvider != null && string.IsNullOrWhiteSpace(repoHint))
                     {
                         string? summary = GitHubFailureProvider(runId);
                         localFollowUp += $"\n[GITHUB ACTIONS FAILURE LOGS]\n{(string.IsNullOrWhiteSpace(summary) ? "No failed runs found." : summary)}\n";
                     }
                     else
                     {
-                        lock (PendingGitHubQueries) { PendingGitHubQueries.Add(new GitHubQueryRequest("failure", runId)); }
+                        lock (PendingGitHubQueries) { PendingGitHubQueries.Add(new GitHubQueryRequest("failure", runId, repoHint)); }
                     }
                     return "\n*(I'm fetching the GitHub Actions failure logs... 🐙)*\n";
                 },
@@ -1698,17 +1717,20 @@ namespace SlimeHelper
             // GitHub Open Pull Requests Tool: GET_OPEN_PRS
             cleanResponse = Regex.Replace(
                 cleanResponse,
-                @"\[GET_OPEN_PRS(?::\s*[^\]]*)?\]",
-                _ =>
+                @"\[GET_OPEN_PRS(?::\s*([^\]]*))?\]",
+                m =>
                 {
-                    if (GitHubOpenPrsProvider != null)
+                    string? repoHint = m.Groups[1].Success ? m.Groups[1].Value.Trim() : null;
+                    if (string.IsNullOrWhiteSpace(repoHint)) repoHint = null;
+
+                    if (GitHubOpenPrsProvider != null && repoHint == null)
                     {
                         string? prs = GitHubOpenPrsProvider();
                         localFollowUp += $"\n[OPEN GITHUB PULL REQUESTS]\n{(string.IsNullOrWhiteSpace(prs) ? "No open pull requests found." : prs)}\n";
                     }
                     else
                     {
-                        lock (PendingGitHubQueries) { PendingGitHubQueries.Add(new GitHubQueryRequest("prs")); }
+                        lock (PendingGitHubQueries) { PendingGitHubQueries.Add(new GitHubQueryRequest("prs", null, repoHint)); }
                     }
                     return "\n*(I'm checking open GitHub Pull Requests... 🐙)*\n";
                 },

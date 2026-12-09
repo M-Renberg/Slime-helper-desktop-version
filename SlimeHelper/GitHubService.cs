@@ -207,8 +207,31 @@ namespace SlimeHelper
             }
             catch
             {
-                // gh CLI not installed or failed
+                // gh CLI not installed or failed on Windows
             }
+
+            // Fallback: check if GitHub CLI (gh) is authenticated inside WSL
+            try
+            {
+                foreach (string distro in WslBridgeService.ListDistros())
+                {
+                    var psi = WslBridgeService.BuildWslExecStartInfo(distro, "/", "gh", ["auth", "token"]);
+                    using var proc = Process.Start(psi);
+                    if (proc == null) continue;
+                    var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+                    if (!proc.WaitForExit(3000))
+                    {
+                        try { proc.Kill(entireProcessTree: true); } catch { }
+                        continue;
+                    }
+                    string output = stdoutTask.GetAwaiter().GetResult().Trim();
+                    if (proc.ExitCode == 0 && !string.IsNullOrWhiteSpace(output))
+                    {
+                        return output;
+                    }
+                }
+            }
+            catch { }
 
             return null;
         }
@@ -291,20 +314,126 @@ namespace SlimeHelper
             return null;
         }
 
+        /// <summary>
+        /// Resolves a GitHub (owner, repo) pair from an optional hint:
+        /// supports 'owner/repo', a Windows path, a WSL UNC path (\\wsl.localhost\...),
+        /// a Linux path (/home/...), or a short repo folder name (e.g. 'brandaboutme')
+        /// searched across bound repos, Windows ReposRootPath, and WSL home/repos directories.
+        /// </summary>
+        public static (string owner, string repo)? ResolveRepoInfo(
+            string? repoHint,
+            string? fallbackWorkingDir = null,
+            IReadOnlyDictionary<string, string>? boundRepos = null,
+            string? windowsReposRoot = null,
+            string? wslReposRoot = null)
+        {
+            if (!string.IsNullOrWhiteSpace(repoHint))
+            {
+                string hint = repoHint.Trim();
+
+                // 1. Direct "owner/repo" format (must not start with '/' or contain '\')
+                if (!hint.StartsWith('/') && !hint.Contains('\\') && !hint.Contains(':'))
+                {
+                    var slashParts = hint.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                    if (slashParts.Length == 2 &&
+                        Regex.IsMatch(slashParts[0], @"^[a-zA-Z0-9_\-\.]+$") &&
+                        Regex.IsMatch(slashParts[1], @"^[a-zA-Z0-9_\-\.]+$"))
+                    {
+                        return (slashParts[0], slashParts[1]);
+                    }
+                }
+
+                // 2. Explicit GitHub URL
+                var fromUrl = ParseGitHubUrl(hint);
+                if (fromUrl.HasValue) return fromUrl;
+
+                // 3. Explicit Windows, WSL UNC, or Linux path
+                string resolvedPath = WslBridgeService.ResolveConfiguredWslRoot(hint);
+                if (!string.IsNullOrWhiteSpace(resolvedPath) && Directory.Exists(resolvedPath))
+                {
+                    var fromPath = GetRepoInfo(resolvedPath);
+                    if (fromPath.HasValue) return fromPath;
+                }
+
+                // 4. Short repo name match against bound repos, Windows ReposRootPath, and WSL search roots
+                if (boundRepos != null)
+                {
+                    foreach (var kv in boundRepos)
+                    {
+                        if (kv.Key.Equals(hint, StringComparison.OrdinalIgnoreCase) ||
+                            Path.GetFileName(kv.Value.TrimEnd('\\', '/')).Equals(hint, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var info = GetRepoInfo(kv.Value);
+                            if (info.HasValue) return info;
+                        }
+                    }
+                }
+
+                if (!hint.Contains("..") && !hint.Contains('/') && !hint.Contains('\\'))
+                {
+                    var searchRoots = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(windowsReposRoot) && Directory.Exists(windowsReposRoot))
+                        searchRoots.Add(windowsReposRoot);
+                    searchRoots.AddRange(WslBridgeService.DiscoverSearchRoots(wslReposRoot));
+
+                    foreach (string root in searchRoots.Distinct(StringComparer.OrdinalIgnoreCase))
+                    {
+                        string[] candidates =
+                        [
+                            Path.Combine(root, hint),
+                            Path.Combine(root, "repos", hint),
+                            Path.Combine(root, "projects", hint),
+                            Path.Combine(root, "dev", hint)
+                        ];
+                        foreach (string cand in candidates)
+                        {
+                            if (Directory.Exists(cand))
+                            {
+                                var info = GetRepoInfo(cand);
+                                if (info.HasValue) return info;
+                            }
+                        }
+                    }
+                }
+
+                // Explicit repoHint was provided but did not resolve — do NOT silently fall back to an unrelated workspace repo
+                return null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(fallbackWorkingDir) && Directory.Exists(fallbackWorkingDir))
+            {
+                var fallbackInfo = GetRepoInfo(fallbackWorkingDir);
+                if (fallbackInfo.HasValue) return fallbackInfo;
+            }
+
+            if (boundRepos != null)
+            {
+                foreach (var kv in boundRepos)
+                {
+                    var info = GetRepoInfo(kv.Value);
+                    if (info.HasValue) return info;
+                }
+            }
+
+            return null;
+        }
+
         private static string? GetGitRemoteOriginUrl(string directory)
         {
             try
             {
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = "git",
-                    Arguments = "config --get remote.origin.url",
-                    WorkingDirectory = directory,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
+                ProcessStartInfo startInfo = WslBridgeService.TryParseWslUncPath(directory, out string distro, out string linuxDir)
+                    ? WslBridgeService.BuildWslExecStartInfo(distro, linuxDir, "git", ["config", "--get", "remote.origin.url"])
+                    : new ProcessStartInfo
+                    {
+                        FileName = "git",
+                        Arguments = "config --get remote.origin.url",
+                        WorkingDirectory = directory,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
 
                 using var process = Process.Start(startInfo);
                 if (process == null) return null;

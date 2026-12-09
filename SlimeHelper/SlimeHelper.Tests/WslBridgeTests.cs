@@ -47,5 +47,21 @@ namespace SlimeHelper.Tests
             Assert.Equal("wsl.exe", psi.FileName);
             Assert.Equal(["-d", "Ubuntu", "--cd", "/home/mikko/brandaboutme", "--", "git", "status", "--short"], psi.ArgumentList);
         }
+
+        [Fact]
+        public void GitHubResolveRepoInfo_SupportsOwnerRepoAndUrlHints()
+        {
+            var direct = GitHubService.ResolveRepoInfo("brandaboutme/brandaboutme");
+            Assert.NotNull(direct);
+            Assert.Equal(("brandaboutme", "brandaboutme"), direct!.Value);
+
+            var fromUrl = GitHubService.ResolveRepoInfo("https://github.com/my-org/my-wsl-repo.git");
+            Assert.NotNull(fromUrl);
+            Assert.Equal(("my-org", "my-wsl-repo"), fromUrl!.Value);
+
+            // Explicit unknown hint must return null rather than silently falling back to another repo
+            var missing = GitHubService.ResolveRepoInfo("definitely-nonexistent-repo-xyz-999", fallbackWorkingDir: System.IO.Directory.GetCurrentDirectory());
+            Assert.Null(missing);
+        }
     }
 }

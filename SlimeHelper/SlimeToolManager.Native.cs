@@ -338,26 +338,31 @@ namespace SlimeHelper
 
                 new(
                     "get_github_failure_logs",
-                    "Fetch the latest failed GitHub Actions CI workflow run and its failure log tail to diagnose test or build errors.",
+                    "Fetch the latest failed GitHub Actions CI workflow run and its failure log tail (works for both Windows and WSL repos).",
                     new Dictionary<string, AiToolParameter>
                     {
-                        ["run_id"] = new("string", "Optional specific workflow run ID. Leave empty to inspect the most recent failed run.")
+                        ["run_id"] = new("string", "Optional specific workflow run ID. Leave empty to inspect the most recent failed run."),
+                        ["repo"] = new("string", "Optional repo: 'owner/repo', short folder name (e.g. 'brandaboutme'), Windows path, or WSL path ('\\\\wsl.localhost\\Ubuntu\\home\\...' or '/home/...').")
                     },
                     []),
 
                 new(
                     "get_open_prs",
-                    "List open GitHub Pull Requests for the active or watched repository.",
-                    new Dictionary<string, AiToolParameter>(),
+                    "List open GitHub Pull Requests for the active repo OR any specified Windows/WSL repository.",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["repo"] = new("string", "Optional repo: 'owner/repo', short folder name (e.g. 'brandaboutme'), Windows path, or WSL path ('\\\\wsl.localhost\\Ubuntu\\home\\...' or '/home/...').")
+                    },
                     []),
 
                 new(
                     "comment_github_pr",
-                    "Post a comment on a GitHub Pull Request. Always prompts the user for explicit Human-in-the-Loop approval before posting.",
+                    "Post a comment on a GitHub Pull Request (supports Windows and WSL repos). Always prompts the user for explicit Human-in-the-Loop approval before posting.",
                     new Dictionary<string, AiToolParameter>
                     {
                         ["pr_number"] = new("string", "Pull Request number (e.g. '42')."),
-                        ["body"] = new("string", "The comment text to post on the Pull Request.")
+                        ["body"] = new("string", "The comment text to post on the Pull Request."),
+                        ["repo"] = new("string", "Optional repo: 'owner/repo', short name (e.g. 'brandaboutme'), Windows path, or WSL path.")
                     },
                     ["pr_number", "body"]),
 
@@ -802,20 +807,31 @@ namespace SlimeHelper
                     case "get_github_failure_logs":
                     case "get_gh_failure":
                     {
-                        string runId = Arg(call, "run_id", "id");
-                        sb.AppendLine(string.IsNullOrWhiteSpace(runId) ? "[GET_GH_FAILURE]" : $"[GET_GH_FAILURE: {runId}]");
+                        string runId = Arg(call, "run_id", "id").Replace("|", "").Replace("]", "");
+                        string repoHint = Arg(call, "repo", "repository", "path").Replace("]", "");
+                        if (string.IsNullOrWhiteSpace(runId) && string.IsNullOrWhiteSpace(repoHint))
+                            sb.AppendLine("[GET_GH_FAILURE]");
+                        else if (string.IsNullOrWhiteSpace(repoHint))
+                            sb.AppendLine($"[GET_GH_FAILURE: {runId}]");
+                        else
+                            sb.AppendLine($"[GET_GH_FAILURE: {runId} | {repoHint}]");
                         break;
                     }
                     case "get_open_prs":
                     case "list_open_prs":
-                        sb.AppendLine("[GET_OPEN_PRS]");
+                    {
+                        string repoHint = Arg(call, "repo", "repository", "path").Replace("]", "");
+                        sb.AppendLine(string.IsNullOrWhiteSpace(repoHint) ? "[GET_OPEN_PRS]" : $"[GET_OPEN_PRS: {repoHint}]");
                         break;
+                    }
                     case "comment_github_pr":
                     case "comment_pr":
                     {
-                        string prNum = Arg(call, "pr_number", "number", "pr").TrimStart('#');
+                        string prNum = Arg(call, "pr_number", "number", "pr").TrimStart('#').Replace("|", "").Replace("@", "");
+                        string repoHint = Arg(call, "repo", "repository", "path").Replace("|", "").Replace("]", "");
                         string prBody = Arg(call, "body", "comment", "text").Replace("\r", "").Replace("\n", "\\n");
-                        sb.AppendLine($"[COMMENT_GH_PR: {prNum} | {prBody}]");
+                        string prTarget = string.IsNullOrWhiteSpace(repoHint) ? prNum : $"{prNum}@{repoHint}";
+                        sb.AppendLine($"[COMMENT_GH_PR: {prTarget} | {prBody}]");
                         break;
                     }
                     case "get_slack_unanswered":

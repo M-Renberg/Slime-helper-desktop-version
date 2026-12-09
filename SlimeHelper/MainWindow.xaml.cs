@@ -3377,21 +3377,20 @@ namespace SlimeHelper
                     ? settings.ReposRootPath
                     : Directory.GetCurrentDirectory());
 
-            var repoInfo = GitHubService.GetRepoInfo(repoDir);
-            if (!repoInfo.HasValue)
-            {
-                foreach (var kv in _brainManager.GetBoundRepos())
-                {
-                    repoInfo = GitHubService.GetRepoInfo(kv.Value);
-                    if (repoInfo.HasValue) break;
-                }
-            }
+            var boundRepos = _brainManager.GetBoundRepos();
 
             foreach (var q in queries)
             {
+                var repoInfo = GitHubService.ResolveRepoInfo(
+                    q.RepoHint,
+                    fallbackWorkingDir: repoDir,
+                    boundRepos: boundRepos,
+                    windowsReposRoot: settings.ReposRootPath,
+                    wslReposRoot: settings.WslReposRootPath);
+
                 if (!repoInfo.HasValue)
                 {
-                    sb.AppendLine("\n[GITHUB QUERY RESULT]\nNo GitHub repository detected for this workspace.");
+                    sb.AppendLine($"\n[GITHUB QUERY RESULT]\nNo GitHub repository detected for '{q.RepoHint ?? repoDir}'.");
                     continue;
                 }
 
@@ -3548,26 +3547,25 @@ namespace SlimeHelper
                     ? settings.ReposRootPath
                     : Directory.GetCurrentDirectory());
 
-            var repoInfo = GitHubService.GetRepoInfo(repoDir);
-            if (!repoInfo.HasValue)
-            {
-                foreach (var kv in _brainManager.GetBoundRepos())
-                {
-                    repoInfo = GitHubService.GetRepoInfo(kv.Value);
-                    if (repoInfo.HasValue) break;
-                }
-            }
+            var boundRepos = _brainManager.GetBoundRepos();
             var sb = new System.Text.StringBuilder(followUpPrompt);
             sb.AppendLine("\n[GITHUB PR COMMENT RESULTS]");
 
-            if (repoInfo == null)
-            {
-                sb.AppendLine("- FAILED: Could not detect a GitHub repository for the active thread/workspace.");
-                return sb.ToString();
-            }
-
             foreach (var req in requests)
             {
+                var repoInfo = GitHubService.ResolveRepoInfo(
+                    req.RepoHint,
+                    fallbackWorkingDir: repoDir,
+                    boundRepos: boundRepos,
+                    windowsReposRoot: settings.ReposRootPath,
+                    wslReposRoot: settings.WslReposRootPath);
+
+                if (repoInfo == null)
+                {
+                    sb.AppendLine($"- FAILED (PR #{req.PrNumber}): Could not detect a GitHub repository for '{req.RepoHint ?? repoDir}'.");
+                    continue;
+                }
+
                 string confirmDetails =
                     $"Slime wants to post a comment on GitHub Pull Request {repoInfo.Value.owner}/{repoInfo.Value.repo}#{req.PrNumber}:\n\n" +
                     $"{req.Body}\n\n" +
