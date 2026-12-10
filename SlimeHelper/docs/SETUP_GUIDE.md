@@ -123,6 +123,11 @@ Slime använder en automatisk 3-stegskedja (konfigureras i **🛡️ Voice & Saf
 
 Slå på röstsvar i **🛡️ Voice & Safety** eller med `/tts on`, och provlyssna direkt med **🔊 Test Voice**!
 
+- **Pratbubbla & chatt:**
+  - **Med TTS på:** Pratbubblan visas **inte** när du pratar med Slime (hon läser upp svaret med läppsynk medan all text fortfarande syns i chattfönstret).
+  - **Med TTS av:** Pratbubblan visas på **alla** svar, även när chattfönstret är öppet.
+- **Event-baserad TTS:** När TTS är aktiverat läser Slime även upp händelsebaserade notiser (t.ex. kommande kalenderhändelser, GitHub CI-resultat, Slack-notiser, påminnelser, fokus-timer, bakgrundsjobb och kod/git-watchers) — men aldrig *Slime thoughts* (slumpmässigt idle-småprat) och aldrig så att pågående inspelning, AI-svar eller tal avbryts.
+
 ### B. Push-to-Talk (STT) & Adaptiv VAD – fungerar med alla chatt-providers
 - **Global Push-to-Talk:** Tryck **`Ctrl+Alt+V`** i vilket fönster som helst (eller klicka **🎙️** i chatten) för att spela in direkt i minnet (inga temp-filer).
 - **Adaptiv VAD & Barge-in:** Börjar du prata medan Slime pratar tystnar hon direkt (*barge-in*). Tystnad i början/slutet trimmas automatiskt, och med **Auto-stop** aktiverat skickas inspelningen automatiskt när du tystnar (~1,4 s).

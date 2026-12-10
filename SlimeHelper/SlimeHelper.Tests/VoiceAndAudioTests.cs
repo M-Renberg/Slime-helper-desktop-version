@@ -142,5 +142,37 @@ namespace SlimeHelper.Tests
             var resolved = SttProviderFactory.Resolve(new SlimeSettings { GroqApiKey = "gsk_test", GeminiKey = "AIza_test" }, groqHttp);
             Assert.IsType<GroqWhisperSttProvider>(resolved);
         }
+
+        [Fact]
+        public void SpeechBubbleAndEventTtsPolicy_FollowsVoiceTtsSettingAndExcludesIdleThoughts()
+        {
+            // When TTS is enabled, hide the desktop speech bubble for conversational replies; when disabled, show it.
+            Assert.False(VoiceService.ShouldShowChatReplyBubble(voiceTtsEnabled: true));
+            Assert.True(VoiceService.ShouldShowChatReplyBubble(voiceTtsEnabled: false));
+
+            // Event notifications (calendar, GitHub, Slack, reminders, etc.) speak when TTS is enabled.
+            Assert.True(VoiceService.ShouldSpeakEventNotification(
+                voiceTtsEnabled: true,
+                speakIfTtsEnabled: true,
+                isIdleThought: false,
+                isRecording: false,
+                isAiBusy: false,
+                isAsleep: false,
+                text: "Upcoming: Standup at 09:00"));
+
+            // Disabled TTS or opted-out transient messages never speak.
+            Assert.False(VoiceService.ShouldSpeakEventNotification(false, true, false, false, false, false, "CI passed!"));
+            Assert.False(VoiceService.ShouldSpeakEventNotification(true, false, false, false, false, false, "Listening..."));
+
+            // Slime idle thoughts never speak.
+            Assert.False(VoiceService.ShouldSpeakEventNotification(true, true, isIdleThought: true, false, false, false, "I wonder what bugs taste like..."));
+
+            // Never interrupt active recording, AI reply, ongoing speech, or sleep state, and skip blank text.
+            Assert.False(VoiceService.ShouldSpeakEventNotification(true, true, false, isRecording: true, false, false, "CI failed!"));
+            Assert.False(VoiceService.ShouldSpeakEventNotification(true, true, false, false, isAiBusy: true, false, "CI failed!"));
+            Assert.False(VoiceService.ShouldSpeakEventNotification(true, true, false, false, false, isAsleep: true, "CI failed!"));
+            Assert.False(VoiceService.ShouldSpeakEventNotification(true, true, false, false, false, false, "CI failed!", isSpeaking: true));
+            Assert.False(VoiceService.ShouldSpeakEventNotification(true, true, false, false, false, false, "   "));
+        }
     }
 }
