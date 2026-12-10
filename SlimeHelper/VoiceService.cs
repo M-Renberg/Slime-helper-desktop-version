@@ -80,6 +80,7 @@ namespace SlimeHelper
                 CancelActiveSpeechLocked();
                 _speakCts = new CancellationTokenSource();
                 ct = _speakCts.Token;
+                _isSpeaking = true;
             }
 
             _ = Task.Run(() => RunSpeechPipelineAsync(sentences, cfg, ct), ct);
@@ -346,6 +347,31 @@ namespace SlimeHelper
 
         public static string SanitizeForSpeech(string rawText) =>
             TtsSentenceChunker.SanitizeForSpeech(rawText);
+
+        /// <summary>
+        /// When Voice TTS is enabled, conversational replies are spoken aloud instead of shown in the desktop speech bubble
+        /// (chat window text is unaffected). When Voice TTS is disabled, the speech bubble is shown for all replies.
+        /// </summary>
+        public static bool ShouldShowChatReplyBubble(bool voiceTtsEnabled) => !voiceTtsEnabled;
+
+        /// <summary>
+        /// Event-based notifications (calendar, GitHub CI, Slack, reminders, watchers, etc.) are spoken when Voice TTS
+        /// is enabled, except Slime idle thoughts, sleep state, or while the microphone/AI/TTS is already active.
+        /// </summary>
+        public static bool ShouldSpeakEventNotification(
+            bool voiceTtsEnabled,
+            bool speakIfTtsEnabled,
+            bool isIdleThought,
+            bool isRecording,
+            bool isAiBusy,
+            bool isAsleep,
+            string? text,
+            bool isSpeaking = false)
+        {
+            if (!voiceTtsEnabled || !speakIfTtsEnabled || isIdleThought) return false;
+            if (isRecording || isAiBusy || isAsleep || isSpeaking) return false;
+            return !string.IsNullOrWhiteSpace(text);
+        }
 
         public void Dispose()
         {

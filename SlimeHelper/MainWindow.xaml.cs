@@ -693,7 +693,28 @@ namespace SlimeHelper
             }
         }
 
-        private void ShowTempMessage(string text, string emotion, int seconds = 3)
+        private void TrySpeakEventMessage(string text, bool isIdleThought = false)
+        {
+            try
+            {
+                var settings = LoadFullSettings();
+                if (VoiceService.ShouldSpeakEventNotification(
+                    voiceTtsEnabled: settings.VoiceTtsEnabled,
+                    speakIfTtsEnabled: true,
+                    isIdleThought: isIdleThought,
+                    isRecording: VoiceService.IsRecording,
+                    isAiBusy: _isAiBusy,
+                    isAsleep: _isAsleep || _isAfkSleeping,
+                    text: text,
+                    isSpeaking: VoiceService.IsSpeaking))
+                {
+                    VoiceService.SpeakAsync(text, settings);
+                }
+            }
+            catch { }
+        }
+
+        private void ShowTempMessage(string text, string emotion, int seconds = 3, bool speakIfTtsEnabled = true)
         {
             isInteracting = true;
             SpeechText.Text = text;
@@ -701,6 +722,11 @@ namespace SlimeHelper
             SpeechBubble.Visibility = Visibility.Visible;
             TriggerTalkingForText(text, emotion);
             ShowSlimeReaction(emotion, "");
+
+            if (speakIfTtsEnabled)
+            {
+                TrySpeakEventMessage(text);
+            }
 
             StartInteractionTimer(seconds);
         }
@@ -755,7 +781,7 @@ namespace SlimeHelper
                 if (!string.IsNullOrEmpty(msg))
                 {
                     int displayTime = Math.Max(4, msg.Length / 20);
-                    ShowTempMessage(msg, status, displayTime);
+                    ShowTempMessage(msg, status, displayTime, speakIfTtsEnabled: !isIdleChatter);
                 }
                 else
                 {
@@ -1703,6 +1729,10 @@ namespace SlimeHelper
                 if (statusChanged)
                 {
                     ShowSlimeReaction(data.status, "");
+                    if (!string.IsNullOrEmpty(data.text) && data.status is "ERROR" or "WARNING" or "BREAK")
+                    {
+                        TrySpeakEventMessage(data.text);
+                    }
                 }
             }
             catch { }
@@ -2537,7 +2567,7 @@ namespace SlimeHelper
                     ? mouseLabel
                     : (string.IsNullOrWhiteSpace(ActivePttHotkeyLabel) ? GlobalHotkeyHelper.DefaultPttHotkey : ActivePttHotkeyLabel);
                 string stopHint = settings.VoiceVadAutoStopEnabled ? $"pause speaking or press {hk}" : $"press {hk} again";
-                ShowTempMessage($"🎙️ Listening... {stopHint} to send!", "THINKING", 15);
+                ShowTempMessage($"🎙️ Listening... {stopHint} to send!", "THINKING", 15, speakIfTtsEnabled: false);
                 _chatWindow?.AddSystemMessage($"🎙️ Listening... {stopHint} to send.");
             }
             else
@@ -2566,7 +2596,7 @@ namespace SlimeHelper
 
             if (stt != null)
             {
-                ShowTempMessage($"🎙️ Transcribing ({stt.Name})...", "THINKING", 8);
+                ShowTempMessage($"🎙️ Transcribing ({stt.Name})...", "THINKING", 8, speakIfTtsEnabled: false);
                 _chatWindow?.AddSystemMessage($"🎙️ Transcribing voice via **{stt.Name}**...");
 
                 var (ok, transcript, err) = await stt.TranscribeAsync(wavBytes);
@@ -2672,9 +2702,12 @@ namespace SlimeHelper
             RecordMoodEvent("CHAT");
             string response = "";
 
+            var initialSettings = LoadFullSettings();
             SpeechText.Text = "Hmm... let me think...";
             SpeechText.Foreground = Brushes.Black;
-            SpeechBubble.Visibility = IsChatOpen ? Visibility.Collapsed : Visibility.Visible;
+            SpeechBubble.Visibility = VoiceService.ShouldShowChatReplyBubble(initialSettings.VoiceTtsEnabled)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
             ShowSlimeReaction("THINKING", "");
             AiStatusChanged?.Invoke(SpeechText.Text);
 
@@ -2761,8 +2794,15 @@ namespace SlimeHelper
                         else
                         {
                             SpeechText.Text = $"I have no repo bound to {firstHashTag.ToLowerInvariant()}. Go to the repo's folder and run: slime bind {firstHashTag.TrimStart('#')}";
+                            SpeechBubble.Visibility = VoiceService.ShouldShowChatReplyBubble(settings.VoiceTtsEnabled)
+                                ? Visibility.Visible
+                                : Visibility.Collapsed;
                             WriteCliResponse(cliRequestId, SpeechText.Text, true);
                             onCompleted?.Invoke(SpeechText.Text);
+                            if (settings.VoiceTtsEnabled)
+                            {
+                                VoiceService.SpeakAsync(SpeechText.Text, settings);
+                            }
                             TriggerTalkingForText(SpeechText.Text, "UNSURE");
                             ShowSlimeReaction("UNSURE", "");
                             StartInteractionTimer(8);
@@ -3141,9 +3181,12 @@ namespace SlimeHelper
                         : bubbleResponse + "\n\n" + fallbackNotePlain;
                 }
 
-                // 4. Display the final result in the app
+                // 4. Display the final result in the app (reload settings in case TTS was toggled mid-request)
+                var finalSettings = LoadFullSettings();
                 SpeechText.Text = bubbleResponse;
-                SpeechBubble.Visibility = IsChatOpen ? Visibility.Collapsed : Visibility.Visible;
+                SpeechBubble.Visibility = VoiceService.ShouldShowChatReplyBubble(finalSettings.VoiceTtsEnabled)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
                 if (!string.IsNullOrWhiteSpace(cleanResponse))
                 {
                     _talkingUntil = DateTime.Now.AddMilliseconds(Math.Clamp(cleanResponse.Length * 25, 800, 2200));
@@ -3151,20 +3194,27 @@ namespace SlimeHelper
                 AiResponseReceived?.Invoke(activeThread, cleanResponse);
                 WriteCliResponse(cliRequestId, cliText);
                 onCompleted?.Invoke(cleanResponse);
-                if (settings.VoiceTtsEnabled && !string.IsNullOrWhiteSpace(spokenResponse))
+                if (finalSettings.VoiceTtsEnabled && !string.IsNullOrWhiteSpace(spokenResponse))
                 {
-                    VoiceService.SpeakAsync(spokenResponse, settings);
+                    VoiceService.SpeakAsync(spokenResponse, finalSettings);
                 }
                 ShowSlimeReaction("IDLE", "");
                 PlaySounds("Idle.wav");
             }
             catch (Exception ex)
             {
+                var errorSettings = LoadFullSettings();
                 SpeechText.Text = $"Brain freeze! {ex.Message}";
-                SpeechBubble.Visibility = IsChatOpen ? Visibility.Collapsed : Visibility.Visible;
+                SpeechBubble.Visibility = VoiceService.ShouldShowChatReplyBubble(errorSettings.VoiceTtsEnabled)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
                 AiErrorOccurred?.Invoke(ex.Message);
                 WriteCliResponse(cliRequestId, SpeechText.Text, true);
                 onCompleted?.Invoke(SpeechText.Text);
+                if (errorSettings.VoiceTtsEnabled)
+                {
+                    VoiceService.SpeakAsync(SpeechText.Text, errorSettings);
+                }
                 TriggerTalkingForText(SpeechText.Text, "ERROR");
                 ShowSlimeReaction("ERROR", "");
                 SpeechText.Foreground = Brushes.Red;
@@ -3826,7 +3876,7 @@ namespace SlimeHelper
 
         private async void OnCheckSlackUnansweredClick(object sender, RoutedEventArgs e)
         {
-            ShowTempMessage("Checking Slack for unanswered @mentions & DMs...", "THINKING", 3);
+            ShowTempMessage("Checking Slack for unanswered @mentions & DMs...", "THINKING", 3, speakIfTtsEnabled: false);
             string summary = await GetFormattedSlackUnansweredAsync();
             ShowTempMessage(summary, "NOTES", 10);
             _chatWindow?.AddSystemMessage(summary);
@@ -3834,7 +3884,7 @@ namespace SlimeHelper
 
         private async void OnTestSlackConnectionClick(object sender, RoutedEventArgs e)
         {
-            ShowTempMessage("Testing Slack connection...", "THINKING", 3);
+            ShowTempMessage("Testing Slack connection...", "THINKING", 3, speakIfTtsEnabled: false);
             var currentSettings = LoadFullSettings();
             var auth = await _slackWatcher.Service.TestConnectionAsync(currentSettings.SlackToken);
             if (auth.Ok)
@@ -3964,7 +4014,7 @@ namespace SlimeHelper
 
         private async void OnTestGitHubConnectionClick(object sender, RoutedEventArgs e)
         {
-            ShowTempMessage("Testing GitHub connection...", "THINKING", 3);
+            ShowTempMessage("Testing GitHub connection...", "THINKING", 3, speakIfTtsEnabled: false);
             var currentSettings = LoadFullSettings();
             string? token = !string.IsNullOrWhiteSpace(currentSettings.GitHubToken) ? currentSettings.GitHubToken : null;
             var (ok, user, rate) = await _gitHubWatcher.Service.TestConnectionAsync(token);
@@ -4067,7 +4117,7 @@ namespace SlimeHelper
                                 "3. Code for basic visualizations using Seaborn/Matplotlib.\n" +
                                 "Return ONLY valid JSON.";
 
-                ShowTempMessage("Slime is analyzing dataset...", "THINKING", 4);
+                ShowTempMessage("Slime is analyzing dataset...", "THINKING", 4, speakIfTtsEnabled: false);
                 PlaySounds("Idle.wav");
 
                 // 3. Anropa AI-tjänsten (byt ut _aiService mot ditt faktiska fältnamn om det skiljer sig)
