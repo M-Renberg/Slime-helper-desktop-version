@@ -235,6 +235,40 @@ namespace SlimeHelper
             "We should take a break"
         };
 
+        public static readonly string[] StreakPepTalkEarly = new[]
+        {
+            "You're officially in the zone! Keep that momentum rolling — you've got this!",
+            "Nice rhythm! Real progress happens in stretches just like this, keep going!",
+            "Flow state unlocked! One clean step at a time, you're doing great.",
+            "Look at that focus! The hardest part is getting started, and you're already cruising.",
+            "Solid focus streak going — your future self is going to thank you for this!"
+        };
+
+        public static readonly string[] StreakPepTalkDeep = new[]
+        {
+            "Deep-work mode engaged! You're crushing it — drop your shoulders, breathe, and keep going!",
+            "Still locked in and staying sharp. That's seriously impressive focus!",
+            "Unstoppable energy right now! Take a quick sip of water and keep shipping.",
+            "This is where the real magic happens. You're making hard work look easy!",
+            "You're on a serious roll — keep riding this wave, you're doing awesome!"
+        };
+
+        public static readonly string[] StreakPepTalkLegendary = new[]
+        {
+            "Over an hour locked in?! Absolute legend! Grab some water and stretch for 30 seconds so you stay sharp.",
+            "Monster focus streak today — seriously proud of this pace! Don't forget to blink and hydrate.",
+            "Peak developer mode achieved! Take a tiny breather at your next stopping point — you've earned it.",
+            "Still going strong past the hour mark! You're carrying hard today, keep your energy up!"
+        };
+
+        public static string PickStreakPepTalk(int streakMinutes, Random rng)
+        {
+            string[] pool = streakMinutes >= 60
+                ? StreakPepTalkLegendary
+                : (streakMinutes >= 30 ? StreakPepTalkDeep : StreakPepTalkEarly);
+            return pool[rng.Next(pool.Length)];
+        }
+
         public static readonly string[] IdleThoughts = new[]
         {
             "I wonder if I'm made of pixels or magic?",

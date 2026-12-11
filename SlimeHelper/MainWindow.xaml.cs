@@ -404,6 +404,7 @@ namespace SlimeHelper
                     string repoPrefix = !string.IsNullOrEmpty(repoLabel) ? $"{repoLabel}: " : "";
                     string failureMsg = $"CI failed on {repoPrefix}{run.Name} ({run.HeadBranch})!\nClick to inspect failure.";
                     ShowTempMessage(failureMsg, "ERROR", 8);
+                    SpeakProactiveIfEnabled($"Heads up! CI failed on {repoPrefix}{run.Name}.");
 
                     if (IsChatOpen)
                     {
@@ -435,6 +436,7 @@ namespace SlimeHelper
                     string repoPrefix = !string.IsNullOrEmpty(repoLabel) ? $"{repoLabel}: " : "";
                     string successMsg = $"CI passed on {repoPrefix}{run.Name} ({run.HeadBranch})!";
                     ShowTempMessage(successMsg, "HURRAY", 6);
+                    SpeakProactiveIfEnabled($"Nice! CI passed on {repoPrefix}{run.Name}.");
 
                     PublishAutomationEvent(new SlimeEvent(
                         "ci_succeeded",
@@ -1357,6 +1359,15 @@ namespace SlimeHelper
                 try { return await _ragIndex.SearchAsync(query, embedder: null, limit: limit, ct: ct); }
                 catch { return []; }
             }
+        }
+
+        private void SpeakProactiveIfEnabled(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            if (VoiceService.IsRecording || VoiceService.IsSpeaking) return;
+            var s = LoadFullSettings();
+            if (!s.VoiceTtsEnabled) return;
+            VoiceService.SpeakAsync(text, s);
         }
 
         private void OnActiveWindowSampled(string processName, string windowTitle, string category)

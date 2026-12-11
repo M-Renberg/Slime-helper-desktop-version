@@ -10,7 +10,8 @@ namespace SlimeHelper
     {
         private readonly DispatcherTimer _timer;
         private DateTime _workStartTime = DateTime.Now;
-        private int _streakMinutes = 0;
+        private int _streakSeconds = 0;
+        private int _lastPepTalkMinute = 0;
         private bool _isCurrentlyAfk = false;
         private int _gitCheckCounter = 0;
 
@@ -96,7 +97,8 @@ namespace SlimeHelper
                 if (!_isCurrentlyAfk)
                 {
                     _isCurrentlyAfk = true;
-                    _streakMinutes = 0;
+                    _streakSeconds = 0;
+                    _lastPepTalkMinute = 0;
                     OnReaction?.Invoke("SLEEP", "Zzz...");
                 }
                 return;
@@ -126,15 +128,18 @@ namespace SlimeHelper
 
             if (inactiveMinutes < 2)
             {
-                _streakMinutes++;
-                if (_streakMinutes >= 5 && _streakMinutes % 10 == 0)
+                _streakSeconds += 30;
+                int streakMinutes = _streakSeconds / 60;
+                if (streakMinutes >= 15 && streakMinutes % 15 == 0 && streakMinutes != _lastPepTalkMinute)
                 {
-                    OnReaction?.Invoke("STREAK", $"You're on fire! {_streakMinutes} min streak!");
+                    _lastPepTalkMinute = streakMinutes;
+                    OnReaction?.Invoke("STREAK", SlimeResponses.PickStreakPepTalk(streakMinutes, _rng));
                 }
             }
             else
             {
-                _streakMinutes = 0;
+                _streakSeconds = 0;
+                _lastPepTalkMinute = 0;
             }
 
             // Phase 2: Check CPU load and foreground window context
