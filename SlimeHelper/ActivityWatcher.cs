@@ -68,9 +68,11 @@ namespace SlimeHelper
             _timer.Tick += CheckActivity;
             _timer.Start();
 
-            _idleTalkTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) };
+            // Randomized 8-12 min cadence so we never waste disk reads every 45s just to be dropped by MainWindow's 10m cooldown
+            _idleTalkTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(_rng.Next(8, 13)) };
             _idleTalkTimer.Tick += (s, e) =>
             {
+                _idleTalkTimer.Interval = TimeSpan.FromMinutes(_rng.Next(8, 13));
                 if (!_isCurrentlyAfk)
                 {
                     var (selectedReaction, randomThought) = CustomIdleChatterProvider != null

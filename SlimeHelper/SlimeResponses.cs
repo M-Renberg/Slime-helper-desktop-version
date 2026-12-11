@@ -3,11 +3,55 @@ namespace SlimeHelper
     public static class SlimeResponses
     {
         private static readonly Random _rnd = new();
+        private static readonly Queue<string> _recentIdleMessages = new();
+        private static readonly object _recentIdleLock = new();
+        private const int MaxRecentIdleHistory = 15;
 
         public static string PickRandom(IReadOnlyList<string> list)
         {
             if (list == null || list.Count == 0) return string.Empty;
             return list[_rnd.Next(list.Count)];
+        }
+
+        /// <summary>
+        /// Picks a random item from <paramref name="list"/> while avoiding the last 15 shown idle popups.
+        /// </summary>
+        public static string PickNonRepeating(IReadOnlyList<string> list, Random? rng = null)
+        {
+            if (list == null || list.Count == 0) return string.Empty;
+            var r = rng ?? _rnd;
+            lock (_recentIdleLock)
+            {
+                var fresh = list.Where(m => !_recentIdleMessages.Contains(m)).ToList();
+                string chosen = fresh.Count > 0 ? fresh[r.Next(fresh.Count)] : list[r.Next(list.Count)];
+                RecordRecentIdleLocked(chosen);
+                return chosen;
+            }
+        }
+
+        private static void RecordRecentIdleLocked(string message)
+        {
+            if (string.IsNullOrWhiteSpace(message)) return;
+            _recentIdleMessages.Enqueue(message);
+            while (_recentIdleMessages.Count > MaxRecentIdleHistory)
+            {
+                _recentIdleMessages.Dequeue();
+            }
+        }
+
+        private static bool IsPlayfulMemoryCandidate(MemoryNode n)
+        {
+            if (string.IsNullOrWhiteSpace(n.Content)) return false;
+            string c = n.Content;
+            // Skip raw file paths, WSL UNC paths, URLs, and overly technical dumps so popups stay fun
+            if (c.Contains(@"\\wsl", StringComparison.OrdinalIgnoreCase) ||
+                c.Contains(":\\", StringComparison.Ordinal) ||
+                c.Contains("http://", StringComparison.OrdinalIgnoreCase) ||
+                c.Contains("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            return c.Length is >= 8 and <= 120;
         }
 
         public static (string Status, string Message) PickIdleChatter(DateTime now, Random rng)
@@ -54,102 +98,104 @@ namespace SlimeHelper
                 return text.Length <= maxLen ? text : text[..(maxLen - 3)].TrimEnd() + "...";
             }
 
-            // 1. Active Pomodoro / Focus session reminder
-            if (focusStatus.HasValue && focusStatus.Value.IsActive && focusStatus.Value.RemainingMinutes > 0 && rng.Next(0, 2) == 0)
+            // 1. Active Pomodoro / Focus session reminder (40% chance)
+            if (focusStatus.HasValue && focusStatus.Value.IsActive && focusStatus.Value.RemainingMinutes > 0 && rng.Next(0, 5) < 2)
             {
                 int mins = focusStatus.Value.RemainingMinutes;
                 string? task = focusStatus.Value.TaskName;
                 string msg = !string.IsNullOrWhiteSpace(task)
-                    ? $"Stay focused on '{Shorten(task, 45)}'! About {mins} min left on the timer."
-                    : $"Focus session in progress! About {mins} min remaining on the timer.";
+                    ? $"Stay locked in on '{Shorten(task, 45)}'! About {mins} min left on the timer."
+                    : $"Focus mode going strong! About {mins} min left on the timer.";
                 return ("NOTES", msg);
             }
 
-            // 1b. Phase 5: Low energy or low mood idle reactions
+            // 1b. Playful low-energy / rough-session care (33% chance)
             if (moodState.HasValue)
             {
-                if (moodState.Value.Energy < 25 && rng.Next(0, 2) == 0)
+                if (moodState.Value.Energy < 25 && rng.Next(0, 3) == 0)
                 {
-                    return ("TIRED", "Feeling a bit low on energy... a short break or coffee would feel nice.");
+                    return ("TIRED", "My slime battery is at 12%... a quick stretch or coffee sounds amazing right now.");
                 }
-                if (moodState.Value.Mood < 35 && rng.Next(0, 2) == 0)
+                if (moodState.Value.Mood < 35 && rng.Next(0, 3) == 0)
                 {
-                    return ("UNSURE", "Rough session so far, but we can turn these bugs around!");
+                    return ("UNSURE", "Rough bugs today, huh? Don't worry, we'll outsmart them together!");
                 }
             }
 
-            // 2. Time-of-day reactions (late night, Friday afternoon, Monday morning, weekend)
+            // 2. Witty time-of-day rhythm (morning, lunch, afternoon dip, late night, Friday, weekend)
             if (now.Hour is >= 23 or < 5 && rng.Next(0, 3) == 0)
             {
-                return ("TIRED", "It's late. Slime is tired...");
+                return ("TIRED", PickNonRepeating(LateNightThoughts, rng));
             }
             if (now.DayOfWeek == DayOfWeek.Friday && now.Hour >= 15 && rng.Next(0, 3) == 0)
             {
-                return ("STREAK", "It's Friday! Friday! Yey!");
+                return ("STREAK", "It's Friday afternoon! No risky deploys before the weekend, deal?");
             }
-            if (now.DayOfWeek == DayOfWeek.Monday && now.Hour < 9 && rng.Next(0, 3) == 0)
+            if (now.DayOfWeek == DayOfWeek.Monday && now.Hour < 10 && rng.Next(0, 3) == 0)
             {
-                return ("TIRED", "Monday... need coffee...");
+                return ("TIRED", "Monday morning... loading coffee.exe, please wait...");
             }
             if (now.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday && rng.Next(0, 4) == 0)
             {
-                return ("UNSURE", "Working on the weekend? Really?");
+                return ("UNSURE", "Coding on the weekend? Dedication or procrastination — I respect both.");
+            }
+            if (now.Hour is >= 11 and <= 13 && rng.Next(0, 5) == 0)
+            {
+                return ("CUTE", PickNonRepeating(LunchThoughts, rng));
+            }
+            if (now.Hour is >= 14 and <= 16 && rng.Next(0, 5) == 0)
+            {
+                return ("THINKING", PickNonRepeating(AfternoonThoughts, rng));
             }
 
-            // 3. Open Markdown To-Do item reminder
-            if (openTodos != null && openTodos.Count > 0 && rng.Next(0, 3) == 0)
+            // 3. Light contextual sprinkle (~25% total) so fun IdleThoughts stay the star of the show
+            int roll = rng.Next(0, 100);
+
+            if (roll < 12 && openTodos != null && openTodos.Count > 0)
             {
-                string todo = Shorten(openTodos[rng.Next(openTodos.Count)], 60);
+                string todo = Shorten(openTodos[rng.Next(openTodos.Count)], 55);
                 string[] templates =
                 {
-                    $"By the way, we still have '{todo}' on our To-Do list.",
-                    $"Don't forget about '{todo}' on your task list!",
-                    $"Should we tackle '{todo}' next?"
+                    $"Psst... '{todo}' is still waving at us from the To-Do list!",
+                    $"Not to nag, buuut '{todo}' is still waiting for its moment to shine.",
+                    $"Whenever you're ready, we could knock out '{todo}' next!"
                 };
                 return ("NOTES", templates[rng.Next(templates.Length)]);
             }
 
-            // 4. Memory Bank node recall (SlimeMemory)
-            if (memoryNodes != null && memoryNodes.Count > 0 && rng.Next(0, 3) == 0)
+            if (roll is >= 12 and < 20 && memoryNodes != null && memoryNodes.Count > 0)
             {
-                var candidates = memoryNodes.Where(n => !string.IsNullOrWhiteSpace(n.Content)).ToList();
+                var candidates = memoryNodes.Where(IsPlayfulMemoryCandidate).ToList();
                 if (candidates.Count > 0)
                 {
                     var node = candidates[rng.Next(candidates.Count)];
-                    string snippet = Shorten(node.Content, 65);
-                    if (!string.IsNullOrWhiteSpace(node.RelatedRepoOrTag))
-                    {
-                        return ("THINKING", $"Thinking about {node.RelatedRepoOrTag}: {snippet}");
-                    }
-
+                    string snippet = Shorten(node.Content, 60);
                     string msg = node.Category switch
                     {
-                        MemoryCategory.UserPreference => $"I remember you mentioned: {snippet}",
-                        MemoryCategory.Architecture or MemoryCategory.ProjectDecision => $"Thinking about our design note: {snippet}",
-                        _ => $"Just recalling a note from my memory bank: {snippet}"
+                        MemoryCategory.UserPreference => $"Random thought — I still remember: {snippet}",
+                        _ => $"Ooh, random brain spark: {snippet}"
                     };
                     return ("THINKING", msg);
                 }
             }
 
-            // 5. Bound Repository check-in
-            if (boundRepoTags != null && boundRepoTags.Count > 0 && rng.Next(0, 4) == 0)
+            if (roll is >= 20 and < 26 && boundRepoTags != null && boundRepoTags.Count > 0)
             {
                 string tag = boundRepoTags[rng.Next(boundRepoTags.Count)];
                 string[] repoTemplates =
                 {
-                    $"Making good progress in {tag} today!",
-                    $"How are things going in {tag}?",
-                    $"Ready whenever you need help with {tag}."
+                    $"Cheering you on in {tag}!",
+                    $"How's {tag} treating you today? Any sneaky bugs?",
+                    $"Just hanging out while you work your magic in {tag}."
                 };
                 return ("CUTE", repoTemplates[rng.Next(repoTemplates.Length)]);
             }
 
-            // 6. Fallback to standard idle thoughts (biased by Mood when high)
-            string randomThought = PickRandom(IdleThoughts);
+            // 4. Primary star: fun, non-repeating personality IdleThoughts (~74% of popups)
+            string randomThought = PickNonRepeating(IdleThoughts, rng);
             string[] randomReactions = (moodState.HasValue && moodState.Value.Mood >= 80)
-                ? new[] { "CUTE", "HURRAY", "IDLE", "CUTE" }
-                : new[] { "IDLE", "CUTE", "THINKING", "HURRAY" };
+                ? new[] { "CUTE", "HURRAY", "IDLE", "FUNNY" }
+                : new[] { "IDLE", "CUTE", "THINKING", "FUNNY" };
             string selectedReaction = randomReactions[rng.Next(randomReactions.Length)];
             return (selectedReaction, randomThought);
         }
@@ -269,31 +315,52 @@ namespace SlimeHelper
             return pool[rng.Next(pool.Length)];
         }
 
+        public static readonly string[] LateNightThoughts = new[]
+        {
+            "It's getting pretty late... even slimes need beauty sleep!",
+            "Midnight coding hits different, huh? Don't stay up too late though!",
+            "Yawn... my pixels are getting sleepy. One last commit?"
+        };
+
+        public static readonly string[] LunchThoughts = new[]
+        {
+            "Lunch check! Have you eaten, or are we running on pure caffeine?",
+            "My stomach just made a dial-up noise. Time for food?",
+            "Refuel time! Brain runs way better on real lunch than coffee alone."
+        };
+
+        public static readonly string[] AfternoonThoughts = new[]
+        {
+            "Afternoon check-in! Water, posture, deep breath — you're doing great.",
+            "3 PM energy check: tea, coffee, or a 2-minute walk?",
+            "Halfway through the afternoon — let's finish strong!"
+        };
+
         public static readonly string[] IdleThoughts = new[]
         {
             "I wonder if I'm made of pixels or magic?",
-            "have you tried turning it off and on again?",
-            "I saw a bug!.. Just kidding",
+            "Have you tried turning it off and on again?",
+            "I saw a bug!.. Just kidding!",
             "Are we in the Matrix?",
-            "So this is nice",
-            "I like it when you scoll, It's like a rollercoaster",
+            "So this is nice.",
+            "I like it when you scroll, it's like a rollercoaster!",
             "Maybe we should commit so we have a backup?",
-            "Slime is doing slime stuff",
+            "Slime is doing very important slime stuff.",
             "How about we take a short break to clear our heads?",
-            "So this code goes here.. and this string here...",
-            "What if I just deleted this line of code?... joking!",
-            "hum.. hum.. hum..",
-            "I's all 1s and 0s",
+            "So this code goes here... and this string goes there...",
+            "What if I just deleted this line of code?... Joking!",
+            "Hum... hum... hum...",
+            "It's all 1s and 0s down here.",
             "Light theme attracts bugs. Stay in the dark.",
             "I hope the Garbage Collector doesn't delete me...",
-            "My cousin is a Minecraft slime. He's square.",
-            "Do I dream of electric sheeps?",
+            "My cousin is a Minecraft slime. He's a bit square.",
+            "Do I dream of electric sheep?",
             "Tabs or Spaces? Don't answer, I judge.",
             "Is Chrome eating all our RAM again?",
             "I bet you missed a semicolon somewhere. Just a feeling.",
             "It works on my machine... because I live in it.",
             "First I help you code, then I take over the world...",
-            "Are you sure you saved that file? Are you?",
+            "Are you sure you saved that file? Like, really sure?",
             "I'm better than a rubber duck. I have personality.",
             "99 little bugs in the code... take one down... 127 bugs?!",
             "I tried to center a div once. I'm still traumatized.",
@@ -302,12 +369,17 @@ namespace SlimeHelper
             "Posture check! Don't turn into a question mark.",
             "Recursion is cool. Recursion is cool. Recursion is...",
             "I don't read documentation. I guess and pray.",
-            "There are 10 types of people. Those who know binary, and those who don't. 01",
+            "There are 10 types of people. Those who know binary, and those who don't.",
             "More RGB lights equals more coding speed, right?",
             "I think your computer fan is trying to fly away.",
             "Mmm... spaghetti code. My favorite dish.",
             "Hydrate! Or you will dry out. I'm 90% water, so I know.",
             "Are we live on production? No? Phew.",
+            "If it compiles on the first try, I get suspicious.",
+            "Plot twist: the bug was a feature the whole time.",
+            "Just vibing in the corner of your screen like a tiny supervisor.",
+            "Wait... did that variable name always look like that?",
+            "Remember: deleting code feels even better than writing it.",
             "Ctrl+Z is the greatest invention in human history."
         };
 
