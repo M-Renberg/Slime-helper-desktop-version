@@ -270,6 +270,39 @@ namespace SlimeHelper
             "Are we coding or assembling?"
         };
 
+        public static readonly string[] TestFileCreatedResponses = new[]
+        {
+            "Writing tests? I love testing new things!",
+            "Ooh, a new test file! Future-you is already grateful.",
+            "Unit tests! Nothing beats that wall of green checkmarks.",
+            "Testing like a pro! Let's catch those bugs before they hatch.",
+            "A fresh test suite! Now that's clean engineering.",
+            "Look at you writing tests first — very responsible!",
+            "New test file spotted! Ready to break some edge cases?"
+        };
+
+        public static readonly string[] NewFileCreatedResponses = new[]
+        {
+            "Making a new file, are we?!",
+            "Ooh, shiny new file! What are we building?",
+            "Fresh blank canvas — let's fill it with clean code!",
+            "Another file joins the repo! Keep that architecture tidy.",
+            "New file detected! Hope you gave it a good name.",
+            "Starting something new? I'm watching with curiosity!",
+            "A wild new file appeared! Let's make it a good one."
+        };
+
+        public static readonly string[] FileDeletedResponses = new[]
+        {
+            "Well... we didn't need that anyway?",
+            "Gone! Deleting code feels even better than writing it.",
+            "Rest in peace, little file. You served us well.",
+            "Poof! Good thing Git remembers everything... right?",
+            "Spring cleaning in the repo! Out with the old.",
+            "Another file sent to the shadow realm!",
+            "Less code, fewer bugs — I approve of this deletion."
+        };
+
         public static readonly string[] BreakResponses = new[]
         {
             "Maybe it's time for a break?",

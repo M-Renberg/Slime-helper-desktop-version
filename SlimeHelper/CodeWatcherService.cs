@@ -35,17 +35,17 @@ namespace SlimeHelper
         {
             if (IsIgnoredPath(path)) return;
 
-            string name = Path.GetFileName(path).ToLower();
+            string name = Path.GetFileName(path).ToLowerInvariant();
             if (name.Contains("test"))
-                OnReaction?.Invoke("STREAK", "Writing tests? I love testing new things");
+                OnReaction?.Invoke("STREAK", SlimeResponses.PickNonRepeating(SlimeResponses.TestFileCreatedResponses));
             else
-                OnReaction?.Invoke("DIRTY", "Making a new file are we?!");
+                OnReaction?.Invoke("DIRTY", SlimeResponses.PickNonRepeating(SlimeResponses.NewFileCreatedResponses));
         }
 
         private void HandleFileDeleted(string path)
         {
             if (IsIgnoredPath(path)) return;
-            OnReaction?.Invoke("ANNOYED", "Well... we didnt need that anyway?");
+            OnReaction?.Invoke("ANNOYED", SlimeResponses.PickNonRepeating(SlimeResponses.FileDeletedResponses));
         }
 
         private void HandleFileChanged(string path)
@@ -70,7 +70,7 @@ namespace SlimeHelper
 
                     if (_pasteCount >= PasteLimit)
                     {
-                        OnReaction?.Invoke("ANNOYED", SlimeResponses.PickRandom(SlimeResponses.CopyPasteResponses));
+                        OnReaction?.Invoke("ANNOYED", SlimeResponses.PickNonRepeating(SlimeResponses.CopyPasteResponses));
                         _pasteCount = 0;
                     }
                 }
