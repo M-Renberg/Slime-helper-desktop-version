@@ -3166,6 +3166,11 @@ namespace SlimeHelper
                     cleanResponse += "\n\n" + warning;
                     cliText += "\n\n" + warning;
                 }
+                else if (SlimeToolManager.ModificationCount > 0 &&
+                         cleanResponse.Trim().EndsWith("I'm asking permission to run a terminal command... 💻)*", StringComparison.Ordinal))
+                {
+                    cleanResponse += "\n\n✅ Done — your approved command completed successfully.";
+                }
 
                 string spokenResponse = cleanResponse;
                 string bubbleResponse = cleanResponse;
@@ -3692,6 +3697,7 @@ namespace SlimeHelper
                             sb.AppendLine($"- TIMED OUT (30s): `{req.Command}`");
                             continue;
                         }
+                        if (wslExit == 0) SlimeToolManager.RecordExternalModification();
                         sb.AppendLine($"WSL ({wslDistro}) Command: `{req.Command}` (exit code {wslExit})");
                         sb.AppendLine(string.IsNullOrWhiteSpace(wslOutput) ? "(no output)" : wslOutput);
                         continue;
@@ -3742,6 +3748,7 @@ namespace SlimeHelper
                         combined = combined[..8000] + "\n... [output truncated]";
                     }
 
+                    if (proc.ExitCode == 0) SlimeToolManager.RecordExternalModification();
                     sb.AppendLine($"Command: `{req.Command}` (exit code {proc.ExitCode})");
                     sb.AppendLine(string.IsNullOrWhiteSpace(combined) ? "(no output)" : combined);
                 }

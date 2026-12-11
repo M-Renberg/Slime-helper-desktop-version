@@ -595,6 +595,78 @@ namespace SlimeHelper
             lock (PendingSlackQueries) { PendingSlackQueries.Clear(); }
         }
 
+        public static void RecordExternalModification()
+        {
+            ModificationCount++;
+        }
+
+        private static string DecodeUtf8Base64Safe(string? b64)
+        {
+            if (string.IsNullOrWhiteSpace(b64)) return "";
+            try { return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(b64.Trim())); }
+            catch { return b64.Trim(); }
+        }
+
+        /// <summary>
+        /// Validates that a direct local/WSL write path is inside one of the user's allowed roots
+        /// (ReposRootPath, WSL home/repos, ObsidianVaultPath, Documents, Desktop) and is not a protected/secret file.
+        /// </summary>
+        public static bool IsSafeAllowedLocalWritePath(string? rawPath, out string resolvedFullPath, out string error)
+        {
+            resolvedFullPath = "";
+            error = "";
+            if (string.IsNullOrWhiteSpace(rawPath))
+            {
+                error = "Target file path cannot be empty.";
+                return false;
+            }
+
+            string candidate = WslBridgeService.ResolveConfiguredWslRoot(rawPath.Trim());
+            string full;
+            try { full = Path.GetFullPath(candidate); }
+            catch (Exception ex) { error = $"Invalid path: {ex.Message}"; return false; }
+
+            string fileName = Path.GetFileName(full);
+            if (string.IsNullOrWhiteSpace(fileName) || IsSensitiveFileName(fileName))
+            {
+                error = $"Refused to write protected/secret file '{fileName}'.";
+                return false;
+            }
+
+            var pathSegments = full.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+            if (pathSegments.Any(seg => NoWriteDirNames.Contains(seg)))
+            {
+                error = "Refused to write inside a protected directory (.git, node_modules, bin, obj, etc.).";
+                return false;
+            }
+
+            var allowedRoots = new List<string>();
+            if (!string.IsNullOrWhiteSpace(CurrentReposRootPath)) allowedRoots.Add(CurrentReposRootPath);
+            if (!string.IsNullOrWhiteSpace(CurrentObsidianVaultPath)) allowedRoots.Add(CurrentObsidianVaultPath);
+            string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            if (!string.IsNullOrWhiteSpace(docs)) allowedRoots.Add(docs);
+            if (!string.IsNullOrWhiteSpace(desktop)) allowedRoots.Add(desktop);
+            allowedRoots.AddRange(WslBridgeService.DiscoverSearchRoots(CurrentWslReposRootPath));
+
+            foreach (string root in allowedRoots.Where(r => !string.IsNullOrWhiteSpace(r)))
+            {
+                try
+                {
+                    string normRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    if (full.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        resolvedFullPath = full;
+                        return true;
+                    }
+                }
+                catch { }
+            }
+
+            error = $"Path '{full}' is outside allowed user folders (Repos, WSL home, Obsidian, Documents, Desktop).";
+            return false;
+        }
+
         /// <summary>Antal misslyckade ändringar/skrivningar (används för att inte bygga kod som ändringen aldrig nådde).</summary>
         public static int WriteFailureCount { get; private set; }
 
@@ -1584,7 +1656,91 @@ namespace SlimeHelper
                 },
                 RegexOptions.IgnoreCase);
 
-            // Controlled Shell Command Tool: RUN_COMMAND (executed with Human-in-the-Loop approval in MainWindow)
+            // Safe Direct Local/WSL File Write Tool: WRITE_LOCAL_FILE (single diff-approval dialog, works in any context)
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[WRITE_LOCAL_FILE:\s*([^\]]+)\]",
+                m =>
+                {
+                    var parts = m.Groups[1].Value.Split('|', 2, StringSplitOptions.TrimEntries);
+                    string rawPath = DecodeUtf8Base64Safe(parts.Length > 0 ? parts[0] : "");
+                    string content = DecodeUtf8Base64Safe(parts.Length > 1 ? parts[1] : "");
+
+                    if (!IsSafeAllowedLocalWritePath(rawPath, out string fullPath, out string pathErr))
+                    {
+                        localFollowUp += $"\n[WRITE_LOCAL_FILE: BLOCKED]\n{pathErr}\n";
+                        return $"\n*(I'm not allowed to write that file: {pathErr} 🔒)*\n";
+                    }
+
+                    bool existed = File.Exists(fullPath);
+                    string oldContent = existed ? (File.ReadAllText(fullPath) ?? "") : "";
+                    var diff = LineDiffEngine.ComputeDiff(fullPath, oldContent, content, maxOutputLines: 80);
+                    var diffSb = new System.Text.StringBuilder();
+                    diffSb.AppendLine(existed ? $"Overwrite file: {fullPath}" : $"Create new file: {fullPath}");
+                    diffSb.AppendLine($"Changes: +{diff.AddedCount} / -{diff.RemovedCount} lines\n");
+                    foreach (var line in diff.Lines)
+                    {
+                        diffSb.AppendLine($"{line.Prefix} {line.Text}");
+                    }
+
+                    bool allowed = false;
+                    try
+                    {
+                        allowed = ConfirmRun?.Invoke(
+                            existed ? $"Update {Path.GetFileName(fullPath)}" : $"Create {Path.GetFileName(fullPath)}",
+                            diffSb.ToString().TrimEnd()) ?? false;
+                    }
+                    catch { allowed = false; }
+
+                    if (!allowed)
+                    {
+                        localFollowUp += $"\n[WRITE_LOCAL_FILE: DECLINED]\nUser declined writing '{fullPath}'.\n";
+                        return $"\n*(Cancelled writing `{Path.GetFileName(fullPath)}`.)*\n";
+                    }
+
+                    try
+                    {
+                        string? dir = Path.GetDirectoryName(fullPath);
+                        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                        File.WriteAllText(fullPath, content, new System.Text.UTF8Encoding(false));
+                        ModificationCount++;
+                        string okMsg = $"✅ {(existed ? "Updated" : "Created")} `{fullPath}` ({content.Length} chars).";
+                        AddActivity(okMsg);
+                        localFollowUp += $"\n[WRITE_LOCAL_FILE: SUCCESS]\n{okMsg}\n";
+                        return $"\n*({okMsg})*\n";
+                    }
+                    catch (Exception ex)
+                    {
+                        localFollowUp += $"\n[WRITE_LOCAL_FILE: ERROR]\n{ex.Message}\n";
+                        return $"\n*(Failed to write `{Path.GetFileName(fullPath)}`: {ex.Message} ❌)*\n";
+                    }
+                },
+                RegexOptions.IgnoreCase);
+
+            // Controlled Shell Command Tool (Base64-safe for ']', '|', checkboxes, and newlines): RUN_COMMAND_B64
+            cleanResponse = Regex.Replace(
+                cleanResponse,
+                @"\[RUN_COMMAND_B64:\s*([^\]]+)\]",
+                m =>
+                {
+                    var parts = m.Groups[1].Value.Split('|', 2, StringSplitOptions.TrimEntries);
+                    string cmd = DecodeUtf8Base64Safe(parts.Length >= 1 ? parts[0] : "");
+                    string? reason = parts.Length == 2 ? DecodeUtf8Base64Safe(parts[1]) : null;
+                    if (string.IsNullOrWhiteSpace(reason)) reason = null;
+                    if (IsForbiddenShellCommand(cmd, out string blockReason))
+                    {
+                        localFollowUp += $"\n[RUN_COMMAND: BLOCKED]\n{blockReason}\n";
+                        return $"\n*(I'm not allowed to run that command: {blockReason} 🔒)*\n";
+                    }
+                    lock (PendingShellCommands)
+                    {
+                        PendingShellCommands.Add(new ShellCommandRequest(cmd, reason));
+                    }
+                    return $"\n*(I'm asking permission to run a terminal command... 💻)*\n";
+                },
+                RegexOptions.IgnoreCase);
+
+            // Controlled Shell Command Tool (legacy plain text tag): RUN_COMMAND
             cleanResponse = Regex.Replace(
                 cleanResponse,
                 @"\[RUN_COMMAND:\s*([^\]]+)\]",

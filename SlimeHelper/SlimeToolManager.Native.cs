@@ -60,7 +60,7 @@ namespace SlimeHelper
         }
 
         private static readonly Regex StreamingTagStripRegex = new(
-            @"\[(?:SAVE_NOTE|SAVE_SKILL|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|SAVE_SKILL|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|SCHEDULE_TASK|LIST_SCHEDULED_TASKS|DELETE_SCHEDULED_TASK|LIST_SKILLS|LOAD_SKILL|FIND_ON_PC|CAPTURE_SCREEN|GET_GH_FAILURE|GET_OPEN_PRS|COMMENT_GH_PR|GET_SLACK_UNANSWERED|GET_SLACK_MENTIONS|SEND_SLACK|RUN_COMMAND|SEARCH_WEB|FETCH_URL|ADD_WAITING|LIST_WAITING|RESOLVE_WAITING|MEETING_PREP|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
+            @"\[(?:SAVE_NOTE|SAVE_SKILL|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE):[\s\S]*?(?:\[/(?:SAVE_NOTE|SAVE_SKILL|REMEMBER|EDIT_FILE|WRITE_CODE|WRITE_DOC|CREATE_FILE)\]|$)|\[(?:CONNECT_MEMORY|RECALL_MEMORY|FORGET_MEMORY|ADD_CALENDAR|MOVE_CALENDAR|DELETE_CALENDAR|GET_CALENDAR|REMIND_ME|LIST_REMINDERS|SCHEDULE_TASK|LIST_SCHEDULED_TASKS|DELETE_SCHEDULED_TASK|LIST_SKILLS|LOAD_SKILL|FIND_ON_PC|CAPTURE_SCREEN|GET_GH_FAILURE|GET_OPEN_PRS|COMMENT_GH_PR|GET_SLACK_UNANSWERED|GET_SLACK_MENTIONS|SEND_SLACK|RUN_COMMAND_B64|RUN_COMMAND|WRITE_LOCAL_FILE|SEARCH_WEB|FETCH_URL|ADD_WAITING|LIST_WAITING|RESOLVE_WAITING|MEETING_PREP|GET_TODOS|GET_DAILY_NOTE|SEARCH_NOTES|GET_DIRTY_REPOS|READ_FILE|LIST_FILES|SEARCH_FILES|RUN_CHECK|GIT_STATUS|GIT_DIFF|GIT_LOG|GIT_COMMIT)[^\]]*(?:\]|$)",
             RegexOptions.IgnoreCase);
 
         /// <summary>
@@ -309,6 +309,16 @@ namespace SlimeHelper
                         ["root"] = new("string", "Optional search root: 'auto' (default: Windows + WSL), 'wsl' (WSL Linux home dirs only), 'repos', 'documents', 'desktop', 'downloads', or an explicit Windows/Linux path.")
                     },
                     ["query"]),
+
+                new(
+                    "write_local_file",
+                    "Create or overwrite a text/Markdown/code file at an explicit Windows or WSL path (inside Repos, WSL home dirs, Obsidian, Documents, or Desktop) with a single diff-approval dialog. ALWAYS prefer this over run_command when creating or writing files!",
+                    new Dictionary<string, AiToolParameter>
+                    {
+                        ["path"] = new("string", "Full target file path (e.g. 'C:\\Users\\...\\docs\\updates.md' or '/home/user/repos/app/notes.md')."),
+                        ["content"] = new("string", "Complete UTF-8 text content to write to the file.")
+                    },
+                    ["path", "content"]),
 
                 new(
                     "list_skills",
@@ -854,15 +864,22 @@ namespace SlimeHelper
                             : $"[SEND_SLACK: {channel} | {threadTs} | {msgText}]");
                         break;
                     }
+                    case "write_local_file":
+                    {
+                        string pathB64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(Arg(call, "path", "file_path", "file")));
+                        string contentB64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(Arg(call, "content", "text", "body")));
+                        sb.AppendLine($"[WRITE_LOCAL_FILE: {pathB64} | {contentB64}]");
+                        break;
+                    }
                     case "run_command":
                     case "run_shell":
                     case "execute_command":
                     {
-                        string cmd = Arg(call, "command", "cmd").Replace("\r", " ").Replace("\n", " ");
+                        string cmd = Arg(call, "command", "cmd");
                         string reason = Arg(call, "reason", "description");
-                        sb.AppendLine(string.IsNullOrWhiteSpace(reason)
-                            ? $"[RUN_COMMAND: {cmd}]"
-                            : $"[RUN_COMMAND: {cmd} | {reason}]");
+                        string cmdB64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(cmd));
+                        string reasonB64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(reason));
+                        sb.AppendLine($"[RUN_COMMAND_B64: {cmdB64} | {reasonB64}]");
                         break;
                     }
                     case "search_web":

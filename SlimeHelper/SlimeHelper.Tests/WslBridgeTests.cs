@@ -63,5 +63,37 @@ namespace SlimeHelper.Tests
             var missing = GitHubService.ResolveRepoInfo("definitely-nonexistent-repo-xyz-999", fallbackWorkingDir: System.IO.Directory.GetCurrentDirectory());
             Assert.Null(missing);
         }
+
+        [Fact]
+        public void WriteLocalFilePathGuard_BlocksSecretsAndOutsideFolders_AllowsDocsAndRepos()
+        {
+            string prevRepos = SlimeToolManager.CurrentReposRootPath;
+            try
+            {
+                string tempRoot = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "SlimeSafeWriteTest");
+                SlimeToolManager.CurrentReposRootPath = tempRoot;
+
+                Assert.True(SlimeToolManager.IsSafeAllowedLocalWritePath(
+                    System.IO.Path.Combine(tempRoot, "SlimeHelper", "docs", "updates.md"),
+                    out _, out _));
+
+                // Secrets and .git are always blocked even inside allowed root
+                Assert.False(SlimeToolManager.IsSafeAllowedLocalWritePath(
+                    System.IO.Path.Combine(tempRoot, "SlimeHelper", ".env"),
+                    out _, out _));
+                Assert.False(SlimeToolManager.IsSafeAllowedLocalWritePath(
+                    System.IO.Path.Combine(tempRoot, "SlimeHelper", ".git", "config"),
+                    out _, out _));
+
+                // System folders outside allowed roots are blocked
+                Assert.False(SlimeToolManager.IsSafeAllowedLocalWritePath(
+                    @"C:\Windows\System32\evil.txt",
+                    out _, out _));
+            }
+            finally
+            {
+                SlimeToolManager.CurrentReposRootPath = prevRepos;
+            }
+        }
     }
 }
