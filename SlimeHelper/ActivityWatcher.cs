@@ -33,6 +33,13 @@ namespace SlimeHelper
         public event Action<string, string, string>? OnActiveWindowSampled;
 
         /// <summary>
+        /// Fired for low-frequency reactions (window switches and hourly breaks) that can optionally be
+        /// upgraded with a dynamic AI one-liner: (status, fallbackMessage, triggerKind, category, processName, windowTitle).
+        /// Falls back to <see cref="OnReaction"/> when no handler is subscribed.
+        /// </summary>
+        public event Action<string, string, string, string?, string?, string?>? OnDynamicReactionCandidate;
+
+        /// <summary>
         /// Configured repository path or root repositories directory used by CheckGitStatus.
         /// </summary>
         public string? ActiveRepoPath { get; set; }
@@ -125,7 +132,15 @@ namespace SlimeHelper
             if ((DateTime.Now - _workStartTime).TotalMinutes >= 55)
             {
                 _workStartTime = DateTime.Now;
-                OnReaction?.Invoke("BREAK", SlimeResponses.PickRandom(SlimeResponses.BreakResponses));
+                string fallbackBreak = SlimeResponses.PickNonRepeating(SlimeResponses.BreakResponses, _rng);
+                if (OnDynamicReactionCandidate != null)
+                {
+                    OnDynamicReactionCandidate.Invoke("BREAK", fallbackBreak, "BREAK", null, null, null);
+                }
+                else
+                {
+                    OnReaction?.Invoke("BREAK", fallbackBreak);
+                }
                 return;
             }
 
@@ -262,7 +277,20 @@ namespace SlimeHelper
                         if (reaction.HasValue)
                         {
                             _lastCategoryMessage[category] = reaction.Value.Message;
-                            OnReaction?.Invoke(reaction.Value.Status, reaction.Value.Message);
+                            if (OnDynamicReactionCandidate != null)
+                            {
+                                OnDynamicReactionCandidate.Invoke(
+                                    reaction.Value.Status,
+                                    reaction.Value.Message,
+                                    "WINDOW_CONTEXT",
+                                    category,
+                                    processName,
+                                    windowTitle);
+                            }
+                            else
+                            {
+                                OnReaction?.Invoke(reaction.Value.Status, reaction.Value.Message);
+                            }
                         }
                     }
                 }
@@ -319,7 +347,7 @@ namespace SlimeHelper
                 if (!string.IsNullOrWhiteSpace(statusOutput))
                 {
                     _ = _timer.Dispatcher.InvokeAsync(() =>
-                        OnReaction?.Invoke("DIRTY", SlimeResponses.PickRandom(SlimeResponses.UncommittedResponses)));
+                        OnReaction?.Invoke("DIRTY", SlimeResponses.PickNonRepeating(SlimeResponses.UncommittedResponses, _rng)));
                     return;
                 }
 
@@ -327,7 +355,7 @@ namespace SlimeHelper
                 if (!string.IsNullOrWhiteSpace(pushOutput))
                 {
                     _ = _timer.Dispatcher.InvokeAsync(() =>
-                        OnReaction?.Invoke("PUSH", SlimeResponses.PickRandom(SlimeResponses.UnpushedResponses)));
+                        OnReaction?.Invoke("PUSH", SlimeResponses.PickNonRepeating(SlimeResponses.UnpushedResponses, _rng)));
                 }
             }
             catch { }

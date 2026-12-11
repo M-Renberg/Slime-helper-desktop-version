@@ -346,6 +346,10 @@ namespace SlimeHelper
             };
             SlimeToolManager.CurrentRuleEngine = _ruleEngine;
             _activityWatcher.OnActiveWindowSampled += OnActiveWindowSampled;
+            _activityWatcher.OnDynamicReactionCandidate += (status, fallbackMsg, triggerKind, category, procName, winTitle) =>
+            {
+                _ = HandleDynamicReactionCandidateAsync(status, fallbackMsg, triggerKind, category, procName, winTitle);
+            };
             _activityWatcher.OnReaction += (status, msg) =>
             {
                 HandleWatcherReaction(status, msg);
@@ -840,6 +844,96 @@ namespace SlimeHelper
             StartInteractionTimer(seconds);
         }
 
+        private DateTime _lastDynamicQuipUtc = DateTime.MinValue;
+        private static readonly TimeSpan DynamicQuipGlobalCooldown = TimeSpan.FromMinutes(5);
+
+        private async Task HandleDynamicReactionCandidateAsync(
+            string status,
+            string fallbackMsg,
+            string triggerKind,
+            string? category,
+            string? processName,
+            string? windowTitle)
+        {
+            string finalMsg = fallbackMsg;
+
+            try
+            {
+                if (!_servicesDisposed && !_isAsleep && !_isAfkSleeping && !_isAiBusy &&
+                    !VoiceService.IsSpeaking && !VoiceService.IsRecording)
+                {
+                    var settings = LoadFullSettings();
+                    if (settings.AiDynamicReactionsEnabled &&
+                        (DateTime.UtcNow - _lastDynamicQuipUtc) >= DynamicQuipGlobalCooldown)
+                    {
+                        string? safeTitle = null;
+                        if (!string.IsNullOrWhiteSpace(windowTitle) &&
+                            !ActivityTimelineService.IsBlocked(processName, windowTitle, settings.ActivityTimelineExcludedPatterns))
+                        {
+                            safeTitle = ActivityTimelineService.RedactSecrets(windowTitle).Trim();
+                            if (safeTitle.Length > 80) safeTitle = safeTitle[..80];
+                        }
+
+                        var (sysPrompt, userPrompt) = SlimeResponses.BuildDynamicQuipPrompt(
+                            triggerKind,
+                            category,
+                            safeTitle,
+                            settings.ResponseLanguage,
+                            DateTime.Now);
+
+                        var route = ModelRouterService.ResolveRoute(
+                            settings,
+                            userPrompt,
+                            hasImages: false,
+                            hasBoundRepo: false,
+                            isBackgroundMaintenance: true);
+
+                        bool requiresKey = route.Provider is not OpenAiCompatibleProvider openAi || !openAi.IsLocalEndpoint;
+                        bool hasKey = !requiresKey ||
+                            (!string.IsNullOrWhiteSpace(route.ApiKey) &&
+                             route.ApiKey != "Enter your key here!" &&
+                             route.ApiKey != "Enter your Key here!");
+
+                        if (hasKey)
+                        {
+                            _lastDynamicQuipUtc = DateTime.UtcNow;
+                            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(3500));
+                            var turns = new List<AiConversationTurn> { AiConversationTurn.User(userPrompt) };
+                            var resp = await AiService.AskSlimeAgentAsync(
+                                sysPrompt,
+                                turns,
+                                tools: null,
+                                route.Provider,
+                                route.ApiKey,
+                                onTextDelta: null,
+                                cancellationToken: cts.Token);
+
+                            if (!resp.IsError)
+                            {
+                                string? cleaned = SlimeResponses.SanitizeQuipOutput(resp.Text);
+                                if (!string.IsNullOrEmpty(cleaned))
+                                {
+                                    finalMsg = cleaned;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Seamless silent fallback to local PickNonRepeating phrase
+            }
+
+            if (_servicesDisposed) return;
+
+            HandleWatcherReaction(status, finalMsg);
+            if (status.Equals("BREAK", StringComparison.OrdinalIgnoreCase))
+            {
+                PublishAutomationEvent(new SlimeEvent("break_due", "ActivityWatcher", finalMsg));
+            }
+        }
+
         private void HandleWatcherReaction(string status, string msg)
         {
             if (_isAsleep) return;
@@ -1175,7 +1269,7 @@ namespace SlimeHelper
             PlaySounds("Warning.wav");
             TriggerImpact(2.8);
             SpawnEmoteBurst("💫", 5, spin: true);
-            string msg = SlimeResponses.PickRandom(SlimeResponses.WindowShakeResponses);
+            string msg = SlimeResponses.PickNonRepeating(SlimeResponses.WindowShakeResponses);
             ShowTempMessage(msg, "SCARED", 4);
         }
 

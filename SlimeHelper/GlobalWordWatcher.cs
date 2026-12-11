@@ -162,19 +162,19 @@ namespace SlimeHelper
             // Single-word triggers
             if (w.Contains("console") || w.Contains("print") || w.Contains("writeline"))
             {
-                return ("BREAK", SlimeResponses.PickRandom(SlimeResponses.ConsoleResponses));
+                return ("BREAK", SlimeResponses.PickNonRepeating(SlimeResponses.ConsoleResponses));
             }
             if (w.Contains("debug"))
             {
-                return ("POKE", SlimeResponses.PickRandom(SlimeResponses.DebugResponses));
+                return ("POKE", SlimeResponses.PickNonRepeating(SlimeResponses.DebugResponses));
             }
             if (w.Contains("1337") || w.Contains("hacker") || w.Contains("root"))
             {
-                return ("STREAK", SlimeResponses.PickRandom(SlimeResponses.CoolResponses));
+                return ("STREAK", SlimeResponses.PickNonRepeating(SlimeResponses.CoolResponses));
             }
             if (w.Contains("fuck") || w.Contains("damn") || w.Contains("fucking") || w.Contains("shit"))
             {
-                return ("ANNOYED", SlimeResponses.PickRandom(SlimeResponses.SwearResponses));
+                return ("ANNOYED", SlimeResponses.PickNonRepeating(SlimeResponses.SwearResponses));
             }
             if (w.Contains("slime"))
             {
@@ -182,11 +182,11 @@ namespace SlimeHelper
             }
             if (w.Contains("todo") || w.Contains("fixme"))
             {
-                return ("TIRED", SlimeResponses.PickRandom(SlimeResponses.TodoResponses));
+                return ("TIRED", SlimeResponses.PickNonRepeating(SlimeResponses.TodoResponses));
             }
             if (w.Contains("foo") || w.Contains("bar") || w.Contains("temp"))
             {
-                return ("FUNNY", SlimeResponses.PickRandom(SlimeResponses.FunnyResponses));
+                return ("FUNNY", SlimeResponses.PickNonRepeating(SlimeResponses.FunnyResponses));
             }
             if (w.Contains("http") || w.Contains("www.") || w.Contains("stackoverflow"))
             {

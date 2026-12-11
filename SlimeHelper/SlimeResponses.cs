@@ -207,22 +207,26 @@ namespace SlimeHelper
             "Debugging via text? Classic!",
             "Console spam incoming!",
             "I see what you are logging...",
-            "To the console! and beyoned!"
+            "To the console and beyond!"
         };
 
         public static readonly string[] DebugResponses = new[]
         {
-            "D-D-Debugging?",
-            "Time to hunt some bugs",
-            "Let's get this fixed",
-            "I found what was wrong earlier, but forgot to tell you"
+            "D-D-Debugging? Let's squash it!",
+            "Time to hunt some bugs!",
+            "Breakpoint set — let's catch the culprit!",
+            "I found what was wrong earlier, but forgot to tell you.",
+            "Detective mode activated. Where is that bug hiding?",
+            "Step over, step into... wait, why is that variable null?"
         };
 
         public static readonly string[] CoolResponses = new[]
         {
             "Oh yeah! Now we are talking!",
-            "Hacker-man",
-            "Hell yeah!"
+            "Hacker mode fully engaged!",
+            "Hell yeah! Pure keyboard wizardry.",
+            "Look at you flexing those dev skills!",
+            "Certified 10x energy right there."
         };
 
         public static readonly string[] SwearResponses = new[]
@@ -305,13 +309,13 @@ namespace SlimeHelper
 
         public static readonly string[] BreakResponses = new[]
         {
-            "Maybe it's time for a break?",
-            "Break time! strech those legs!",
-            "Time for a break!",
-            "You have been coding for almost an hour now",
-            "Should we take a little break?",
-            "Snack break!",
-            "We should take a break"
+            "Almost an hour straight! Stretch those legs and grab some water.",
+            "Hydration check! Stand up, roll your shoulders, and give your eyes a breather.",
+            "Snack break! Even top-tier coders need fuel to keep shipping.",
+            "Quick 5-minute walk? Your brain solves half the bugs while you're away from the keyboard.",
+            "Posture and stretch break! Don't let your back turn into a curly brace.",
+            "Eyes off the screen for a minute — look out a window and recharge!",
+            "You've been locked in for a while! Refill your mug and come back sharp."
         };
 
         public static readonly string[] StreakPepTalkEarly = new[]
@@ -580,14 +584,18 @@ namespace SlimeHelper
             "Deep in the code! Let's build something cool.",
             "Focus mode activated. What are we building?",
             "Back to the editor! Let's crush some bugs.",
-            "Code editor open and ready. You've got this!"
+            "Code editor open and ready. You've got this!",
+            "Fresh cursor, clean mind — let's write something your future self will love.",
+            "Back in the workshop! Shipping features or hunting gremlins?"
         };
 
         public static readonly string[] MusicWindowResponses = new[]
         {
             "Ooh, good tunes! Music makes coding twice as fast.",
             "Picking out a good coding playlist?",
-            "Turn up the volume, let's vibe and code!"
+            "Turn up the volume, let's vibe and code!",
+            "DJ mode! Every great commit needs a great soundtrack.",
+            "Locking in the focus beats — nice choice!"
         };
 
         public static readonly string[] DistractionWindowResponses = new[]
@@ -595,14 +603,18 @@ namespace SlimeHelper
             "Taking a short break, or are we procrastinating?",
             "Wait a minute... this doesn't look like a code editor!",
             "Getting distracted? Don't forget what we were working on!",
-            "A little break is fine, just don't fall down a rabbit hole!"
+            "A little break is fine, just don't fall down a rabbit hole!",
+            "Aha! Caught red-handed on a side quest!",
+            "Five-minute mental recharge? I'll allow it — just don't get sucked in!"
         };
 
         public static readonly string[] HighCpuResponses = new[]
         {
             "Whoa, heavy build! Hang in there, CPU!",
             "It's getting warm in here... the CPU is working really hard!",
-            "Crunching numbers at full speed! What are we compiling?"
+            "Crunching numbers at full speed! What are we compiling?",
+            "I can practically hear the fans spinning up from here!",
+            "CPU is doing heavy lifting right now — stay cool, little chip!"
         };
 
         public static readonly string[] MeetingWindowResponses = new[]
@@ -610,42 +622,53 @@ namespace SlimeHelper
             "Meeting time! Don't forget to check if your mic is muted.",
             "Smile for the camera! I'll keep quiet while you're in the meeting.",
             "Another meeting? Could this one have been an email?",
-            "In a call! Let me know if we need to take any notes."
+            "In a call! Let me know if we need to take any notes.",
+            "Call time! I'll behave in the corner until you're done."
         };
 
         public static readonly string[] EmailWindowResponses = new[]
         {
             "Checking emails? Hope it's good news and not spam!",
             "Inbox zero is a myth, but let's clear out the important ones.",
-            "Reading mail! Don't click any suspicious links."
+            "Reading mail! Don't click any suspicious links.",
+            "Email patrol! Any exciting updates in the inbox?",
+            "Clearing out the inbox — short replies, fast wins!"
         };
 
         public static readonly string[] ChatCommsWindowResponses = new[]
         {
             "Chatting with the team? Tell them Slime says hello!",
             "Checking messages! Any spicy memes or just work talk?",
-            "Catching up on chat? Don't let the notifications overwhelm you."
+            "Catching up on chat? Don't let the notifications overwhelm you.",
+            "Unread pings! Let's see what the team is up to.",
+            "Slack check! Quick reply and then back to the zone."
         };
 
         public static readonly string[] ApiTestingWindowResponses = new[]
         {
             "Testing endpoints! Fingers crossed for a 200 OK.",
             "Firing off API requests! Please no 500 Internal Server Error...",
-            "Checking payloads and headers! Did the endpoint respond?"
+            "Checking payloads and headers! Did the endpoint respond?",
+            "JSON flying everywhere! Hope the response schema behaves.",
+            "API pokes! If it's a 401, blame the auth token."
         };
 
         public static readonly string[] DatabaseWindowResponses = new[]
         {
             "Working with the database! Remember: never run DELETE without a WHERE clause.",
             "Querying data! Watch out for slow joins.",
-            "Inspecting tables and schemas! Keep those migrations clean."
+            "Inspecting tables and schemas! Keep those migrations clean.",
+            "Database dive! Always double-check if you're on dev or prod.",
+            "SQL time! May your indexes be fast and your locks be short."
         };
 
         public static readonly string[] GitHubActionsWindowResponses = new[]
         {
             "Watching the pipeline run! Come on, all green checkmarks please...",
             "Checking GitHub Actions! Nothing beats a passing workflow.",
-            "Staring at the CI build logs? I'm crossing my fingers for you!"
+            "Staring at the CI build logs? I'm crossing my fingers for you!",
+            "Pipeline watch! Please don't fail on a flaky test...",
+            "CI roulette! Green means ship, red means coffee."
         };
 
         public static readonly string[] GitHubWindowResponses = new[]
@@ -663,21 +686,27 @@ namespace SlimeHelper
         {
             "Checking Vercel! Are we shipping to production right now?",
             "Looking at deployments! Hope the preview build looks crisp.",
-            "Cloud dashboard open! Ready to go live?"
+            "Cloud dashboard open! Ready to go live?",
+            "Deployment check! Fingers crossed for zero rollbacks.",
+            "Cloud control room! Please tell me it's not a Friday evening deploy."
         };
 
         public static readonly string[] TerminalWindowResponses = new[]
         {
             "Command line mode! Real hackers live in the terminal.",
             "Running shell commands! Just be careful with rm -rf.",
-            "In the terminal! Scripting away at full speed."
+            "In the terminal! Scripting away at full speed.",
+            "Terminal power! Clicking buttons is overrated anyway.",
+            "Shell time! One clean command beats ten menus."
         };
 
         public static readonly string[] BrowserWindowResponses = new[]
         {
             "Researching in the browser? Let me know if you want me to look something up!",
             "Reading documentation or searching for answers? You'll find it!",
-            "Surfing the web! Watch out so the browser doesn't eat all our RAM."
+            "Surfing the web! Watch out so the browser doesn't eat all our RAM.",
+            "Tab count check! How many browser tabs are we juggling today?",
+            "Docs dive! Let me know if you want me to summarize something."
         };
 
         /// <summary>
@@ -867,19 +896,87 @@ namespace SlimeHelper
         {
             if (pokeStreak >= 5)
             {
-                string msg = PokeDizzyResponses[rng.Next(PokeDizzyResponses.Length)];
+                string msg = PickNonRepeating(PokeDizzyResponses, rng);
                 return ("SCARED", msg, 2.8, "💫");
             }
             if (pokeStreak >= 3)
             {
-                string msg = PokeAnnoyedResponses[rng.Next(PokeAnnoyedResponses.Length)];
+                string msg = PickNonRepeating(PokeAnnoyedResponses, rng);
                 return ("ANNOYED", msg, 2.1, "💢");
             }
 
             string[] basePhrases = GetBasePokePhrases(skin);
-            string baseMsg = basePhrases[rng.Next(basePhrases.Length)];
+            string baseMsg = PickNonRepeating(basePhrases, rng);
             string emote = skin == "Pink" ? "💖" : "💧";
             return ("POKE", baseMsg, 1.6, emote);
+        }
+
+        /// <summary>
+        /// Builds a tiny, token-efficient prompt for a spontaneous AI one-liner reaction
+        /// (window context switch or break reminder). Always respects system language and avoids emojis.
+        /// </summary>
+        public static (string SystemPrompt, string UserPrompt) BuildDynamicQuipPrompt(
+            string triggerKind,
+            string? category,
+            string? safeWindowTitle,
+            string? responseLanguage,
+            DateTime now)
+        {
+            string lang = string.IsNullOrWhiteSpace(responseLanguage) ||
+                          responseLanguage.Equals("Auto", StringComparison.OrdinalIgnoreCase)
+                ? "English"
+                : responseLanguage.Trim();
+
+            string system =
+                $"You are Slime, a witty, playful desktop coding companion. " +
+                $"Write ONE short, natural, funny spoken one-liner (max 18 words, 1 sentence) in {lang}. " +
+                $"No emojis, no quotes around the whole reply, no markdown, no prefixes like 'Slime:'.";
+
+            string timeOfDay = now.Hour switch
+            {
+                >= 5 and < 12 => "morning",
+                >= 12 and < 18 => "afternoon",
+                >= 18 and < 23 => "evening",
+                _ => "late night"
+            };
+
+            string user = triggerKind.Equals("BREAK", StringComparison.OrdinalIgnoreCase)
+                ? $"The developer has been coding continuously for almost an hour ({now.DayOfWeek} {timeOfDay}, {now:HH:mm}). " +
+                  $"Give a playful, encouraging reminder to take a short break, stretch, or hydrate."
+                : !string.IsNullOrWhiteSpace(safeWindowTitle)
+                    ? $"The developer just switched to a {category ?? "desktop"} window titled \"{safeWindowTitle}\" ({now.DayOfWeek} {timeOfDay}). " +
+                      $"React with a clever, lighthearted one-liner."
+                    : $"The developer just switched to a {category ?? "desktop"} app ({now.DayOfWeek} {timeOfDay}). " +
+                      $"React with a clever, lighthearted one-liner.";
+
+            return (system, user);
+        }
+
+        /// <summary>
+        /// Cleans an AI-generated one-liner for speech bubble & TTS playback,
+        /// returning null if empty, error-like, or too long so the caller falls back to a local phrase.
+        /// </summary>
+        public static string? SanitizeQuipOutput(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string cleaned = raw.Trim();
+
+            // Keep only the first non-empty line, then strip prefixes and surrounding quotes
+            int nl = cleaned.IndexOfAny(['\r', '\n']);
+            if (nl > 0) cleaned = cleaned[..nl].Trim();
+
+            if (cleaned.StartsWith("Slime:", StringComparison.OrdinalIgnoreCase))
+                cleaned = cleaned["Slime:".Length..].Trim();
+            cleaned = cleaned.Trim('"', '\'', '`', '*', ' ', '\r', '\n');
+
+            if (cleaned.Length < 4 || cleaned.Length > 180) return null;
+            if (cleaned.StartsWith("Ugh, my brain", StringComparison.OrdinalIgnoreCase) ||
+                cleaned.StartsWith("My brain is empty", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            return cleaned;
         }
 
         public static readonly Dictionary<string, (string Error, string Semicolon, string Warning, string Idle)> SkinPhrases = new()
@@ -905,9 +1002,9 @@ namespace SlimeHelper
             {
                 "Girl",
                 (
-                    "We have a {n} problem(s mister)",
+                    "We have {n} problem(s), mister!",
                     "We missed a ; on line {line}!",
-                    "Somethings wrong here! {n} error(s)",
+                    "Something's wrong here! {n} warning(s)",
                     "No problem! We got this!"
                 )
             },

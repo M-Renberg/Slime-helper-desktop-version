@@ -99,6 +99,7 @@ namespace SlimeHelper
             TimelineEnabledCheck.IsChecked = s.ActivityTimelineEnabled;
             TimelineOcrCheck.IsChecked = s.ActivityTimelineOcrEnabled;
             TimelineExcludedBox.Text = s.ActivityTimelineExcludedPatterns ?? "";
+            AiDynamicReactionsCheck.IsChecked = s.AiDynamicReactionsEnabled;
             RoamingCheck.IsChecked = s.AllowDesktopRoaming;
             AutoStartCheck.IsChecked = s.AutoStartWithWindows;
 
@@ -379,6 +380,7 @@ namespace SlimeHelper
             s.ActivityTimelineOcrEnabled = TimelineOcrCheck.IsChecked == true;
             s.ActivityTimelineExcludedPatterns = TimelineExcludedBox.Text.Trim();
             s.RequireApprovalForSensitiveActions = ApprovalGateCheck.IsChecked == true;
+            s.AiDynamicReactionsEnabled = AiDynamicReactionsCheck.IsChecked == true;
             s.AllowDesktopRoaming = RoamingCheck.IsChecked == true;
             s.AutoStartWithWindows = AutoStartCheck.IsChecked == true;
             s.McpServers = _mcpServers.ToList();

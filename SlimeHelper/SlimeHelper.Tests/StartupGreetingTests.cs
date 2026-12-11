@@ -81,5 +81,38 @@ namespace SlimeHelper.Tests
                 previous = reaction.Value.Message;
             }
         }
+
+        [Fact]
+        public void BuildDynamicQuipPrompt_RespectsLanguageAndWindowContext()
+        {
+            var now = new DateTime(2026, 12, 11, 14, 15, 0);
+            var (sys, user) = SlimeResponses.BuildDynamicQuipPrompt(
+                "WINDOW_CONTEXT",
+                "GITHUB",
+                "Pull requests · brandaboutme",
+                "Swedish",
+                now);
+
+            Assert.Contains("Swedish", sys);
+            Assert.Contains("GITHUB", user);
+            Assert.Contains("Pull requests · brandaboutme", user);
+
+            var (_, breakUser) = SlimeResponses.BuildDynamicQuipPrompt(
+                "BREAK",
+                null,
+                null,
+                "Auto",
+                now);
+            Assert.Contains("break", breakUser, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void SanitizeQuipOutput_StripsPrefixesQuotesAndRejectsErrors()
+        {
+            Assert.Equal("Ready to merge that PR?", SlimeResponses.SanitizeQuipOutput("Slime: \"Ready to merge that PR?\"\nSecond line ignored"));
+            Assert.Null(SlimeResponses.SanitizeQuipOutput("Ugh, my brain hurts... (Error: 429)"));
+            Assert.Null(SlimeResponses.SanitizeQuipOutput("My brain is empty! Please set my API Key"));
+            Assert.Null(SlimeResponses.SanitizeQuipOutput("   "));
+        }
     }
 }

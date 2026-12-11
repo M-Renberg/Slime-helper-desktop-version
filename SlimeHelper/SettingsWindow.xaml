@@ -301,6 +301,7 @@
                                    FontSize="12" Foreground="#9AA3C2" TextWrapping="Wrap" Margin="0,2,0,14"/>
 
                         <TextBlock Text="Desktop Behavior" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                        <CheckBox x:Name="AiDynamicReactionsCheck" Content="Dynamic AI reactions (fresh witty one-liners for window switches &amp; breaks, with local fallback)"/>
                         <CheckBox x:Name="RoamingCheck" Content="Allow Slime to roam freely on the desktop"/>
                         <CheckBox x:Name="AutoStartCheck" Content="Start Slime automatically with Windows"/>
                     </StackPanel>
