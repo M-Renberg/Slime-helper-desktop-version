@@ -1,6 +1,6 @@
-﻿using System.Configuration;
-using System.Data;
+using System;
 using System.Diagnostics;
+using System.Threading;
 using System.Windows;
 
 namespace SlimeHelper
@@ -10,8 +10,20 @@ namespace SlimeHelper
     /// </summary>
     public partial class App : Application
     {
+        private Mutex? _singleInstanceMutex;
+
         protected override void OnStartup(StartupEventArgs e)
         {
+            _singleInstanceMutex = new Mutex(true, @"Local\SlimeHelper_SingleInstance_Mutex", out bool createdNew);
+            if (!createdNew)
+            {
+                // Prevent duplicate Slime instances fighting over hotkeys, Mouse 5, Discord, and slime.db
+                try { _singleInstanceMutex.Dispose(); } catch { }
+                _singleInstanceMutex = null;
+                Shutdown();
+                return;
+            }
+
             base.OnStartup(e);
 
             string[] args = Environment.GetCommandLineArgs();
@@ -41,6 +53,16 @@ namespace SlimeHelper
                 }
             }
         }
-    }
 
+        protected override void OnExit(ExitEventArgs e)
+        {
+            if (_singleInstanceMutex != null)
+            {
+                try { _singleInstanceMutex.ReleaseMutex(); } catch { }
+                try { _singleInstanceMutex.Dispose(); } catch { }
+                _singleInstanceMutex = null;
+            }
+            base.OnExit(e);
+        }
+    }
 }

@@ -45,6 +45,7 @@ namespace SlimeHelper
         public string CurrentProject { get; set; } = "Unknown";
         public int Mood { get; set; } = 80;
         public int Energy { get; set; } = 85;
+        public DateTime? LastSeenAtUtc { get; set; }
         public List<string> Facts { get; set; } = new();
         public List<MemoryNode> Nodes { get; set; } = new();
 

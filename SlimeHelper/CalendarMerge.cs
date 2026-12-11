@@ -70,6 +70,22 @@ namespace SlimeHelper
         }
 
         /// <summary>
+        /// Picks the next upcoming event from the merged list.
+        /// When <paramref name="sameDayOnly"/> is true, returns null if there are no remaining events on today's local calendar date.
+        /// </summary>
+        public static CalendarItem? PickNextEvent(IEnumerable<CalendarItem> items, DateTimeOffset now, bool sameDayOnly = true)
+        {
+            var merged = MergeUpcoming(items);
+            if (!sameDayOnly)
+            {
+                return merged.FirstOrDefault();
+            }
+
+            DateTime todayLocal = now.ToLocalTime().Date;
+            return merged.FirstOrDefault(item => item.Start.ToLocalTime().Date == todayLocal);
+        }
+
+        /// <summary>
         /// "Standup kl 09:00" idag, "Standup 2026-10-23 kl 09:00" en annan dag, "Semester 2026-10-23" för heldagshändelser.
         /// Händelser från andra kalendrar får kalenderns namn efter: "Retro kl 14:30 (Jobb)".
         /// </summary>

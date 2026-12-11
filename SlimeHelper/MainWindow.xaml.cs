@@ -346,10 +346,6 @@ namespace SlimeHelper
             };
             SlimeToolManager.CurrentRuleEngine = _ruleEngine;
             _activityWatcher.OnActiveWindowSampled += OnActiveWindowSampled;
-            _ = Task.Run(() =>
-            {
-                try { _timelineService.PruneOlderThanDays(settings.ActivityTimelineRetentionDays); } catch { }
-            });
             _activityWatcher.OnReaction += (status, msg) =>
             {
                 HandleWatcherReaction(status, msg);
@@ -380,10 +376,6 @@ namespace SlimeHelper
             _calendarTimer.Tick += async (s, e) => await CheckCalendarAsync();
             _calendarTimer.Start();
 
-            // Kör en koll direkt vid start
-            _ = CheckCalendarAsync();
-            RunStartupAlertsCheck();
-
             if (!string.IsNullOrEmpty(settings.ReposRootPath))
             {
                 _codeWatcher.Start(settings.ReposRootPath);
@@ -402,9 +394,10 @@ namespace SlimeHelper
                     PlaySounds("Warning.wav");
                     string? repoLabel = GitHubService.TryGetRepoNameFromUrl(run.HtmlUrl);
                     string repoPrefix = !string.IsNullOrEmpty(repoLabel) ? $"{repoLabel}: " : "";
-                    string failureMsg = $"CI failed on {repoPrefix}{run.Name} ({run.HeadBranch})!\nClick to inspect failure.";
-                    ShowTempMessage(failureMsg, "ERROR", 8);
-                    SpeakProactiveIfEnabled($"Heads up! CI failed on {repoPrefix}{run.Name}.");
+                    string spokenFailure = $"CI failed on {repoPrefix}{run.Name}.";
+                    string failureMsg = $"{spokenFailure} ({run.HeadBranch})\nClick to inspect failure.";
+                    ShowTempMessage(failureMsg, "ERROR", 8, speakIfTtsEnabled: false);
+                    SpeakProactiveIfEnabled(spokenFailure);
 
                     if (IsChatOpen)
                     {
@@ -434,9 +427,10 @@ namespace SlimeHelper
                     PlaySounds("Idle.wav");
                     string? repoLabel = GitHubService.TryGetRepoNameFromUrl(run.HtmlUrl);
                     string repoPrefix = !string.IsNullOrEmpty(repoLabel) ? $"{repoLabel}: " : "";
+                    string spokenSuccess = $"CI passed on {repoPrefix}{run.Name}!";
                     string successMsg = $"CI passed on {repoPrefix}{run.Name} ({run.HeadBranch})!";
-                    ShowTempMessage(successMsg, "HURRAY", 6);
-                    SpeakProactiveIfEnabled($"Nice! CI passed on {repoPrefix}{run.Name}.");
+                    ShowTempMessage(successMsg, "HURRAY", 6, speakIfTtsEnabled: false);
+                    SpeakProactiveIfEnabled(spokenSuccess);
 
                     PublishAutomationEvent(new SlimeEvent(
                         "ci_succeeded",
@@ -456,8 +450,6 @@ namespace SlimeHelper
                 ? settings.ReposRootPath
                 : Directory.GetCurrentDirectory();
             _activityWatcher.ActiveRepoPath = initialGhPath;
-            RefreshGitHubWatchedRepos(initialGhPath);
-            _gitHubWatcher.Start(null, settings.GitHubToken);
 
             // Slack Watcher Initialization
             _slackWatcher.SlackToken = settings.SlackToken;
@@ -503,7 +495,7 @@ namespace SlimeHelper
                 });
             };
 
-            _slackWatcher.Start(settings.SlackToken);
+            // Slack Watcher starts in staggered startup below so it doesn't overwrite the welcome greeting
 
             // Drag function, Drag Inertia & Window Shake detection
             LocationChanged += (s, e) =>
@@ -602,18 +594,125 @@ namespace SlimeHelper
             _backgroundAgentQueue.JobCompleted += OnBackgroundJobCompleted;
             _backgroundAgentQueue.JobFailed += OnBackgroundJobFailed;
             _backgroundAgentQueue.JobCancelled += OnBackgroundJobCancelled;
-            _ = Task.Run(() => ReindexHybridRagAsync());
 
             SetupCommandWatcher();
             ShowSlimeReaction("IDLE", "");
             RunStatusCheck();
-            RefreshPhase5MenuChecks();
+            RefreshPhase5MenuChecks(settings);
             VoiceService.RecordingAutoStoppedBySilence += OnVoiceAutoStoppedBySilence;
             _mousePttWatcher.OnPushToTalkPressed += OnMousePushToTalkPressed;
             _mousePttWatcher.Configure(settings.VoicePttMouseButton);
             SourceInitialized += OnMainWindowSourceInitialized;
+            Loaded += (_, _) => _ = RunStaggeredStartupAsync(settings, initialGhPath);
 
             Closed += (s, e) => DisposeAllServices();
+        }
+
+        /// <summary>
+        /// Staggered startup pipeline:
+        /// T+0.5s: Dynamic day/time/absence welcome greeting + silent background Kitten TTS pre-warm
+        /// T+4.0s: Background GitHub repo discovery, GitHubWatcher, SlackWatcher, Calendar & startup alerts
+        /// T+7.5s: Background Hybrid RAG reindex & Activity Timeline retention pruning
+        /// </summary>
+        private async Task RunStaggeredStartupAsync(SlimeSettings settings, string initialGhPath)
+        {
+            try
+            {
+                await Task.Delay(500);
+                if (_servicesDisposed) return;
+
+                // 1. Dynamic welcome greeting based on day, time of day, and absence duration
+                TimeSpan? awayDuration = null;
+                string? userName = null;
+                try
+                {
+                    var mem = _brainManager.LoadMemory();
+                    userName = mem.UserName;
+                    if (mem.LastSeenAtUtc.HasValue)
+                    {
+                        var diff = DateTime.UtcNow - mem.LastSeenAtUtc.Value;
+                        if (diff.TotalSeconds > 0) awayDuration = diff;
+                    }
+                    mem.LastSeenAtUtc = DateTime.UtcNow;
+                    _brainManager.SaveMemory(mem);
+                }
+                catch { }
+
+                var (greetStatus, greetMsg) = SlimeResponses.PickStartupGreeting(DateTime.Now, awayDuration, userName);
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    // Show bubble without auto-speaking so we don't double-trigger TTS before pre-warm completes
+                    if (!_servicesDisposed) ShowTempMessage(greetMsg, greetStatus, 7, speakIfTtsEnabled: false);
+                });
+
+                // 2. Silently pre-warm Kitten TTS in the background, then speak the exact same welcome greeting once
+                Task? greetingSpeechTask = null;
+                if (settings.VoiceTtsEnabled)
+                {
+                    greetingSpeechTask = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await VoiceService.PrewarmTtsAsync(settings);
+                            if (!_servicesDisposed && !VoiceService.IsRecording && !VoiceService.IsSpeaking)
+                            {
+                                await Dispatcher.InvokeAsync(() =>
+                                {
+                                    // Keep the bubble aligned with what is being spoken if it already auto-hid
+                                    if (!_servicesDisposed && SpeechBubble.Visibility != Visibility.Visible)
+                                    {
+                                        ShowTempMessage(greetMsg, greetStatus, 7, speakIfTtsEnabled: false);
+                                    }
+                                });
+                                VoiceService.SpeakAsync(greetMsg, settings);
+                            }
+                        }
+                        catch { }
+                    });
+                }
+
+                // 3. Staggered watchers & external checks (after welcome bubble + greeting speech finish)
+                await Task.Delay(3500);
+                if (_servicesDisposed) return;
+
+                await Task.Run(() =>
+                {
+                    try { RefreshGitHubWatchedRepos(initialGhPath); } catch { }
+                });
+                if (_servicesDisposed) return;
+
+                if (greetingSpeechTask != null)
+                {
+                    await Task.WhenAny(greetingSpeechTask, Task.Delay(6000));
+                }
+                int waitSpokenMs = 0;
+                while (!_servicesDisposed && VoiceService.IsSpeaking && waitSpokenMs < 8000)
+                {
+                    await Task.Delay(250);
+                    waitSpokenMs += 250;
+                }
+                if (_servicesDisposed) return;
+
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_servicesDisposed) return;
+                    _gitHubWatcher.Start(null, settings.GitHubToken);
+                    _slackWatcher.Start(settings.SlackToken);
+                    _ = CheckCalendarAsync();
+                    RunStartupAlertsCheck();
+                });
+
+                // 4. Low-priority background maintenance (zero launch CPU spike)
+                await Task.Delay(3500);
+                if (_servicesDisposed) return;
+
+                _ = Task.Run(() =>
+                {
+                    try { _timelineService.PruneOlderThanDays(settings.ActivityTimelineRetentionDays); } catch { }
+                });
+                _ = Task.Run(() => ReindexHybridRagAsync());
+            }
+            catch { }
         }
 
         private bool _servicesDisposed;
@@ -621,6 +720,14 @@ namespace SlimeHelper
         {
             if (_servicesDisposed) return;
             _servicesDisposed = true;
+
+            try
+            {
+                var mem = _brainManager.LoadMemory();
+                mem.LastSeenAtUtc = DateTime.UtcNow;
+                _brainManager.SaveMemory(mem);
+            }
+            catch { }
 
             VoiceService.RecordingAutoStoppedBySilence -= OnVoiceAutoStoppedBySilence;
             _mousePttWatcher.OnPushToTalkPressed -= OnMousePushToTalkPressed;
@@ -782,6 +889,11 @@ namespace SlimeHelper
 
                 if (!string.IsNullOrEmpty(msg))
                 {
+                    // Never overwrite the speech bubble with a silent idle thought or background reaction while TTS is speaking
+                    if (VoiceService.IsSpeaking && !wakingUp)
+                    {
+                        return;
+                    }
                     int displayTime = Math.Max(4, msg.Length / 20);
                     ShowTempMessage(msg, status, displayTime, speakIfTtsEnabled: !isIdleChatter);
                 }
@@ -1617,7 +1729,7 @@ namespace SlimeHelper
 
         private void RunStatusCheck()
         {
-            if (isInteracting) return;
+            if (isInteracting || VoiceService.IsSpeaking) return;
 
             string commandFile = Path.Combine(Path.GetTempPath(), "slime_command.txt");
             if (File.Exists(commandFile))
@@ -2397,11 +2509,11 @@ namespace SlimeHelper
             OpenSettingsWindow();
         }
 
-        public void RefreshPhase5MenuChecks()
+        public void RefreshPhase5MenuChecks(SlimeSettings? existingSettings = null)
         {
             try
             {
-                var settings = LoadFullSettings();
+                var settings = existingSettings ?? LoadFullSettings();
                 if (GeminiCheck != null) GeminiCheck.IsChecked = string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase);
                 if (ClaudeCheck != null) ClaudeCheck.IsChecked = string.Equals(settings.SelectedProvider, "Claude", StringComparison.OrdinalIgnoreCase);
                 if (OpenAiCheck != null) OpenAiCheck.IsChecked = string.Equals(settings.SelectedProvider, "OpenAI", StringComparison.OrdinalIgnoreCase);

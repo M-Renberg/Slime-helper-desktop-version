@@ -18,6 +18,7 @@ namespace SlimeHelper
         // Phase 2: Contextual awareness (Active Window & CPU load)
         private string? _lastWindowCategory = null;
         private readonly Dictionary<string, DateTime> _lastCategoryReactionAt = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _lastCategoryMessage = new(StringComparer.OrdinalIgnoreCase);
         private ulong _prevIdleTime = 0;
         private ulong _prevKernelTime = 0;
         private ulong _prevUserTime = 0;
@@ -256,9 +257,11 @@ namespace SlimeHelper
                     if (!_lastCategoryReactionAt.TryGetValue(category, out var lastAt) || (now - lastAt).TotalMinutes >= 15)
                     {
                         _lastCategoryReactionAt[category] = now;
-                        var reaction = SlimeResponses.GetContextReaction(category, _rng);
+                        _lastCategoryMessage.TryGetValue(category, out string? previousMsg);
+                        var reaction = SlimeResponses.GetContextReaction(category, _rng, previousMsg);
                         if (reaction.HasValue)
                         {
+                            _lastCategoryMessage[category] = reaction.Value.Message;
                             OnReaction?.Invoke(reaction.Value.Status, reaction.Value.Message);
                         }
                     }

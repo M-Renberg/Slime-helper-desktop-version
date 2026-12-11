@@ -54,24 +54,27 @@ namespace SlimeHelper
             });
         }
 
-        public async Task<string?> GetNextEventAsync()
+        public async Task<string?> GetNextEventAsync(bool todayOnly = true)
         {
             try
             {
                 var service = await CreateServiceAsync();
                 var now = DateTimeOffset.Now;
+                DateTimeOffset? timeMax = todayOnly
+                    ? new DateTimeOffset(now.Date.AddDays(1), now.Offset)
+                    : null;
 
-                // Alla kalendrar du ser i Google Kalender (huvudkalendern + delade kalendrar från andra konton), inte bara "primary"
+                // All visible calendars in Google Calendar (primary + shared calendars), not just "primary"
                 List<CalendarRef> calendars = await GetVisibleCalendarsAsync(service);
                 if (calendars.Count == 0)
                 {
-                    calendars.Add(new CalendarRef("primary", "primary", true)); // aldrig sämre än förut
+                    calendars.Add(new CalendarRef("primary", "primary", true));
                 }
 
-                // Alla kalendrar hämtas samtidigt; en som misslyckas stoppar inte de andra
-                var perCalendar = await Task.WhenAll(calendars.Select(c => FetchUpcomingAsync(service, c, now)));
+                // Fetch all calendars in parallel; one failing does not block the others
+                var perCalendar = await Task.WhenAll(calendars.Select(c => FetchUpcomingAsync(service, c, now, maxResults: 5, timeMax: timeMax)));
 
-                var next = CalendarMerge.MergeUpcoming(perCalendar.SelectMany(x => x)).FirstOrDefault();
+                var next = CalendarMerge.PickNextEvent(perCalendar.SelectMany(x => x), now, sameDayOnly: todayOnly);
                 if (next != null)
                 {
                     return CalendarMerge.Format(next, now, showCalendarName: calendars.Count > 1);
@@ -173,15 +176,19 @@ namespace SlimeHelper
             return result;
         }
 
-        private static async Task<List<CalendarItem>> FetchUpcomingAsync(CalendarService service, CalendarRef calendar, DateTimeOffset now, int maxResults = 5)
+        private static async Task<List<CalendarItem>> FetchUpcomingAsync(CalendarService service, CalendarRef calendar, DateTimeOffset now, int maxResults = 5, DateTimeOffset? timeMax = null)
         {
             var items = new List<CalendarItem>();
 
             try
             {
-                // Händelser från och med nu (samma sökning som förut, men per kalender och med några fler träffar att slå ihop)
+                // Fetch upcoming events from now onward (optionally bounded by timeMax)
                 EventsResource.ListRequest request = service.Events.List(calendar.Id);
                 request.TimeMinDateTimeOffset = now;
+                if (timeMax.HasValue)
+                {
+                    request.TimeMaxDateTimeOffset = timeMax.Value;
+                }
                 request.ShowDeleted = false;
                 request.SingleEvents = true;
                 request.OrderBy = EventsResource.ListRequest.OrderByEnum.StartTime;

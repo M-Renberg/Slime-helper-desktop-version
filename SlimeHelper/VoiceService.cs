@@ -43,6 +43,22 @@ namespace SlimeHelper
             LastTtsError = "";
         }
 
+        /// <summary>
+        /// Pre-warms Kitten TTS 2 Tiny silently in the background at startup when enabled,
+        /// so the first spoken greeting or reply has ~1s latency instead of a cold start.
+        /// </summary>
+        public async Task<bool> PrewarmTtsAsync(SlimeSettings cfg, CancellationToken ct = default)
+        {
+            if (cfg == null || !cfg.VoiceTtsEnabled) return false;
+            string engine = (cfg.VoiceTtsEngine ?? "Auto").Trim().ToLowerInvariant();
+            if (engine is not ("auto" or "kittentts" or "kitten")) return false;
+
+            return await _kittenTts.PrewarmAsync(
+                cfg.KittenTtsModel ?? "KittenML/kitten-tts-2-nano",
+                cfg.KittenPythonPath ?? "python",
+                ct);
+        }
+
         public string GetTtsDiagnostics(SlimeSettings cfg) =>
             $"Enabled={cfg.VoiceTtsEnabled}, Engine={cfg.VoiceTtsEngine}, LastUsed={(string.IsNullOrWhiteSpace(LastTtsProviderUsed) ? "(none)" : LastTtsProviderUsed)}, KittenErr={(string.IsNullOrWhiteSpace(_kittenTts.LastError) ? "none" : _kittenTts.LastError)}, EdgeErr={(string.IsNullOrWhiteSpace(_edgeTts.LastError) ? "none" : _edgeTts.LastError)}, PipelineErr={(string.IsNullOrWhiteSpace(LastTtsError) ? "none" : LastTtsError)}";
 

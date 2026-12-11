@@ -122,6 +122,36 @@ namespace SlimeHelper
             LastError = "";
         }
 
+        /// <summary>
+        /// Silently starts and warms up the persistent Python Kitten TTS worker in the background
+        /// so the very first spoken reply plays with minimal latency.
+        /// </summary>
+        public async Task<bool> PrewarmAsync(
+            string modelId = "KittenML/kitten-tts-2-nano",
+            string pythonExe = "python",
+            CancellationToken ct = default)
+        {
+            if (DateTime.UtcNow < _unavailableUntil) return false;
+            string scriptPath = ResolveWorkerScriptPath();
+            if (string.IsNullOrEmpty(scriptPath)) return false;
+
+            await _ioLock.WaitAsync(ct);
+            try
+            {
+                string targetModel = string.IsNullOrWhiteSpace(modelId) ? "KittenML/kitten-tts-2-nano" : modelId.Trim();
+                string targetPy = string.IsNullOrWhiteSpace(pythonExe) ? "python" : pythonExe.Trim();
+                return await EnsureWorkerReadyLockedAsync(targetPy, scriptPath, targetModel, ct);
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+        }
+
         public async Task<TtsAudioClip?> SynthesizeAsync(
             string text,
             string modelId = "KittenML/kitten-tts-2-nano",

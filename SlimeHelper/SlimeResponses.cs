@@ -315,6 +315,122 @@ namespace SlimeHelper
             return pool[rng.Next(pool.Length)];
         }
 
+        /// <summary>
+        /// Generates a warm, dynamic startup greeting based on day of week, time of day,
+        /// and how long it has been since the user last ran SlimeHelper.
+        /// </summary>
+        public static (string Status, string Message) PickStartupGreeting(
+            DateTime now,
+            TimeSpan? awayDuration,
+            string? userName = null,
+            Random? rng = null)
+        {
+            var r = rng ?? _rnd;
+            string name = !string.IsNullOrWhiteSpace(userName) &&
+                          !userName.Equals("Master", StringComparison.OrdinalIgnoreCase) &&
+                          !userName.Equals("User", StringComparison.OrdinalIgnoreCase)
+                ? userName.Trim()
+                : "";
+            string nameSuffix = string.IsNullOrEmpty(name) ? "" : $", {name}";
+
+            // 1. Long absence (7+ days)
+            if (awayDuration.HasValue && awayDuration.Value.TotalDays >= 7)
+            {
+                int days = (int)Math.Floor(awayDuration.Value.TotalDays);
+                string[] longAway =
+                [
+                    $"Whoa, it's been {days} days{nameSuffix}! I missed you — ready to jump back in?",
+                    $"Look who's back after {days} days{nameSuffix}! I kept your desk warm for you.",
+                    $"Long time no see{nameSuffix}! {days} days without coding together — let's catch up!"
+                ];
+                return ("HURRAY", longAway[r.Next(longAway.Length)]);
+            }
+
+            // 2. A few days away (2-6 days)
+            if (awayDuration.HasValue && awayDuration.Value.TotalDays >= 2)
+            {
+                int days = (int)Math.Floor(awayDuration.Value.TotalDays);
+                string[] shortAway =
+                [
+                    $"Hey{nameSuffix}! It's been {days} days — welcome back! What are we building today?",
+                    $"Missed you these last couple of days{nameSuffix}! Ready whenever you are.",
+                    $"Welcome back{nameSuffix}! Fresh energy after {days} days away — let's make something cool."
+                ];
+                return ("CUTE", shortAway[r.Next(shortAway.Length)]);
+            }
+
+            // 3. Day-of-week specials
+            if (now.DayOfWeek == DayOfWeek.Monday && now.Hour < 11)
+            {
+                string[] monday =
+                [
+                    $"Good morning{nameSuffix}! New week, fresh start — let's ease into Monday together.",
+                    $"Happy Monday{nameSuffix}! Grab some coffee and let's see what's on the board."
+                ];
+                return ("CUTE", monday[r.Next(monday.Length)]);
+            }
+
+            if (now.DayOfWeek == DayOfWeek.Friday && now.Hour >= 14)
+            {
+                string[] friday =
+                [
+                    $"Happy Friday afternoon{nameSuffix}! Let's wrap up the week strong and skip risky deploys.",
+                    $"Friday vibes{nameSuffix}! Let's ship the last bits cleanly and enjoy the weekend."
+                ];
+                return ("STREAK", friday[r.Next(friday.Length)]);
+            }
+
+            if (now.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+            {
+                string[] weekend =
+                [
+                    $"Hey{nameSuffix}! Weekend session? Let's keep it fun and chill today.",
+                    $"Weekend coding{nameSuffix}! Cozy vibes only — what are we tinkering with?"
+                ];
+                return ("CUTE", weekend[r.Next(weekend.Length)]);
+            }
+
+            // 4. Time-of-day greetings
+            if (now.Hour is >= 5 and < 12)
+            {
+                string[] morning =
+                [
+                    $"Good morning{nameSuffix}! Ready to tackle today together?",
+                    $"Morning{nameSuffix}! Coffee first, then code — I'm right here whenever you need me.",
+                    $"Good morning{nameSuffix}! Fresh day, clean slate — what's first on the list?"
+                ];
+                return ("CUTE", morning[r.Next(morning.Length)]);
+            }
+
+            if (now.Hour is >= 12 and < 18)
+            {
+                string[] afternoon =
+                [
+                    $"Good afternoon{nameSuffix}! Ready to get some good stuff shipped?",
+                    $"Hey there{nameSuffix}! Good to see you — what's on the agenda this afternoon?",
+                    $"Afternoon{nameSuffix}! Systems online and ready to help."
+                ];
+                return ("CUTE", afternoon[r.Next(afternoon.Length)]);
+            }
+
+            if (now.Hour is >= 18 and < 23)
+            {
+                string[] evening =
+                [
+                    $"Good evening{nameSuffix}! Late-day coding session? I've got your back.",
+                    $"Evening{nameSuffix}! Let's get a few clean wins in before calling it a night."
+                ];
+                return ("CUTE", evening[r.Next(evening.Length)]);
+            }
+
+            string[] lateNight =
+            [
+                $"Whoa, midnight owl mode{nameSuffix}! Let's keep it cozy — I'm awake with you.",
+                $"Late-night session{nameSuffix}? Quiet hours are great for focus — just don't forget to rest!"
+            ];
+            return ("TIRED", lateNight[r.Next(lateNight.Length)]);
+        }
+
         public static readonly string[] LateNightThoughts = new[]
         {
             "It's getting pretty late... even slimes need beauty sleep!",
@@ -503,7 +619,11 @@ namespace SlimeHelper
         {
             "Browsing GitHub! Reviewing pull requests or hunting issues?",
             "Checking the repo on GitHub! Ready to merge?",
-            "Looking at commits and branches! Keep that commit history tidy."
+            "Looking at commits and branches! Keep that commit history tidy.",
+            "GitHub time! Let's hope the diff is clean and the tests are green.",
+            "Pull request patrol! Don't forget to check for sneaky edge cases.",
+            "Back on GitHub! Ship it when it's ready, not a second before.",
+            "Checking the repo! Anything waiting for your review?"
         };
 
         public static readonly string[] DeployCloudWindowResponses = new[]
@@ -640,28 +760,41 @@ namespace SlimeHelper
         }
 
         /// <summary>
-        /// Returns an emoji-free status and spoken reaction for a given context category.
+        /// Returns an emoji-free status and spoken reaction for a given context category,
+        /// avoiding repeating <paramref name="excludeMessage"/> when alternatives exist.
         /// </summary>
-        public static (string Status, string Message)? GetContextReaction(string? category, Random rng)
+        public static (string Status, string Message)? GetContextReaction(string? category, Random rng, string? excludeMessage = null)
         {
             if (string.IsNullOrWhiteSpace(category)) return null;
 
+            static string PickFrom(string[] pool, Random r, string? exclude)
+            {
+                if (pool.Length == 0) return "";
+                if (pool.Length == 1 || string.IsNullOrEmpty(exclude))
+                {
+                    return pool[r.Next(pool.Length)];
+                }
+
+                var candidates = pool.Where(p => !string.Equals(p, exclude, StringComparison.Ordinal)).ToArray();
+                return candidates.Length > 0 ? candidates[r.Next(candidates.Length)] : pool[r.Next(pool.Length)];
+            }
+
             return category.ToUpperInvariant() switch
             {
-                "CODING" => ("NOTES", CodingWindowResponses[rng.Next(CodingWindowResponses.Length)]),
-                "MUSIC" => ("CUTE", MusicWindowResponses[rng.Next(MusicWindowResponses.Length)]),
-                "DISTRACTION" => ("FUNNY", DistractionWindowResponses[rng.Next(DistractionWindowResponses.Length)]),
-                "HIGH_CPU" => ("TIRED", HighCpuResponses[rng.Next(HighCpuResponses.Length)]),
-                "MEETING" => ("CUTE", MeetingWindowResponses[rng.Next(MeetingWindowResponses.Length)]),
-                "EMAIL" => ("NOTES", EmailWindowResponses[rng.Next(EmailWindowResponses.Length)]),
-                "CHAT_COMMS" => ("FUNNY", ChatCommsWindowResponses[rng.Next(ChatCommsWindowResponses.Length)]),
-                "API_TESTING" => ("THINKING", ApiTestingWindowResponses[rng.Next(ApiTestingWindowResponses.Length)]),
-                "DATABASE" => ("WARNING", DatabaseWindowResponses[rng.Next(DatabaseWindowResponses.Length)]),
-                "GITHUB_ACTIONS" => ("STREAK", GitHubActionsWindowResponses[rng.Next(GitHubActionsWindowResponses.Length)]),
-                "GITHUB" => ("NOTES", GitHubWindowResponses[rng.Next(GitHubWindowResponses.Length)]),
-                "DEPLOY_CLOUD" => ("HURRAY", DeployCloudWindowResponses[rng.Next(DeployCloudWindowResponses.Length)]),
-                "TERMINAL" => ("STREAK", TerminalWindowResponses[rng.Next(TerminalWindowResponses.Length)]),
-                "BROWSER" => ("THINKING", BrowserWindowResponses[rng.Next(BrowserWindowResponses.Length)]),
+                "CODING" => ("NOTES", PickFrom(CodingWindowResponses, rng, excludeMessage)),
+                "MUSIC" => ("CUTE", PickFrom(MusicWindowResponses, rng, excludeMessage)),
+                "DISTRACTION" => ("FUNNY", PickFrom(DistractionWindowResponses, rng, excludeMessage)),
+                "HIGH_CPU" => ("TIRED", PickFrom(HighCpuResponses, rng, excludeMessage)),
+                "MEETING" => ("CUTE", PickFrom(MeetingWindowResponses, rng, excludeMessage)),
+                "EMAIL" => ("NOTES", PickFrom(EmailWindowResponses, rng, excludeMessage)),
+                "CHAT_COMMS" => ("FUNNY", PickFrom(ChatCommsWindowResponses, rng, excludeMessage)),
+                "API_TESTING" => ("THINKING", PickFrom(ApiTestingWindowResponses, rng, excludeMessage)),
+                "DATABASE" => ("WARNING", PickFrom(DatabaseWindowResponses, rng, excludeMessage)),
+                "GITHUB_ACTIONS" => ("STREAK", PickFrom(GitHubActionsWindowResponses, rng, excludeMessage)),
+                "GITHUB" => ("NOTES", PickFrom(GitHubWindowResponses, rng, excludeMessage)),
+                "DEPLOY_CLOUD" => ("HURRAY", PickFrom(DeployCloudWindowResponses, rng, excludeMessage)),
+                "TERMINAL" => ("STREAK", PickFrom(TerminalWindowResponses, rng, excludeMessage)),
+                "BROWSER" => ("THINKING", PickFrom(BrowserWindowResponses, rng, excludeMessage)),
                 _ => null
             };
         }
