@@ -23,6 +23,7 @@ Allt som redan är byggt och levererat (Fas 1–10, **14 av 20 punkter**) finns 
 | **P3** | **#6** | Global Quick Command Bar (`Alt+Space`) i Raycast/Spotlight-stil | UX & Fart | Hög / Medel | Inga | Fas 11 |
 | **P3** | **#7** | "Context-on-Cursor": läs markerad text & aktivt fönster automatiskt | UX & Fart | Hög / Låg | #6 | Fas 11 |
 | **P2** | **#21** | ✅ WSL-integration (`\\wsl.localhost\` + `wsl.exe`) för filer, repos, Git & terminal i Linux | Utveckling / WSL | Hög / Medel | Inga | Fas 12 |
+| **P2** | **#22** | Agent Control Tower: övervaka & godkänna Claude Code / Antigravity via officiella Hooks | Agent-orkestrering | Hög / Medel | Discord-brygga (valfri) | Fas 13 |
 
 ---
 
@@ -92,6 +93,20 @@ Allt som redan är byggt och levererat (Fas 1–10, **14 av 20 punkter**) finns 
   - **Filsökning & kodverktyg:** Utöka `find_on_pc`, `read_file`, `edit_file`, `write_file`, `search_files` och `ReposRootPath` / extra `WslReposRootPath` i `SlimeSettings` + `SettingsWindow` så Slime kan söka och redigera filer direkt i `\\wsl.localhost\<distro>\...` (med samma `SensitiveFilePatterns`- och `NoWriteDirNames`-skydd).
   - **Git & Terminal inne i WSL:** När mål-repot eller arbetskatalogen ligger under `\\wsl.localhost\<distro>\...`, kör `git`-kommandon och `run_command` via `wsl.exe -d <distro> --cd <linuxPath> -- ...` (snabbare än Windows `git.exe` över 9P-bryggan och bevarar Linux-radbrytningar/rättigheter), med exakt samma Human-in-the-Loop-godkännande och `IsForbiddenShellCommand`-spärrar.
 - **Varför detta är bäst:** Låser upp hela ditt Linux/WSL-arbetsflöde (som `brandaboutme`) direkt från Slime på Windows utan extra synk eller speglade mappar.
+
+---
+
+## Fas 13 – Agent Control Tower (Övervakning & Godkännande av Externa AI-agenter)
+
+### #22 Övervaka & godkänna Claude Code och Antigravity/Gemini via officiella Hooks `[P2]`
+- **Nuläge / Problem:** När man kör flera AI-kodningsagenter parallellt i VS Code (Claude Code, Antigravity/Gemini) är det lätt att missa när en agent blivit klar eller står och väntar på ett godkännande.
+- **Rekommenderad teknisk lösning (.NET 10 / WPF – 0 nya NuGet-paket, inga sköra UI-klick):**
+  - **Lokal Hook-mottagare i Slime (`AgentHookHubService.cs` + `SlimeCli`):** Lättviktig lokal brygga (`slime hook --agent <claude|antigravity> --event <stop|notification|permission>`) som tar emot JSON-events från agenternas officiella hook-system (t.ex. Claude Codes `~/.claude/settings.json` med `Stop`, `Notification`, `PermissionRequest`).
+  - **Proaktiv status & TTS:** Slime meddelar direkt med bubbla + röst (och valfritt via Discord) när en agent är klar eller väntar på dig (t.ex. *"Claude är klar i brandaboutme!"* eller *"Claude väntar på godkännande för `npm run build`"*).
+  - **Säker Gatekeeper / Fjärrgodkännande (HITL):**
+    - Stöd för en strikt, konfigurerbar **whitelist** för ofarliga dev-kommandon i egna repon (aldrig destruktiva kommandon som `rm -rf`, `git push --force` eller filer utanför workspace).
+    - För övriga `PermissionRequest`-frågor visar Slime en snabb **Approve / Deny**-dialog (samt knappar i Discord om du är ifrån datorn) och skickar tillbaka det strukturerade svaret till agentens hook.
+- **Varför detta är bäst:** Ger en central, säker kontrollpanel för alla dina kodningsagenter utan att kringgå säkerhetsgränser eller förlita sig på bräcklig UI-automation i VS Code-webviews.
 
 ---
 

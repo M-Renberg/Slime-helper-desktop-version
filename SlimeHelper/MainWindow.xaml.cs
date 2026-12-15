@@ -2157,27 +2157,30 @@ namespace SlimeHelper
                 string targetDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SlimeHelper", "bin");
                 Directory.CreateDirectory(targetDir);
 
-                // Vi måste kopiera alla nödvändiga filer för .NET, inte bara exe!
-                string[] filesToCopy = { "slime.exe", "SlimeCli.dll", "SlimeCli.runtimeconfig.json", "SlimeCli.deps.json" };
+                // Look for SlimeCli.exe (standard build output) or legacy slime.exe, and install it as slime.exe so 'slime' works in PATH
+                string? sourceExePath = null;
+                string primaryExe = Path.Combine(baseDir, "SlimeCli.exe");
+                string legacyExe = Path.Combine(baseDir, "slime.exe");
+                if (File.Exists(primaryExe)) sourceExePath = primaryExe;
+                else if (File.Exists(legacyExe)) sourceExePath = legacyExe;
 
-                bool exeFound = false;
-
-                foreach (var file in filesToCopy)
+                if (sourceExePath == null)
                 {
-                    string sourcePath = Path.Combine(baseDir, file);
-                    string targetPath = Path.Combine(targetDir, file);
-
-                    if (File.Exists(sourcePath))
-                    {
-                        File.Copy(sourcePath, targetPath, true);
-                        if (file == "slime.exe") exeFound = true;
-                    }
+                    ShowTempMessage("ERROR, SlimeCli.exe was not found in the application directory.", "ERROR", 4);
+                    return;
                 }
 
-                if (!exeFound)
+                File.Copy(sourceExePath, Path.Combine(targetDir, "slime.exe"), true);
+
+                // Copy required .NET companion files alongside the apphost executable
+                string[] companionFiles = { "SlimeCli.dll", "SlimeCli.runtimeconfig.json", "SlimeCli.deps.json" };
+                foreach (var file in companionFiles)
                 {
-                    ShowTempMessage("ERROR, slime.exe was not found in the application directory.", "ERROR", 4);
-                    return;
+                    string sourcePath = Path.Combine(baseDir, file);
+                    if (File.Exists(sourcePath))
+                    {
+                        File.Copy(sourcePath, Path.Combine(targetDir, file), true);
+                    }
                 }
 
                 // Hämta nuvarande User PATH och lägg till mappen om den saknas
