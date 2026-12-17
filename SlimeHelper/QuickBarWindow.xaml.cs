@@ -43,6 +43,20 @@ namespace SlimeHelper
                 ReplyPanel.Background = MainWindow.BrushFromHex(theme.PanelBgHex, System.Windows.Media.Brushes.Black);
                 ReplyPanel.BorderBrush = MainWindow.BrushFromHex(theme.BorderHex, System.Windows.Media.Brushes.Gray);
             }
+            if (ContextChipBorder != null)
+            {
+                ContextChipBorder.Background = MainWindow.BrushFromHex(theme.PanelBgHex, System.Windows.Media.Brushes.Black);
+                ContextChipBorder.BorderBrush = MainWindow.BrushFromHex(theme.BorderHex, System.Windows.Media.Brushes.Gray);
+            }
+            if (QueryBox != null)
+            {
+                QueryBox.Foreground = MainWindow.BrushFromHex(theme.TextPrimaryHex, System.Windows.Media.Brushes.White);
+                QueryBox.CaretBrush = MainWindow.BrushFromHex(theme.AccentHex, System.Windows.Media.Brushes.MediumSeaGreen);
+            }
+            if (ReplyText != null)
+            {
+                ReplyText.Foreground = MainWindow.BrushFromHex(theme.TextPrimaryHex, System.Windows.Media.Brushes.White);
+            }
             if (ContinueInChatBtn != null)
             {
                 ContinueInChatBtn.Background = MainWindow.BrushFromHex(theme.AccentHex, System.Windows.Media.Brushes.MediumSeaGreen);

@@ -28,6 +28,7 @@ namespace SlimeHelper
         public IntPtr LastExternalWindowHandle { get; private set; } = IntPtr.Zero;
         public string LastExternalWindowTitle { get; private set; } = "";
         public string LastExternalProcessName { get; private set; } = "";
+        public int CurrentStreakMinutes => _streakSeconds / 60;
 
         public event Action<string, string>? OnReaction;
         public event Action<string, string, string>? OnActiveWindowSampled;

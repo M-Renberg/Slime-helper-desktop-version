@@ -368,12 +368,16 @@ namespace SlimeHelper
                     _ => null
                 };
                 if (trigger == "break_due") GrantProgressionXp("break_taken");
-                else if (trigger == "code_streak") GrantProgressionXp("session_15m", sessionMinutes: 15);
+                else if (trigger == "code_streak") GrantProgressionXp("session_15m", sessionMinutes: Math.Max(15, _activityWatcher.CurrentStreakMinutes));
                 if (trigger != null) PublishAutomationEvent(new SlimeEvent(trigger, "ActivityWatcher", msg));
             };
             _codeWatcher.OnReaction += (status, msg) =>
             {
                 HandleWatcherReaction(status, msg);
+                if (string.Equals(status, "STREAK", StringComparison.OrdinalIgnoreCase))
+                {
+                    GrantProgressionXp("test_file");
+                }
                 string? trigger = status.ToUpperInvariant() switch
                 {
                     "DIRTY" => "git_dirty",
@@ -658,10 +662,6 @@ namespace SlimeHelper
                 {
                     if (_servicesDisposed) return;
                     ApplyActiveProgressionVisuals();
-                    if (checkInResult != null && checkInResult.HasCelebration)
-                    {
-                        CelebrateProgressionResult(checkInResult);
-                    }
                 });
 
                 var (greetStatus, greetMsg) = SlimeResponses.PickStartupGreeting(DateTime.Now, awayDuration, userName);
@@ -727,6 +727,10 @@ namespace SlimeHelper
                     if (settings.AgentHookHubEnabled)
                     {
                         StartAgentHookHub();
+                    }
+                    if (checkInResult != null && checkInResult.HasCelebration)
+                    {
+                        CelebrateProgressionResult(checkInResult);
                     }
                     _ = CheckCalendarAsync();
                     RunStartupAlertsCheck();
@@ -962,6 +966,7 @@ namespace SlimeHelper
             HandleWatcherReaction(status, finalMsg);
             if (status.Equals("BREAK", StringComparison.OrdinalIgnoreCase))
             {
+                GrantProgressionXp("break_taken");
                 PublishAutomationEvent(new SlimeEvent("break_due", "ActivityWatcher", finalMsg));
             }
         }
@@ -1362,20 +1367,28 @@ namespace SlimeHelper
             return fallback;
         }
 
+        private readonly object _progressionLock = new();
+
         public void GrantProgressionXp(string eventType, int sessionMinutes = 0, bool celebrateBurst = false)
         {
             try
             {
-                var mem = _brainManager.LoadMemory();
-                mem.Progression ??= new SlimeProgression();
-                var res = SlimeProgressionService.RecordEvent(mem.Progression, eventType, DateTime.Now, DateTime.UtcNow, sessionMinutes);
-                _brainManager.SaveMemory(mem);
+                SlimeProgression snapshot;
+                ProgressionGrantResult res;
+                lock (_progressionLock)
+                {
+                    var mem = _brainManager.LoadMemory();
+                    mem.Progression ??= new SlimeProgression();
+                    res = SlimeProgressionService.RecordEvent(mem.Progression, eventType, DateTime.Now, DateTime.UtcNow, sessionMinutes);
+                    _brainManager.SaveMemory(mem);
+                    snapshot = mem.Progression;
+                }
 
                 Dispatcher.InvokeAsync(() =>
                 {
                     if (_servicesDisposed) return;
-                    RefreshHoverXpBar(mem.Progression);
-                    _chatWindow?.RefreshProgressionBadge(mem.Progression);
+                    RefreshHoverXpBar(snapshot);
+                    _chatWindow?.RefreshProgressionBadge(snapshot);
                     if (celebrateBurst) SpawnThemedBurst(4);
                     if (res.HasCelebration) CelebrateProgressionResult(res);
                 });
@@ -1521,6 +1534,7 @@ namespace SlimeHelper
 
         public void NotifyTodoAdded(string taskText)
         {
+            GrantProgressionXp("note_or_todo");
             PlaySounds("Idle.wav");
             TriggerImpact(1.2);
             ShowTempMessage($"Added task: {taskText}", "NOTES", 4);
@@ -1529,6 +1543,7 @@ namespace SlimeHelper
         public void CelebrateTodoCompleted(string taskText)
         {
             RecordMoodEvent("TODO_DONE");
+            GrantProgressionXp("note_or_todo", celebrateBurst: true);
             PlaySounds("Idle.wav");
             TriggerImpact(2.0);
             ShowTempMessage($"Task completed: {taskText}! Great work!", "HURRAY", 5);

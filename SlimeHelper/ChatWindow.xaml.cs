@@ -573,6 +573,7 @@ namespace SlimeHelper
 
                 var (whenPart, msgPart) = SlimeBrainManager.SplitReminderCommand(remainder);
                 var (ok, resMsg, _) = _brainManager.AddReminder(whenPart, msgPart, CurrentThread);
+                if (ok) _mainWindow.GrantProgressionXp("note_or_todo", celebrateBurst: true);
                 AddSystemMessage(ok ? $"⏰ {resMsg}" : $"❌ {resMsg}");
                 return;
             }
