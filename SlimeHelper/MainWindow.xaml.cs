@@ -639,25 +639,42 @@ namespace SlimeHelper
 
         /// <summary>
         /// Staggered startup pipeline:
-        /// T+0.5s: Dynamic day/time/absence welcome greeting + silent background Kitten TTS pre-warm
-        /// T+4.0s: Background GitHub repo discovery, GitHubWatcher, SlackWatcher, Calendar & startup alerts
-        /// T+7.5s: Background Hybrid RAG reindex & Activity Timeline retention pruning
+        /// 1. Start Kitten TTS pre-warm &amp; background GitHub repo discovery immediately in parallel.
+        /// 2. Wait for Kitten TTS to finish loading (when TTS is enabled) before showing &amp; speaking the welcome greeting,
+        ///    so the bubble and voice stay in sync and never collide with cold-start warmup.
+        /// 3. After greeting speech finishes, start watchers, daily check-in celebration, calendar &amp; startup alerts.
+        /// 4. Low-priority background maintenance (Hybrid RAG reindex &amp; Activity Timeline pruning).
         /// </summary>
         private async Task RunStaggeredStartupAsync(SlimeSettings settings, string initialGhPath)
         {
             try
             {
-                await Task.Delay(500);
                 if (_servicesDisposed) return;
 
-                // 1. Dynamic welcome greeting + daily progression check-in (Weekend Grace + Streak Freeze)
+                // 1. Start Kitten TTS pre-warm and background GitHub repo discovery immediately
+                Task<bool>? ttsPrewarmTask = settings.VoiceTtsEnabled
+                    ? Task.Run(async () =>
+                    {
+                        try { return await VoiceService.PrewarmTtsAsync(settings); }
+                        catch { return false; }
+                    })
+                    : null;
+
+                Task repoRefreshTask = Task.Run(() =>
+                {
+                    try { RefreshGitHubWatchedRepos(initialGhPath); } catch { }
+                });
+
+                // 2. Load memory, detect first run, sanitize user name, and record daily check-in
                 TimeSpan? awayDuration = null;
                 string? userName = null;
+                bool isFirstRun = false;
                 ProgressionGrantResult? checkInResult = null;
                 try
                 {
                     var mem = _brainManager.LoadMemory();
-                    userName = mem.UserName;
+                    isFirstRun = !mem.LastSeenAtUtc.HasValue;
+                    userName = SlimeMemory.SanitizeUserName(mem.UserName);
                     if (mem.LastSeenAtUtc.HasValue)
                     {
                         var diff = DateTime.UtcNow - mem.LastSeenAtUtc.Value;
@@ -675,59 +692,49 @@ namespace SlimeHelper
                     ApplyActiveProgressionVisuals();
                 });
 
-                var (greetStatus, greetMsg) = SlimeResponses.PickStartupGreeting(DateTime.Now, awayDuration, userName);
+                // 3. Wait for Kitten TTS to finish warming up BEFORE showing and speaking the welcome greeting
+                if (ttsPrewarmTask != null)
+                {
+                    await Task.WhenAny(ttsPrewarmTask, Task.Delay(30000));
+                }
+                else
+                {
+                    await Task.Delay(500);
+                }
+                if (_servicesDisposed) return;
+
+                var (greetStatus, greetMsg) = SlimeResponses.PickStartupGreeting(
+                    DateTime.Now,
+                    awayDuration,
+                    userName,
+                    isFirstRun: isFirstRun);
+
                 await Dispatcher.InvokeAsync(() =>
                 {
-                    // Show bubble without auto-speaking so we don't double-trigger TTS before pre-warm completes
-                    if (!_servicesDisposed) ShowTempMessage(greetMsg, greetStatus, 7, speakIfTtsEnabled: false);
+                    if (_servicesDisposed) return;
+                    // Show bubble without auto-speaking so we control the exact greeting speech lifecycle below
+                    ShowTempMessage(greetMsg, greetStatus, 7, speakIfTtsEnabled: false);
                 });
 
-                // 2. Silently pre-warm Kitten TTS in the background, then speak the exact same welcome greeting once
-                Task? greetingSpeechTask = null;
-                if (settings.VoiceTtsEnabled)
+                if (settings.VoiceTtsEnabled && !_servicesDisposed && !VoiceService.IsRecording && !VoiceService.IsSpeaking)
                 {
-                    greetingSpeechTask = Task.Run(async () =>
+                    VoiceService.SpeakAsync(greetMsg, settings);
+
+                    int waitSpokenMs = 0;
+                    while (!_servicesDisposed && VoiceService.IsSpeaking && waitSpokenMs < 15000)
                     {
-                        try
-                        {
-                            await VoiceService.PrewarmTtsAsync(settings);
-                            if (!_servicesDisposed && !VoiceService.IsRecording && !VoiceService.IsSpeaking)
-                            {
-                                await Dispatcher.InvokeAsync(() =>
-                                {
-                                    // Keep the bubble aligned with what is being spoken if it already auto-hid
-                                    if (!_servicesDisposed && SpeechBubble.Visibility != Visibility.Visible)
-                                    {
-                                        ShowTempMessage(greetMsg, greetStatus, 7, speakIfTtsEnabled: false);
-                                    }
-                                });
-                                VoiceService.SpeakAsync(greetMsg, settings);
-                            }
-                        }
-                        catch { }
-                    });
+                        await Task.Delay(250);
+                        waitSpokenMs += 250;
+                    }
                 }
-
-                // 3. Staggered watchers & external checks (after welcome bubble + greeting speech finish)
-                await Task.Delay(3500);
+                else
+                {
+                    await Task.Delay(3500);
+                }
                 if (_servicesDisposed) return;
 
-                await Task.Run(() =>
-                {
-                    try { RefreshGitHubWatchedRepos(initialGhPath); } catch { }
-                });
-                if (_servicesDisposed) return;
-
-                if (greetingSpeechTask != null)
-                {
-                    await Task.WhenAny(greetingSpeechTask, Task.Delay(6000));
-                }
-                int waitSpokenMs = 0;
-                while (!_servicesDisposed && VoiceService.IsSpeaking && waitSpokenMs < 8000)
-                {
-                    await Task.Delay(250);
-                    waitSpokenMs += 250;
-                }
+                // 4. Staggered watchers & external checks (after welcome bubble + greeting speech finish)
+                await Task.WhenAny(repoRefreshTask, Task.Delay(5000));
                 if (_servicesDisposed) return;
 
                 await Dispatcher.InvokeAsync(() =>
@@ -747,7 +754,7 @@ namespace SlimeHelper
                     RunStartupAlertsCheck();
                 });
 
-                // 4. Low-priority background maintenance (zero launch CPU spike)
+                // 5. Low-priority background maintenance (zero launch CPU spike)
                 await Task.Delay(3500);
                 if (_servicesDisposed) return;
 

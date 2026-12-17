@@ -114,5 +114,52 @@ namespace SlimeHelper.Tests
             Assert.Null(SlimeResponses.SanitizeQuipOutput("My brain is empty! Please set my API Key"));
             Assert.Null(SlimeResponses.SanitizeQuipOutput("   "));
         }
+
+        [Fact]
+        public void SanitizeUserName_StripsSentencePrefixesQuotesAndPlaceholders()
+        {
+            Assert.Equal("Mikael", SlimeMemory.SanitizeUserName("User is \"Mikael\""));
+            Assert.Equal("Mikael", SlimeMemory.SanitizeUserName("user is Mikael."));
+            Assert.Equal("Mikael", SlimeMemory.SanitizeUserName("The user's name is Mikael!"));
+            Assert.Equal("Mikael", SlimeMemory.SanitizeUserName("Användaren heter Mikael"));
+            Assert.Equal("Mikael", SlimeMemory.SanitizeUserName("  \"Mikael\"  "));
+            Assert.Equal("", SlimeMemory.SanitizeUserName("Master"));
+            Assert.Equal("", SlimeMemory.SanitizeUserName("User"));
+            Assert.Equal("", SlimeMemory.SanitizeUserName("   "));
+            Assert.Equal("", SlimeMemory.SanitizeUserName("This is a very long sentence that definitely is not just a user name"));
+        }
+
+        [Fact]
+        public void PickStartupGreeting_StripsDirtyPrefixAndSkipsMissingName()
+        {
+            var rng = new Random(5);
+            var now = new DateTime(2026, 12, 10, 14, 0, 0);
+
+            var (_, dirtyMsg) = SlimeResponses.PickStartupGreeting(now, TimeSpan.FromHours(3), "User is \"Mikael\"", rng);
+            Assert.Contains("Mikael", dirtyMsg);
+            Assert.DoesNotContain("User is", dirtyMsg, StringComparison.OrdinalIgnoreCase);
+
+            var (_, noNameMsg) = SlimeResponses.PickStartupGreeting(now, TimeSpan.FromHours(3), "Master", rng);
+            Assert.DoesNotContain("Master", noNameMsg, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(", !", noNameMsg);
+        }
+
+        [Fact]
+        public void PickStartupGreeting_AsksForNameOnFirstRunWhenUnknown()
+        {
+            var rng = new Random(3);
+            var now = new DateTime(2026, 12, 10, 14, 0, 0);
+
+            var (status, msg) = SlimeResponses.PickStartupGreeting(now, null, "Master", rng, isFirstRun: true);
+            Assert.Equal("CUTE", status);
+            Assert.Contains("?", msg);
+            Assert.True(
+                msg.Contains("name", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("call you", StringComparison.OrdinalIgnoreCase));
+
+            // If a real name is already known, greet normally instead of asking
+            var (_, knownMsg) = SlimeResponses.PickStartupGreeting(now, null, "Mikael", rng, isFirstRun: true);
+            Assert.Contains("Mikael", knownMsg);
+        }
     }
 }

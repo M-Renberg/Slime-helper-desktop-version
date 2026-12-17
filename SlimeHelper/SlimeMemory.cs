@@ -41,6 +41,46 @@ namespace SlimeHelper
 
     public class SlimeMemory
     {
+        private static readonly string[] UserNamePrefixes =
+        [
+            "the user's name is ",
+            "user's name is ",
+            "users name is ",
+            "user name is ",
+            "username is ",
+            "the user is called ",
+            "user is called ",
+            "the user is named ",
+            "user is named ",
+            "the user is ",
+            "user is ",
+            "user:",
+            "name is ",
+            "name:",
+            "my name is ",
+            "i am ",
+            "i'm ",
+            "called ",
+            "named ",
+            "användarens namn är ",
+            "användaren heter ",
+            "användaren är ",
+            "mitt namn är ",
+            "jag heter ",
+            "namn:"
+        ];
+
+        private static readonly HashSet<string> PlaceholderUserNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Master",
+            "User",
+            "Unknown",
+            "None",
+            "N/A",
+            "Null",
+            "Användare"
+        };
+
         public string UserName { get; set; } = "Master";
         public string CurrentProject { get; set; } = "Unknown";
         public int Mood { get; set; } = 80;
@@ -49,6 +89,50 @@ namespace SlimeHelper
         public SlimeProgression Progression { get; set; } = new();
         public List<string> Facts { get; set; } = new();
         public List<MemoryNode> Nodes { get; set; } = new();
+
+        /// <summary>
+        /// Extracts a clean display name from raw memory text (e.g., strips prefixes like "User is \"Mikael\""
+        /// and rejects default placeholders like "Master" or "User"). Returns empty string if no real name exists.
+        /// </summary>
+        public static string SanitizeUserName(string? rawName)
+        {
+            if (string.IsNullOrWhiteSpace(rawName)) return "";
+
+            string cleaned = rawName.Trim().Split('\n')[0].Trim();
+            cleaned = cleaned.Trim('"', '\'', '`', ' ');
+
+            bool strippedPrefix;
+            do
+            {
+                strippedPrefix = false;
+                foreach (string prefix in UserNamePrefixes)
+                {
+                    if (cleaned.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        cleaned = cleaned[prefix.Length..].Trim();
+                        cleaned = cleaned.Trim('"', '\'', '`', ' ');
+                        strippedPrefix = true;
+                        break;
+                    }
+                }
+            }
+            while (strippedPrefix && cleaned.Length > 0);
+
+            cleaned = cleaned.TrimEnd('.', '!', '?', ',', ';', ':').Trim('"', '\'', '`', ' ');
+
+            if (string.IsNullOrWhiteSpace(cleaned) || PlaceholderUserNames.Contains(cleaned))
+            {
+                return "";
+            }
+
+            // Reject long sentence-like strings that are not a real name
+            if (cleaned.Length > 40 || cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 4)
+            {
+                return "";
+            }
+
+            return cleaned;
+        }
 
         /// <summary>
         /// Phase 5: Adjusts Slime's Mood and Energy within [0..100].

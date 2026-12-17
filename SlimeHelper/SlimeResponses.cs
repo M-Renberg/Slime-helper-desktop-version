@@ -353,22 +353,31 @@ namespace SlimeHelper
         }
 
         /// <summary>
-        /// Generates a warm, dynamic startup greeting based on day of week, time of day,
-        /// and how long it has been since the user last ran SlimeHelper.
+        /// Generates a warm, dynamic startup greeting based on first-run status, day of week,
+        /// time of day, and how long it has been since the user last ran SlimeHelper.
         /// </summary>
         public static (string Status, string Message) PickStartupGreeting(
             DateTime now,
             TimeSpan? awayDuration,
             string? userName = null,
-            Random? rng = null)
+            Random? rng = null,
+            bool isFirstRun = false)
         {
             var r = rng ?? _rnd;
-            string name = !string.IsNullOrWhiteSpace(userName) &&
-                          !userName.Equals("Master", StringComparison.OrdinalIgnoreCase) &&
-                          !userName.Equals("User", StringComparison.OrdinalIgnoreCase)
-                ? userName.Trim()
-                : "";
+            string name = SlimeMemory.SanitizeUserName(userName);
             string nameSuffix = string.IsNullOrEmpty(name) ? "" : $", {name}";
+
+            // 0. First launch without a known name: introduce Slime and ask for the user's name
+            if (isFirstRun && string.IsNullOrEmpty(name))
+            {
+                string[] firstRun =
+                [
+                    "Hi there! I'm Slime, your desktop companion. What's your name?",
+                    "Hey! Looks like it's our first time meeting — what should I call you?",
+                    "Hello! I'm Slime! Before we dive in, what's your name?"
+                ];
+                return ("CUTE", firstRun[r.Next(firstRun.Length)]);
+            }
 
             // 1. Long absence (7+ days)
             if (awayDuration.HasValue && awayDuration.Value.TotalDays >= 7)
@@ -376,9 +385,9 @@ namespace SlimeHelper
                 int days = (int)Math.Floor(awayDuration.Value.TotalDays);
                 string[] longAway =
                 [
-                    $"Whoa, it's been {days} days{nameSuffix}! I missed you — ready to jump back in?",
-                    $"Look who's back after {days} days{nameSuffix}! I kept your desk warm for you.",
-                    $"Long time no see{nameSuffix}! {days} days without coding together — let's catch up!"
+                    $"Welcome back{nameSuffix}! Whoa, it's been {days} days — I missed you! Ready to jump back in?",
+                    $"Welcome back{nameSuffix}! Look who's back after {days} days — I kept your desk warm for you.",
+                    $"Welcome back{nameSuffix}! {days} days without coding together — let's catch up!"
                 ];
                 return ("HURRAY", longAway[r.Next(longAway.Length)]);
             }
@@ -389,8 +398,8 @@ namespace SlimeHelper
                 int days = (int)Math.Floor(awayDuration.Value.TotalDays);
                 string[] shortAway =
                 [
-                    $"Hey{nameSuffix}! It's been {days} days — welcome back! What are we building today?",
-                    $"Missed you these last couple of days{nameSuffix}! Ready whenever you are.",
+                    $"Welcome back{nameSuffix}! It's been {days} days — what are we building today?",
+                    $"Welcome back{nameSuffix}! Missed you these last couple of days — ready whenever you are.",
                     $"Welcome back{nameSuffix}! Fresh energy after {days} days away — let's make something cool."
                 ];
                 return ("CUTE", shortAway[r.Next(shortAway.Length)]);
@@ -401,7 +410,7 @@ namespace SlimeHelper
             {
                 string[] monday =
                 [
-                    $"Good morning{nameSuffix}! New week, fresh start — let's ease into Monday together.",
+                    $"Welcome back{nameSuffix}! New week, fresh start — let's ease into Monday together.",
                     $"Happy Monday{nameSuffix}! Grab some coffee and let's see what's on the board."
                 ];
                 return ("CUTE", monday[r.Next(monday.Length)]);
@@ -411,7 +420,7 @@ namespace SlimeHelper
             {
                 string[] friday =
                 [
-                    $"Happy Friday afternoon{nameSuffix}! Let's wrap up the week strong and skip risky deploys.",
+                    $"Welcome back{nameSuffix}! Happy Friday afternoon — let's wrap up the week strong and skip risky deploys.",
                     $"Friday vibes{nameSuffix}! Let's ship the last bits cleanly and enjoy the weekend."
                 ];
                 return ("STREAK", friday[r.Next(friday.Length)]);
@@ -421,7 +430,7 @@ namespace SlimeHelper
             {
                 string[] weekend =
                 [
-                    $"Hey{nameSuffix}! Weekend session? Let's keep it fun and chill today.",
+                    $"Welcome back{nameSuffix}! Weekend session? Let's keep it fun and chill today.",
                     $"Weekend coding{nameSuffix}! Cozy vibes only — what are we tinkering with?"
                 ];
                 return ("CUTE", weekend[r.Next(weekend.Length)]);
@@ -432,9 +441,9 @@ namespace SlimeHelper
             {
                 string[] morning =
                 [
-                    $"Good morning{nameSuffix}! Ready to tackle today together?",
-                    $"Morning{nameSuffix}! Coffee first, then code — I'm right here whenever you need me.",
-                    $"Good morning{nameSuffix}! Fresh day, clean slate — what's first on the list?"
+                    $"Welcome back{nameSuffix}! Good morning — ready to tackle today together?",
+                    $"Good morning{nameSuffix}! Coffee first, then code — I'm right here whenever you need me.",
+                    $"Welcome back{nameSuffix}! Fresh day, clean slate — what's first on the list?"
                 ];
                 return ("CUTE", morning[r.Next(morning.Length)]);
             }
@@ -443,9 +452,9 @@ namespace SlimeHelper
             {
                 string[] afternoon =
                 [
-                    $"Good afternoon{nameSuffix}! Ready to get some good stuff shipped?",
-                    $"Hey there{nameSuffix}! Good to see you — what's on the agenda this afternoon?",
-                    $"Afternoon{nameSuffix}! Systems online and ready to help."
+                    $"Welcome back{nameSuffix}! Ready to get some good stuff shipped?",
+                    $"Welcome back{nameSuffix}! Good to see you — what's on the agenda this afternoon?",
+                    $"Good afternoon{nameSuffix}! Systems online and ready to help."
                 ];
                 return ("CUTE", afternoon[r.Next(afternoon.Length)]);
             }
@@ -454,15 +463,15 @@ namespace SlimeHelper
             {
                 string[] evening =
                 [
-                    $"Good evening{nameSuffix}! Late-day coding session? I've got your back.",
-                    $"Evening{nameSuffix}! Let's get a few clean wins in before calling it a night."
+                    $"Welcome back{nameSuffix}! Late-day coding session? I've got your back.",
+                    $"Good evening{nameSuffix}! Let's get a few clean wins in before calling it a night."
                 ];
                 return ("CUTE", evening[r.Next(evening.Length)]);
             }
 
             string[] lateNight =
             [
-                $"Whoa, midnight owl mode{nameSuffix}! Let's keep it cozy — I'm awake with you.",
+                $"Welcome back{nameSuffix}! Midnight owl mode — let's keep it cozy, I'm awake with you.",
                 $"Late-night session{nameSuffix}? Quiet hours are great for focus — just don't forget to rest!"
             ];
             return ("TIRED", lateNight[r.Next(lateNight.Length)]);

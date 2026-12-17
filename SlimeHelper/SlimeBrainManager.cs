@@ -965,30 +965,43 @@ namespace SlimeHelper
 
         public SlimeMemory LoadMemory()
         {
+            SlimeMemory? loaded = null;
             try
             {
                 if (File.Exists(_memoryBankPath))
                 {
                     string json = File.ReadAllText(_memoryBankPath);
-                    return JsonSerializer.Deserialize<SlimeMemory>(json, ReadOptions) ?? new SlimeMemory();
+                    loaded = JsonSerializer.Deserialize<SlimeMemory>(json, ReadOptions);
                 }
-
-                if (File.Exists(_profilePath))
+                else if (File.Exists(_profilePath))
                 {
                     string json = File.ReadAllText(_profilePath);
-                    return JsonSerializer.Deserialize<SlimeMemory>(json, ReadOptions) ?? new SlimeMemory();
+                    loaded = JsonSerializer.Deserialize<SlimeMemory>(json, ReadOptions);
                 }
-
-                // Check temp memory if migration needed
-                string tempMem = Path.Combine(Path.GetTempPath(), "slime_memory.json");
-                if (File.Exists(tempMem))
+                else
                 {
-                    string json = File.ReadAllText(tempMem);
-                    return JsonSerializer.Deserialize<SlimeMemory>(json, ReadOptions) ?? new SlimeMemory();
+                    // Check temp memory if migration needed
+                    string tempMem = Path.Combine(Path.GetTempPath(), "slime_memory.json");
+                    if (File.Exists(tempMem))
+                    {
+                        string json = File.ReadAllText(tempMem);
+                        loaded = JsonSerializer.Deserialize<SlimeMemory>(json, ReadOptions);
+                    }
                 }
             }
             catch { }
-            return new SlimeMemory();
+
+            var memory = loaded ?? new SlimeMemory();
+            string sanitized = SlimeMemory.SanitizeUserName(memory.UserName);
+            if (!string.IsNullOrEmpty(sanitized))
+            {
+                memory.UserName = sanitized;
+            }
+            else if (!string.Equals(memory.UserName, "Master", StringComparison.Ordinal))
+            {
+                memory.UserName = "Master";
+            }
+            return memory;
         }
 
         public void SaveMemory(SlimeMemory memory)
@@ -1036,8 +1049,8 @@ namespace SlimeHelper
                 // Keep profile UserName in sync when saving a user_name / name fact
                 if (key.Trim().ToLowerInvariant() is "user_name" or "username" or "name" or "owner_name")
                 {
-                    string candidate = content.Trim().Split('\n')[0].Trim();
-                    if (!string.IsNullOrWhiteSpace(candidate) && candidate.Length <= 60)
+                    string candidate = SlimeMemory.SanitizeUserName(content);
+                    if (!string.IsNullOrWhiteSpace(candidate))
                     {
                         memory.UserName = candidate;
                     }

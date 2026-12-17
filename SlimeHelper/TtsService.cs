@@ -140,7 +140,12 @@ namespace SlimeHelper
             {
                 string targetModel = string.IsNullOrWhiteSpace(modelId) ? "KittenML/kitten-tts-2-nano" : modelId.Trim();
                 string targetPy = string.IsNullOrWhiteSpace(pythonExe) ? "python" : pythonExe.Trim();
-                return await EnsureWorkerReadyLockedAsync(targetPy, scriptPath, targetModel, ct);
+                bool ready = await EnsureWorkerReadyLockedAsync(targetPy, scriptPath, targetModel, ct);
+                if (!ready && !ct.IsCancellationRequested)
+                {
+                    _unavailableUntil = DateTime.UtcNow.AddMinutes(5);
+                }
+                return ready;
             }
             catch
             {
