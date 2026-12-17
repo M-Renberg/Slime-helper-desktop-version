@@ -19,14 +19,19 @@ namespace SlimeHelper
         private const int WM_XBUTTONDOWN = 0x020B;
         private const int WM_XBUTTONUP = 0x020C;
 
+        private const int MinReleaseToPressMs = 80;
+
         private IntPtr _hookId = IntPtr.Zero;
         private LowLevelMouseProc? _proc;
         private volatile int _targetXButton = XButtonNone;
-        private DateTime _lastTriggerUtc = DateTime.MinValue;
+        private volatile bool _isHeld;
+        private DateTime _lastReleaseUtc = DateTime.MinValue;
 
         public event Action? OnPushToTalkPressed;
+        public event Action? OnPushToTalkReleased;
 
         public bool IsActive => _hookId != IntPtr.Zero && _targetXButton != XButtonNone;
+        public bool IsHeld => _isHeld;
 
         public static ushort ParseMouseButton(string? setting)
         {
@@ -56,7 +61,14 @@ namespace SlimeHelper
         public void Configure(string? mouseButtonSetting)
         {
             ushort target = ParseMouseButton(mouseButtonSetting);
+            bool targetChanged = _targetXButton != target;
             _targetXButton = target;
+
+            if (targetChanged && _isHeld)
+            {
+                _isHeld = false;
+                OnPushToTalkReleased?.Invoke();
+            }
 
             if (target == XButtonNone)
             {
@@ -85,7 +97,29 @@ namespace SlimeHelper
                 try { UnhookWindowsHookEx(_hookId); } catch { }
                 _hookId = IntPtr.Zero;
             }
+            _isHeld = false;
             _proc = null;
+        }
+
+        public void ProcessButtonTransition(bool isDown, DateTime utcNow, out bool pressed, out bool released)
+        {
+            pressed = false;
+            released = false;
+
+            if (isDown)
+            {
+                if (!_isHeld && (utcNow - _lastReleaseUtc).TotalMilliseconds >= MinReleaseToPressMs)
+                {
+                    _isHeld = true;
+                    pressed = true;
+                }
+            }
+            else if (_isHeld)
+            {
+                _isHeld = false;
+                _lastReleaseUtc = utcNow;
+                released = true;
+            }
         }
 
         private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -101,14 +135,14 @@ namespace SlimeHelper
                         var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
                         if (MatchesXButton(info.mouseData, target))
                         {
-                            if (msg == WM_XBUTTONDOWN)
+                            ProcessButtonTransition(msg == WM_XBUTTONDOWN, DateTime.UtcNow, out bool pressed, out bool released);
+                            if (pressed)
                             {
-                                var now = DateTime.UtcNow;
-                                if ((now - _lastTriggerUtc).TotalMilliseconds >= 350)
-                                {
-                                    _lastTriggerUtc = now;
-                                    OnPushToTalkPressed?.Invoke();
-                                }
+                                OnPushToTalkPressed?.Invoke();
+                            }
+                            else if (released)
+                            {
+                                OnPushToTalkReleased?.Invoke();
                             }
 
                             // Swallow both DOWN and UP so browsers/IDEs do not navigate forward/back

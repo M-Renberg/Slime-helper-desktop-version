@@ -72,9 +72,39 @@ namespace SlimeHelper
 
             Loaded += (s, e) =>
             {
+                SyncRuntimeState();
                 InputTextBox.Focus();
                 ScrollToBottom();
             };
+        }
+
+        public void SyncRuntimeState()
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                bool active = _mainWindow.IsAiBusy || _mainWindow.IsTranscribingVoice;
+                IsBusy = active;
+                if (active)
+                {
+                    StatusTextBlock.Text = _mainWindow.IsTranscribingVoice
+                        ? "🎙️ Transcribing voice..."
+                        : _mainWindow.CurrentAiStatusText;
+                    StatusBanner.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    StatusBanner.Visibility = Visibility.Collapsed;
+                }
+
+                if (_mainWindow.VoiceService.IsRecording)
+                {
+                    SetPushToTalkRecordingUi();
+                }
+                else
+                {
+                    ResetPushToTalkButtonUi();
+                }
+            });
         }
 
         private void OnFocusTimerCompleted(string msg) =>
@@ -204,6 +234,16 @@ namespace SlimeHelper
                 if (input.StartsWith("/") && _pendingAttachment == null)
                 {
                     await HandleCommandAsync(input);
+                    return;
+                }
+
+                if (_mainWindow.IsAiBusy || _mainWindow.IsTranscribingVoice)
+                {
+                    InputTextBox.Text = input;
+                    InputTextBox.CaretIndex = input.Length;
+                    PlaceholderText.Visibility = string.IsNullOrEmpty(input) ? Visibility.Visible : Visibility.Collapsed;
+                    SyncRuntimeState();
+                    AddSystemMessage("⏳ Slime is already busy with another request. Wait a moment or click Cancel.");
                     return;
                 }
 
@@ -963,6 +1003,16 @@ namespace SlimeHelper
                     return;
                 }
 
+                if (_mainWindow.IsAiBusy || _mainWindow.IsTranscribingVoice)
+                {
+                    InputTextBox.Text = cmd;
+                    InputTextBox.CaretIndex = cmd.Length;
+                    PlaceholderText.Visibility = string.IsNullOrEmpty(cmd) ? Visibility.Visible : Visibility.Collapsed;
+                    SyncRuntimeState();
+                    AddSystemMessage("⏳ Slime is already busy with another request. Wait a moment or click Cancel.");
+                    return;
+                }
+
                 Messages.Add(new ChatUiMessage
                 {
                     Sender = "You",
@@ -1267,6 +1317,12 @@ namespace SlimeHelper
                     if (string.IsNullOrWhiteSpace(promptText))
                     {
                         AddSystemMessage($"⚠️ MCP prompt '{promptName}' on '{srvName}' returned empty text.");
+                        return;
+                    }
+                    if (_mainWindow.IsAiBusy || _mainWindow.IsTranscribingVoice)
+                    {
+                        SyncRuntimeState();
+                        AddSystemMessage("⏳ Slime is already busy with another request. Wait a moment or click Cancel.");
                         return;
                     }
                     AddSystemMessage($"💬 Running MCP prompt `{srvName}/{promptName}`...");
@@ -2147,6 +2203,12 @@ namespace SlimeHelper
 
         public void AddSystemMessage(string text)
         {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.InvokeAsync(() => AddSystemMessage(text));
+                return;
+            }
+
             Messages.Add(new ChatUiMessage
             {
                 Sender = "System",
@@ -2166,9 +2228,19 @@ namespace SlimeHelper
                     Messages.Remove(_streamingMessage);
                     _streamingMessage = null;
                 }
-                StatusTextBlock.Text = status;
-                StatusBanner.Visibility = Visibility.Visible;
-                ScrollToBottom();
+
+                bool active = _mainWindow.IsAiBusy || _mainWindow.IsTranscribingVoice;
+                IsBusy = active;
+                if (string.IsNullOrWhiteSpace(status))
+                {
+                    StatusBanner.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    StatusTextBlock.Text = status;
+                    StatusBanner.Visibility = Visibility.Visible;
+                    ScrollToBottom();
+                }
             });
         }
 
@@ -2306,11 +2378,13 @@ namespace SlimeHelper
 
             Dispatcher.Invoke(() =>
             {
-                if (thread.Equals(CurrentThread, StringComparison.OrdinalIgnoreCase))
+                bool sameThread = thread.Equals(CurrentThread, StringComparison.OrdinalIgnoreCase);
+                bool isVoice = string.Equals(source, "Voice", StringComparison.OrdinalIgnoreCase);
+                if (sameThread || isVoice)
                 {
                     Messages.Add(new ChatUiMessage
                     {
-                        Sender = "You",
+                        Sender = sameThread ? "You" : $"You ({thread})",
                         Text = prompt,
                         IsUser = true,
                         Timestamp = DateTime.Now.ToString("HH:mm")
@@ -2496,46 +2570,14 @@ namespace SlimeHelper
             });
         }
 
+        private void CancelRequestButton_Click(object sender, RoutedEventArgs e)
+        {
+            _mainWindow.CancelActiveAiRequest();
+        }
+
         private void PushToTalkButton_Click(object sender, RoutedEventArgs e)
         {
-            var voice = _mainWindow.VoiceService;
-            var settings = _mainWindow.LoadFullSettings();
-            if (!voice.IsRecording)
-            {
-                var stt = SttProviderFactory.Resolve(settings);
-                bool canFallbackGeminiAudio = string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase);
-                if (stt == null && !canFallbackGeminiAudio)
-                {
-                    AddSystemMessage("⚠️ No Speech-to-Text provider configured. Add a Gemini key, free Groq API key, or local whisper-cli path in `/settings` → Voice & Safety.");
-                    return;
-                }
-
-                var (ok, err) = voice.StartRecording(enableVadAutoStop: settings.VoiceVadAutoStopEnabled);
-                if (!ok)
-                {
-                    AddSystemMessage($"⚠️ Could not start microphone recording: {err}");
-                    return;
-                }
-
-                PushToTalkButton.Content = "⏹️";
-                PushToTalkButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#C62828"));
-                string hint = settings.VoiceVadAutoStopEnabled ? "Pause speaking or click ⏹️ when done." : "Click ⏹️ when done.";
-                AddSystemMessage($"🎙️ Recording voice message... {hint}");
-            }
-            else
-            {
-                var (wavBytes, err) = voice.StopRecordingAndGetWavBytes(trimSilence: true);
-                PushToTalkButton.Content = "🎙️";
-                PushToTalkButton.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#262A3E"));
-
-                if (wavBytes == null || wavBytes.Length == 0)
-                {
-                    AddSystemMessage($"⚠️ Voice recording cancelled: {err}");
-                    return;
-                }
-
-                _ = _mainWindow.ProcessRecordedVoiceAsync(wavBytes, CurrentThread);
-            }
+            _mainWindow.TogglePushToTalk(CurrentThread, fromChatButton: true);
         }
 
         private void SnapActiveWindowToAttachment()

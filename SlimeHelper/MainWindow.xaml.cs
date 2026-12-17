@@ -42,6 +42,15 @@ namespace SlimeHelper
 
         private bool _isAfkSleeping = false;
         private bool _isAiBusy = false;
+        private bool _isTranscribingVoice = false;
+        private bool _isMouseHoldRecording = false;
+        private DateTime _mouseHoldStartedUtc = DateTime.MinValue;
+        private CancellationTokenSource? _activeRequestCts;
+        private CancellationTokenSource? _voiceSttCts;
+
+        public bool IsAiBusy => _isAiBusy;
+        public bool IsTranscribingVoice => _isTranscribingVoice;
+        public string CurrentAiStatusText => SpeechText?.Text ?? "Hmm... let me think...";
 
         // Animation State Machine variabler
         private CancellationTokenSource? _animationCts;
@@ -617,8 +626,10 @@ namespace SlimeHelper
             ShowSlimeReaction("IDLE", "");
             RunStatusCheck();
             RefreshPhase5MenuChecks(settings);
+            VoiceService.Volume = currentVolume;
             VoiceService.RecordingAutoStoppedBySilence += OnVoiceAutoStoppedBySilence;
             _mousePttWatcher.OnPushToTalkPressed += OnMousePushToTalkPressed;
+            _mousePttWatcher.OnPushToTalkReleased += OnMousePushToTalkReleased;
             _mousePttWatcher.Configure(settings.VoicePttMouseButton);
             SourceInitialized += OnMainWindowSourceInitialized;
             Loaded += (_, _) => _ = RunStaggeredStartupAsync(settings, initialGhPath);
@@ -765,6 +776,9 @@ namespace SlimeHelper
 
             VoiceService.RecordingAutoStoppedBySilence -= OnVoiceAutoStoppedBySilence;
             _mousePttWatcher.OnPushToTalkPressed -= OnMousePushToTalkPressed;
+            _mousePttWatcher.OnPushToTalkReleased -= OnMousePushToTalkReleased;
+            try { _voiceSttCts?.Cancel(); } catch { }
+            try { _activeRequestCts?.Cancel(); } catch { }
             try { _mousePttWatcher.Dispose(); } catch { }
             UnregisterPttHotkey();
             UnregisterQuickBarHotkey();
@@ -812,6 +826,8 @@ namespace SlimeHelper
             _interactionTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
             _interactionTimer.Tick += (s, e) =>
             {
+                // Keep the status bubble visible while recording or transcribing voice.
+                if (VoiceService.IsRecording || _isTranscribingVoice) return;
                 isInteracting = false;
                 SpeechBubble.Visibility = Visibility.Collapsed;
                 ShowSlimeReaction("IDLE", "");
@@ -1252,6 +1268,7 @@ namespace SlimeHelper
         private void VolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             currentVolume = e.NewValue;
+            VoiceService.Volume = currentVolume;
         }
 
         private void CloseApp(object sender, RoutedEventArgs e)
@@ -2334,6 +2351,7 @@ namespace SlimeHelper
                 _chatWindow.DisplayWorkflowFailure(failedRun, failedLog);
             }
 
+            _chatWindow.SyncRuntimeState();
             _chatWindow.Show();
             if (_chatWindow.WindowState == WindowState.Minimized)
             {
@@ -3341,9 +3359,48 @@ namespace SlimeHelper
             _mousePttWatcher.Configure(mouseButtonSetting);
         }
 
+        private const int MinMouseHoldDurationMs = 250;
+
         private void OnMousePushToTalkPressed()
         {
-            Dispatcher.InvokeAsync(ToggleGlobalPushToTalk);
+            Dispatcher.InvokeAsync(StartMouseHoldPushToTalk);
+        }
+
+        private void OnMousePushToTalkReleased()
+        {
+            Dispatcher.InvokeAsync(StopMouseHoldPushToTalk);
+        }
+
+        private void StartMouseHoldPushToTalk()
+        {
+            if (VoiceService.IsRecording) return;
+
+            var settings = LoadFullSettings();
+            if (!TryStartPushToTalkRecording(settings, enableVadAutoStop: false, fromChatButton: false, isMouseHold: true))
+            {
+                return;
+            }
+
+            _isMouseHoldRecording = true;
+            _mouseHoldStartedUtc = DateTime.UtcNow;
+        }
+
+        private void StopMouseHoldPushToTalk()
+        {
+            bool wasMouseHold = _isMouseHoldRecording;
+            _isMouseHoldRecording = false;
+            if (!wasMouseHold || !VoiceService.IsRecording) return;
+
+            // Ignore brief accidental side-button clicks without triggering STT or chat noise.
+            if ((DateTime.UtcNow - _mouseHoldStartedUtc).TotalMilliseconds < MinMouseHoldDurationMs)
+            {
+                VoiceService.StopRecordingAndGetWavBytes(trimSilence: false);
+                _chatWindow?.ResetPushToTalkButtonUi();
+                ShowTempMessage("Hold the side button while speaking.", "IDLE", 2, speakIfTtsEnabled: false);
+                return;
+            }
+
+            StopPushToTalkAndProcess(requestedThread: null, fromChatButton: false);
         }
 
         private IntPtr WndProcHotkeyHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -3371,54 +3428,134 @@ namespace SlimeHelper
             {
                 if (VoiceService.IsRecording)
                 {
-                    ToggleGlobalPushToTalk();
+                    _isMouseHoldRecording = false;
+                    StopPushToTalkAndProcess(requestedThread: null, fromChatButton: false);
                 }
             });
         }
 
-        private void ToggleGlobalPushToTalk()
+        private void ToggleGlobalPushToTalk() => TogglePushToTalk();
+
+        public void TogglePushToTalk(string? requestedThread = null, bool fromChatButton = false)
         {
             var settings = LoadFullSettings();
             if (!VoiceService.IsRecording)
             {
-                var stt = SttProviderFactory.Resolve(settings);
-                bool canFallbackGeminiAudio = string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase);
-                if (stt == null && !canFallbackGeminiAudio)
-                {
-                    ShowTempMessage("Configure Gemini, Groq, or Whisper CLI in /settings for voice input!", "UNSURE", 4);
-                    _chatWindow?.AddSystemMessage("⚠️ No Speech-to-Text provider configured. Add a Gemini key, free Groq API key, or local whisper-cli path in `/settings` → Voice & Safety.");
-                    return;
-                }
-
-                var (ok, err) = VoiceService.StartRecording(enableVadAutoStop: settings.VoiceVadAutoStopEnabled);
-                if (!ok)
-                {
-                    ShowTempMessage($"Mic error: {err}", "ERROR", 4);
-                    return;
-                }
-
-                PlaySounds("Poke.wav");
-                _chatWindow?.SetPushToTalkRecordingUi();
-                string mouseLabel = GlobalMousePttWatcher.FormatButtonLabel(settings.VoicePttMouseButton);
-                string hk = !string.IsNullOrWhiteSpace(mouseLabel)
-                    ? mouseLabel
-                    : (string.IsNullOrWhiteSpace(ActivePttHotkeyLabel) ? GlobalHotkeyHelper.DefaultPttHotkey : ActivePttHotkeyLabel);
-                string stopHint = settings.VoiceVadAutoStopEnabled ? $"pause speaking or press {hk}" : $"press {hk} again";
-                ShowTempMessage($"🎙️ Listening... {stopHint} to send!", "THINKING", 15, speakIfTtsEnabled: false);
-                _chatWindow?.AddSystemMessage($"🎙️ Listening... {stopHint} to send.");
+                TryStartPushToTalkRecording(settings, enableVadAutoStop: settings.VoiceVadAutoStopEnabled, fromChatButton: fromChatButton, isMouseHold: false);
             }
             else
             {
-                var (wavBytes, err) = VoiceService.StopRecordingAndGetWavBytes(trimSilence: true);
-                _chatWindow?.ResetPushToTalkButtonUi();
-                if (wavBytes == null || wavBytes.Length == 0)
-                {
-                    ShowTempMessage($"Voice cancelled: {err}", "UNSURE", 3);
-                    return;
-                }
+                _isMouseHoldRecording = false;
+                StopPushToTalkAndProcess(requestedThread, fromChatButton);
+            }
+        }
 
-                string activeThread = _chatWindow?.CurrentThread ?? "General";
-                _ = ProcessRecordedVoiceAsync(wavBytes, activeThread);
+        private bool TryStartPushToTalkRecording(SlimeSettings settings, bool enableVadAutoStop, bool fromChatButton, bool isMouseHold)
+        {
+            if (_isTranscribingVoice)
+            {
+                const string msg = "⏳ Still transcribing your previous voice message...";
+                ShowTempMessage(msg, "THINKING", 3, speakIfTtsEnabled: false);
+                _chatWindow?.AddSystemMessage(msg);
+                return false;
+            }
+
+            if (_isAiBusy)
+            {
+                const string msg = "⏳ Slime is busy with another request. Wait or cancel it before recording.";
+                ShowTempMessage(msg, "UNSURE", 4, speakIfTtsEnabled: false);
+                _chatWindow?.AddSystemMessage(msg);
+                return false;
+            }
+
+            var stt = SttProviderFactory.Resolve(settings);
+            bool canFallbackGeminiAudio = string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase);
+            if (stt == null && !canFallbackGeminiAudio)
+            {
+                ShowTempMessage("Configure Gemini, Groq, or Whisper CLI in /settings for voice input!", "UNSURE", 4);
+                _chatWindow?.AddSystemMessage("⚠️ No Speech-to-Text provider configured. Add a Gemini key, free Groq API key, or local whisper-cli path in `/settings` → Voice & Safety.");
+                return false;
+            }
+
+            var (ok, err) = VoiceService.StartRecording(enableVadAutoStop: enableVadAutoStop);
+            if (!ok)
+            {
+                ShowTempMessage($"Mic error: {err}", "ERROR", 4, speakIfTtsEnabled: false);
+                _chatWindow?.AddSystemMessage($"⚠️ Could not start microphone recording: {err}");
+                return false;
+            }
+
+            PlaySounds("Poke.wav");
+            _chatWindow?.SetPushToTalkRecordingUi();
+            string stopHint;
+            if (isMouseHold)
+            {
+                string mouseLabel = GlobalMousePttWatcher.FormatButtonLabel(settings.VoicePttMouseButton);
+                stopHint = string.IsNullOrWhiteSpace(mouseLabel) ? "release to send" : $"release {mouseLabel} to send";
+            }
+            else if (fromChatButton)
+            {
+                stopHint = enableVadAutoStop ? "pause speaking or click ⏹️ to send" : "click ⏹️ again to send";
+            }
+            else
+            {
+                string hk = string.IsNullOrWhiteSpace(ActivePttHotkeyLabel) ? GlobalHotkeyHelper.DefaultPttHotkey : ActivePttHotkeyLabel;
+                stopHint = enableVadAutoStop ? $"pause speaking or press {hk} to send" : $"press {hk} again to send";
+            }
+            ShowTempMessage($"🎙️ Listening... {stopHint}!", "THINKING", 15, speakIfTtsEnabled: false);
+            if (!isMouseHold)
+            {
+                _chatWindow?.AddSystemMessage($"🎙️ Listening... {stopHint}.");
+            }
+            return true;
+        }
+
+        private void StopPushToTalkAndProcess(string? requestedThread, bool fromChatButton)
+        {
+            var (wavBytes, err) = VoiceService.StopRecordingAndGetWavBytes(trimSilence: true);
+            _chatWindow?.ResetPushToTalkButtonUi();
+            if (wavBytes == null || wavBytes.Length == 0)
+            {
+                ShowTempMessage($"Voice cancelled: {err}", "UNSURE", 3, speakIfTtsEnabled: false);
+                if (fromChatButton || VoiceService.LastAutoStopReason == VadAutoStopReason.NoSpeechTimeout)
+                {
+                    _chatWindow?.AddSystemMessage($"⚠️ Voice recording cancelled: {err}");
+                }
+                return;
+            }
+
+            string activeThread = !string.IsNullOrWhiteSpace(requestedThread)
+                ? requestedThread
+                : (_chatWindow?.CurrentThread ?? "General");
+            _ = ProcessRecordedVoiceAsync(wavBytes, activeThread);
+        }
+
+        public void CancelActiveAiRequest()
+        {
+            bool hadWork = false;
+            try
+            {
+                if (_voiceSttCts != null && !_voiceSttCts.IsCancellationRequested)
+                {
+                    _voiceSttCts.Cancel();
+                    hadWork = true;
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (_activeRequestCts != null && !_activeRequestCts.IsCancellationRequested)
+                {
+                    _activeRequestCts.Cancel();
+                    hadWork = true;
+                }
+            }
+            catch { }
+
+            if (hadWork)
+            {
+                VoiceService.StopSpeaking();
             }
         }
 
@@ -3428,41 +3565,116 @@ namespace SlimeHelper
         /// </summary>
         public async Task ProcessRecordedVoiceAsync(byte[] wavBytes, string activeThread)
         {
-            var settings = LoadFullSettings();
-            var stt = SttProviderFactory.Resolve(settings);
-
-            if (stt != null)
+            if (_isTranscribingVoice)
             {
-                ShowTempMessage($"🎙️ Transcribing ({stt.Name})...", "THINKING", 8, speakIfTtsEnabled: false);
-                _chatWindow?.AddSystemMessage($"🎙️ Transcribing voice via **{stt.Name}**...");
-
-                var (ok, transcript, err) = await stt.TranscribeAsync(wavBytes);
-                if (ok && !string.IsNullOrWhiteSpace(transcript))
-                {
-                    _chatWindow?.AddSystemMessage($"🗣️ *\"{transcript}\"*");
-                    ProcessAiRequest(transcript, requestedThread: activeThread, source: "Voice");
-                    return;
-                }
-
-                if (!string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase))
-                {
-                    ShowTempMessage($"STT failed: {err}", "ERROR", 4);
-                    _chatWindow?.AddSystemMessage($"⚠️ Speech-to-Text failed ({stt.Name}): {err}");
-                    return;
-                }
+                _chatWindow?.AddSystemMessage("⏳ Another voice transcription is already in progress.");
+                return;
             }
 
-            // Fallback: send raw WAV directly when Gemini is the active chat provider
-            var audioAttachment = new AiImageAttachment(
-                "audio/wav",
-                Convert.ToBase64String(wavBytes),
-                $"Voice Message ({wavBytes.Length / 1024} KB)");
+            if (_isAiBusy)
+            {
+                const string busyMsg = "Slime is already busy with another request — voice recording was not sent.";
+                ShowTempMessage(busyMsg, "UNSURE", 4, speakIfTtsEnabled: false);
+                _chatWindow?.AddSystemMessage($"⏳ {busyMsg}");
+                return;
+            }
 
-            _chatWindow?.AddSystemMessage("🎙️ Sending voice message to Slime...");
-            ProcessAiRequest(
-                "Listen to my attached voice message and respond to it naturally.",
-                requestedThread: activeThread,
-                images: [audioAttachment]);
+            _isTranscribingVoice = true;
+            var sttCts = new CancellationTokenSource();
+            _voiceSttCts = sttCts;
+
+            try
+            {
+                var settings = LoadFullSettings();
+                var stt = SttProviderFactory.Resolve(settings);
+
+                if (stt != null)
+                {
+                    string statusMsg = $"🎙️ Transcribing ({stt.Name})...";
+                    ShowTempMessage(statusMsg, "THINKING", 20, speakIfTtsEnabled: false);
+                    AiStatusChanged?.Invoke(statusMsg);
+                    _chatWindow?.AddSystemMessage($"🎙️ Transcribing voice via **{stt.Name}**...");
+
+                    var (ok, transcript, err) = await stt.TranscribeAsync(wavBytes, sttCts.Token);
+                    sttCts.Token.ThrowIfCancellationRequested();
+
+                    if (ok && !string.IsNullOrWhiteSpace(transcript))
+                    {
+                        _chatWindow?.AddSystemMessage($"🗣️ *\"{transcript}\"*");
+                        if (_isAiBusy)
+                        {
+                            const string busyMsg = "Slime became busy with another request — voice transcript was not sent.";
+                            ShowTempMessage(busyMsg, "UNSURE", 4, speakIfTtsEnabled: false);
+                            _chatWindow?.AddSystemMessage($"⏳ {busyMsg}");
+                            return;
+                        }
+                        ProcessAiRequest(transcript, requestedThread: activeThread, source: "Voice");
+                        return;
+                    }
+
+                    bool isEmptyTranscript = !string.IsNullOrWhiteSpace(err) &&
+                        err.Contains("empty", StringComparison.OrdinalIgnoreCase);
+                    if (isEmptyTranscript)
+                    {
+                        ShowTempMessage("No clear speech detected.", "UNSURE", 3, speakIfTtsEnabled: false);
+                        _chatWindow?.AddSystemMessage("⚠️ No clear speech detected in the recording.");
+                        return;
+                    }
+
+                    bool canFallbackRawGemini = string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase) &&
+                        stt is not GeminiSttProvider;
+                    if (!canFallbackRawGemini)
+                    {
+                        ShowTempMessage($"STT failed: {err}", "ERROR", 4, speakIfTtsEnabled: false);
+                        _chatWindow?.AddSystemMessage($"⚠️ Speech-to-Text failed ({stt.Name}): {err}");
+                        return;
+                    }
+                }
+
+                if (_isAiBusy)
+                {
+                    const string busyMsg = "Slime became busy with another request — voice recording was not sent.";
+                    ShowTempMessage(busyMsg, "UNSURE", 4, speakIfTtsEnabled: false);
+                    _chatWindow?.AddSystemMessage($"⏳ {busyMsg}");
+                    return;
+                }
+
+                // Fallback: send raw WAV directly when Gemini is the active chat provider
+                var audioAttachment = new AiImageAttachment(
+                    "audio/wav",
+                    Convert.ToBase64String(wavBytes),
+                    $"Voice Message ({wavBytes.Length / 1024} KB)");
+
+                _chatWindow?.AddSystemMessage("🎙️ Sending voice message to Slime...");
+                ProcessAiRequest(
+                    "Listen to my attached voice message and respond to it naturally.",
+                    requestedThread: activeThread,
+                    source: "Voice",
+                    images: [audioAttachment]);
+            }
+            catch (OperationCanceledException) when (sttCts.IsCancellationRequested)
+            {
+                ShowTempMessage("Voice transcription cancelled.", "IDLE", 3, speakIfTtsEnabled: false);
+                _chatWindow?.AddSystemMessage("🛑 Voice transcription cancelled.");
+            }
+            catch (Exception ex)
+            {
+                ShowTempMessage($"STT failed: {ex.Message}", "ERROR", 4, speakIfTtsEnabled: false);
+                _chatWindow?.AddSystemMessage($"⚠️ Speech-to-Text failed: {ex.Message}");
+            }
+            finally
+            {
+                _isTranscribingVoice = false;
+                if (ReferenceEquals(_voiceSttCts, sttCts))
+                {
+                    _voiceSttCts = null;
+                }
+                sttCts.Dispose();
+                if (!_isAiBusy)
+                {
+                    AiStatusChanged?.Invoke("");
+                }
+            }
         }
 
         public void StartDiscordBridgeIfConfigured()
@@ -3525,7 +3737,8 @@ namespace SlimeHelper
                 const string busyMsg = "Slime is already busy with another request. Please wait a moment and try again.";
                 WriteCliResponse(cliRequestId, busyMsg, true);
                 onCompleted?.Invoke(busyMsg);
-                if (string.Equals(source, "ChatWindow", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(source, "ChatWindow", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(source, "Voice", StringComparison.OrdinalIgnoreCase))
                 {
                     _chatWindow?.AddSystemMessage($"⏳ {busyMsg}");
                 }
@@ -3535,6 +3748,8 @@ namespace SlimeHelper
             isInteracting = true;
             _isAiBusy = true;
             _activeRequestSource = string.IsNullOrWhiteSpace(source) ? "App" : source;
+            var requestCts = new CancellationTokenSource();
+            _activeRequestCts = requestCts;
             _interactionTimer?.Stop();
             RecordMoodEvent("CHAT");
             string response = "";
@@ -3636,6 +3851,7 @@ namespace SlimeHelper
                                 : Visibility.Collapsed;
                             WriteCliResponse(cliRequestId, SpeechText.Text, true);
                             onCompleted?.Invoke(SpeechText.Text);
+                            AiResponseReceived?.Invoke(activeThread, SpeechText.Text);
                             if (settings.VoiceTtsEnabled)
                             {
                                 VoiceService.SpeakAsync(SpeechText.Text, settings);
@@ -3985,7 +4201,7 @@ namespace SlimeHelper
                             _toolDispatchLock.Release();
                         }
                     }
-                });
+                }, requestCts.Token);
 
                 string cleanResponse = runResult.FinalResponse;
                 string? fallbackModelUsed = runResult.FallbackModelUsed;
@@ -4053,6 +4269,15 @@ namespace SlimeHelper
                 ShowSlimeReaction("IDLE", "");
                 PlaySounds("Idle.wav");
             }
+            catch (OperationCanceledException) when (requestCts.IsCancellationRequested)
+            {
+                SpeechText.Text = "Request cancelled.";
+                SpeechBubble.Visibility = Visibility.Visible;
+                AiErrorOccurred?.Invoke("Request cancelled.");
+                WriteCliResponse(cliRequestId, SpeechText.Text, true);
+                onCompleted?.Invoke(SpeechText.Text);
+                ShowSlimeReaction("IDLE", "");
+            }
             catch (Exception ex)
             {
                 var errorSettings = LoadFullSettings();
@@ -4076,6 +4301,11 @@ namespace SlimeHelper
                 _isAiBusy = false;
                 _activeRequestSource = "App";
                 _activeDiscordChannelId = "";
+                if (ReferenceEquals(_activeRequestCts, requestCts))
+                {
+                    _activeRequestCts = null;
+                }
+                requestCts.Dispose();
             }
 
             int displayTime = Math.Max(6, SpeechText.Text.Length / 20);

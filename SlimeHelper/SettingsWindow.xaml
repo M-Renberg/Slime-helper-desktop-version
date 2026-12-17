@@ -262,7 +262,7 @@
                                     <ComboBoxItem Content="Ctrl+Shift+Alt+V"/>
                                     <ComboBoxItem Content="F13"/>
                                 </ComboBox>
-                                <TextBlock Text="Mouse Side Button Push-to-Talk (swallows forward/back navigation)" FontSize="11" Foreground="#9AA3C2"/>
+                                <TextBlock Text="Mouse Side Button Hold-to-Talk (hold to talk, release to send — swallows forward/back)" FontSize="11" Foreground="#9AA3C2"/>
                                 <ComboBox x:Name="PttMouseCombo" Height="28" Margin="0,2,0,6">
                                     <ComboBoxItem Content="Mouse 5 — Forward thumb button (Recommended)" Tag="Mouse5"/>
                                     <ComboBoxItem Content="Mouse 4 — Back thumb button" Tag="Mouse4"/>

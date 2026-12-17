@@ -29,11 +29,23 @@ namespace SlimeHelper
         private volatile bool _isSpeaking;
         private volatile bool _hasLiveAmplitude;
         private float _currentAmplitude;
+        private double _volume = 0.5;
 
         public bool IsRecording => _recorder.IsRecording;
+        public VadAutoStopReason LastAutoStopReason => _recorder.LastAutoStopReason;
         public bool IsSpeaking => _isSpeaking;
         public bool HasLiveAmplitude => _hasLiveAmplitude;
         public float CurrentSpeechAmplitude => Volatile.Read(ref _currentAmplitude);
+        public double Volume
+        {
+            get => Volatile.Read(ref _volume);
+            set
+            {
+                double clamped = Math.Clamp(value, 0.0, 1.0);
+                Volatile.Write(ref _volume, clamped);
+                ApplyLiveVolume(clamped);
+            }
+        }
         public string LastTtsProviderUsed { get; private set; } = "";
         public string LastTtsError { get; private set; } = "";
 
@@ -69,11 +81,21 @@ namespace SlimeHelper
             _recorder.AutoStopSilenceDetected += () => RecordingAutoStoppedBySilence?.Invoke();
         }
 
-        public (bool Ok, string Error) StartRecording(bool enableVadAutoStop = false, int autoStopSilenceMs = 1400)
+        public (bool Ok, string Error) StartRecording(
+            bool enableVadAutoStop = false,
+            int autoStopSilenceMs = 1400,
+            int maxNoSpeechMs = 12000,
+            int maxRecordingMs = 60000)
         {
             // Barge-in: immediately silence Slime when the user starts speaking
             StopSpeaking();
-            return _recorder.Start(enableVadAutoStop, autoStopSilenceMs);
+            var result = _recorder.Start(enableVadAutoStop, autoStopSilenceMs, maxNoSpeechMs, maxRecordingMs);
+            if (result.Ok)
+            {
+                // Close any tiny window where SpeakAsync started between the first StopSpeaking() and _recorder.Start().
+                StopSpeaking();
+            }
+            return result;
         }
 
         public (byte[]? WavBytes, string Error) StopRecordingAndGetWavBytes(bool trimSilence = true) =>
@@ -85,21 +107,29 @@ namespace SlimeHelper
         /// </summary>
         public void SpeakAsync(string rawText, SlimeSettings? settings = null)
         {
+            // Never play TTS audio while the microphone is actively recording (prevents self-recording feedback loops).
+            if (IsRecording) return;
+            if (Volume <= 0.0001) return;
+
             var sentences = TtsSentenceChunker.SplitIntoSentences(rawText);
             if (sentences.Count == 0) return;
 
             SlimeSettings cfg = settings ?? SlimeSettings.Load();
+            CancellationTokenSource myCts;
             CancellationToken ct;
 
             lock (_ttsLock)
             {
+                if (IsRecording) return;
                 CancelActiveSpeechLocked();
-                _speakCts = new CancellationTokenSource();
-                ct = _speakCts.Token;
+                myCts = new CancellationTokenSource();
+                _speakCts = myCts;
+                ct = myCts.Token;
                 _isSpeaking = true;
             }
 
-            _ = Task.Run(() => RunSpeechPipelineAsync(sentences, cfg, ct), ct);
+            // Do not pass ct to Task.Run so RunSpeechPipelineAsync's finally block always runs and disposes myCts.
+            _ = Task.Run(() => RunSpeechPipelineAsync(sentences, cfg, myCts, ct));
         }
 
         public void StopSpeaking()
@@ -107,13 +137,13 @@ namespace SlimeHelper
             lock (_ttsLock)
             {
                 CancelActiveSpeechLocked();
+                _isSpeaking = false;
+                _hasLiveAmplitude = false;
+                Volatile.Write(ref _currentAmplitude, 0f);
             }
             _wavPlayer.StopImmediate();
             StopMp3PlayerOnUi();
             StopSapiImmediate();
-            _isSpeaking = false;
-            _hasLiveAmplitude = false;
-            Volatile.Write(ref _currentAmplitude, 0f);
         }
 
         private void CancelActiveSpeechLocked()
@@ -121,30 +151,33 @@ namespace SlimeHelper
             if (_speakCts != null)
             {
                 try { _speakCts.Cancel(); } catch { }
-                try { _speakCts.Dispose(); } catch { }
+                // Ownership of Dispose() stays with RunSpeechPipelineAsync so linked tokens never throw ObjectDisposedException.
                 _speakCts = null;
             }
         }
 
-        private async Task RunSpeechPipelineAsync(List<string> sentences, SlimeSettings cfg, CancellationToken ct)
+        private async Task RunSpeechPipelineAsync(List<string> sentences, SlimeSettings cfg, CancellationTokenSource myCts, CancellationToken ct)
         {
-            _isSpeaking = true;
+            Task<TtsAudioClip?>? nextSynthTask = null;
             try
             {
-                Task<TtsAudioClip?>? nextSynthTask = SynthesizeSentenceAsync(sentences[0], cfg, ct);
+                if (ct.IsCancellationRequested || IsRecording) return;
+
+                nextSynthTask = SynthesizeSentenceAsync(sentences[0], cfg, ct);
 
                 for (int i = 0; i < sentences.Count; i++)
                 {
-                    if (ct.IsCancellationRequested) break;
+                    if (ct.IsCancellationRequested || IsRecording) break;
 
                     TtsAudioClip? clip = nextSynthTask != null ? await nextSynthTask : null;
+                    nextSynthTask = null;
 
                     // Prefetch next sentence while current sentence plays
-                    nextSynthTask = (i + 1 < sentences.Count && !ct.IsCancellationRequested)
+                    nextSynthTask = (i + 1 < sentences.Count && !ct.IsCancellationRequested && !IsRecording)
                         ? SynthesizeSentenceAsync(sentences[i + 1], cfg, ct)
                         : null;
 
-                    if (ct.IsCancellationRequested) break;
+                    if (ct.IsCancellationRequested || IsRecording) break;
 
                     if (clip != null && clip.AudioBytes.Length > 0)
                     {
@@ -155,7 +188,8 @@ namespace SlimeHelper
                             await _wavPlayer.PlayWavBytesAsync(
                                 clip.AudioBytes,
                                 amp => Volatile.Write(ref _currentAmplitude, amp),
-                                ct);
+                                ct,
+                                Volume);
                         }
                         else
                         {
@@ -185,12 +219,22 @@ namespace SlimeHelper
             }
             finally
             {
-                if (!ct.IsCancellationRequested)
+                lock (_ttsLock)
                 {
-                    _isSpeaking = false;
-                    _hasLiveAmplitude = false;
-                    Volatile.Write(ref _currentAmplitude, 0f);
+                    if (ReferenceEquals(_speakCts, myCts))
+                    {
+                        _speakCts = null;
+                        _isSpeaking = false;
+                        _hasLiveAmplitude = false;
+                        Volatile.Write(ref _currentAmplitude, 0f);
+                    }
                 }
+                // Wait for any in-flight prefetch task to finish before disposing myCts so linked tokens cannot throw ObjectDisposedException.
+                if (nextSynthTask != null)
+                {
+                    try { await nextSynthTask; } catch { }
+                }
+                try { myCts.Dispose(); } catch { }
             }
         }
 
@@ -261,6 +305,7 @@ namespace SlimeHelper
                 {
                     StopMp3PlayerLockedUi();
                     _mp3Player = new MediaPlayer();
+                    _mp3Player.Volume = Volume;
                     _mp3Player.MediaEnded += (_, _) => endedTcs.TrySetResult();
                     _mp3Player.MediaFailed += (_, _) => endedTcs.TrySetResult();
                     _mp3Player.Open(new Uri(tempMp3));
@@ -284,7 +329,7 @@ namespace SlimeHelper
                     catch (OperationCanceledException) { break; }
                 }
 
-                StopMp3PlayerOnUi();
+                await StopMp3PlayerOnUiAsync();
             }
             finally
             {
@@ -324,7 +369,11 @@ namespace SlimeHelper
                     }
 
                     // SVSFDefault (0) synchronous per sentence so sequential chunking + cancellation stays clean
-                    _sapiVoice?.Speak(text, 0);
+                    if (_sapiVoice != null)
+                    {
+                        _sapiVoice.Volume = (int)Math.Round(Volume * 100.0);
+                        _sapiVoice.Speak(text, 0);
+                    }
                 }
                 catch { }
             }, ct);
@@ -340,6 +389,33 @@ namespace SlimeHelper
             catch { }
         }
 
+        private void ApplyLiveVolume(double volume)
+        {
+            try
+            {
+                var sapi = _sapiVoice;
+                if (sapi != null)
+                {
+                    sapi.Volume = (int)Math.Round(volume * 100.0);
+                }
+            }
+            catch { }
+
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher == null) return;
+            try
+            {
+                dispatcher.InvokeAsync(() =>
+                {
+                    if (_mp3Player != null)
+                    {
+                        try { _mp3Player.Volume = volume; } catch { }
+                    }
+                });
+            }
+            catch { }
+        }
+
         private void StopMp3PlayerOnUi()
         {
             var dispatcher = Application.Current?.Dispatcher;
@@ -347,6 +423,17 @@ namespace SlimeHelper
             try
             {
                 dispatcher.InvokeAsync(StopMp3PlayerLockedUi);
+            }
+            catch { }
+        }
+
+        private async Task StopMp3PlayerOnUiAsync()
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher == null) return;
+            try
+            {
+                await dispatcher.InvokeAsync(StopMp3PlayerLockedUi);
             }
             catch { }
         }

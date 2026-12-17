@@ -8,6 +8,14 @@ using System.Threading.Tasks;
 
 namespace SlimeHelper
 {
+    public enum VadAutoStopReason
+    {
+        None,
+        SilenceAfterSpeech,
+        NoSpeechTimeout,
+        MaxDuration
+    }
+
     /// <summary>
     /// Adaptive energy + zero-crossing-rate Voice Activity Detector (VAD) in pure C# (0 dependencies, &lt;0.05 ms/frame).
     /// Tracks background noise floor dynamically, trims leading/trailing silence, and detects end-of-speech.
@@ -17,21 +25,34 @@ namespace SlimeHelper
         private readonly int _sampleRate;
         private readonly double _minSpeechRms;
         private readonly int _autoStopSilenceMs;
+        private readonly int _maxNoSpeechMs;
+        private readonly int _maxRecordingMs;
 
         private double _noiseFloorRms = 0.008;
         private bool _speechDetected;
         private int _consecutiveSilenceMs;
         private int _totalSpeechMs;
+        private int _totalElapsedMs;
+        private VadAutoStopReason _stopReason;
 
         public bool SpeechDetected => _speechDetected;
         public int ConsecutiveSilenceMs => _consecutiveSilenceMs;
         public int TotalSpeechMs => _totalSpeechMs;
+        public int TotalElapsedMs => _totalElapsedMs;
+        public VadAutoStopReason StopReason => _stopReason;
 
-        public AdaptiveVoiceActivityDetector(int sampleRate = 16000, double minSpeechRms = 0.022, int autoStopSilenceMs = 1400)
+        public AdaptiveVoiceActivityDetector(
+            int sampleRate = 16000,
+            double minSpeechRms = 0.022,
+            int autoStopSilenceMs = 1400,
+            int maxNoSpeechMs = 12000,
+            int maxRecordingMs = 60000)
         {
             _sampleRate = Math.Max(8000, sampleRate);
             _minSpeechRms = Math.Clamp(minSpeechRms, 0.005, 0.25);
             _autoStopSilenceMs = Math.Clamp(autoStopSilenceMs, 400, 10000);
+            _maxNoSpeechMs = maxNoSpeechMs <= 0 ? 0 : Math.Clamp(maxNoSpeechMs, 2000, 60000);
+            _maxRecordingMs = maxRecordingMs <= 0 ? 0 : Math.Clamp(maxRecordingMs, 5000, 180000);
         }
 
         public void Reset()
@@ -40,6 +61,8 @@ namespace SlimeHelper
             _speechDetected = false;
             _consecutiveSilenceMs = 0;
             _totalSpeechMs = 0;
+            _totalElapsedMs = 0;
+            _stopReason = VadAutoStopReason.None;
         }
 
         /// <summary>
@@ -50,6 +73,7 @@ namespace SlimeHelper
             if (pcm16.Length < 4) return false;
             int sampleCount = pcm16.Length / 2;
             int frameMs = Math.Max(1, (int)(sampleCount * 1000.0 / _sampleRate));
+            _totalElapsedMs += frameMs;
 
             double rms = ComputeRms(pcm16);
             double zcr = ComputeZeroCrossingRate(pcm16);
@@ -74,7 +98,25 @@ namespace SlimeHelper
                 }
             }
 
-            return _speechDetected && _totalSpeechMs >= 250 && _consecutiveSilenceMs >= _autoStopSilenceMs;
+            if (_speechDetected && _totalSpeechMs >= 250 && _consecutiveSilenceMs >= _autoStopSilenceMs)
+            {
+                _stopReason = VadAutoStopReason.SilenceAfterSpeech;
+                return true;
+            }
+
+            if (!_speechDetected && _maxNoSpeechMs > 0 && _totalElapsedMs >= _maxNoSpeechMs)
+            {
+                _stopReason = VadAutoStopReason.NoSpeechTimeout;
+                return true;
+            }
+
+            if (_maxRecordingMs > 0 && _totalElapsedMs >= _maxRecordingMs)
+            {
+                _stopReason = VadAutoStopReason.MaxDuration;
+                return true;
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -163,6 +205,26 @@ namespace SlimeHelper
     /// </summary>
     public static class WavAudioHelper
     {
+        public static byte[] ScalePcm16(byte[] pcm16, double volume)
+        {
+            if (pcm16 == null || pcm16.Length == 0) return [];
+            double clamped = Math.Clamp(volume, 0.0, 1.0);
+            if (clamped >= 0.9999) return pcm16;
+            if (clamped <= 0.0001) return new byte[pcm16.Length];
+
+            var scaled = new byte[pcm16.Length];
+            int samples = pcm16.Length / 2;
+            for (int i = 0; i < samples * 2; i += 2)
+            {
+                short sample = (short)(pcm16[i] | (pcm16[i + 1] << 8));
+                int v = (int)Math.Round(sample * clamped);
+                short outSample = (short)Math.Clamp(v, short.MinValue, short.MaxValue);
+                scaled[i] = (byte)(outSample & 0xFF);
+                scaled[i + 1] = (byte)((outSample >> 8) & 0xFF);
+            }
+            return scaled;
+        }
+
         public static byte[] WrapPcm16AsWav(byte[] pcm16, int sampleRate = 16000, short channels = 1, short bitsPerSample = 16)
         {
             int byteRate = sampleRate * channels * (bitsPerSample / 8);
@@ -296,6 +358,7 @@ namespace SlimeHelper
         [DllImport("winmm.dll")]
         private static extern int waveInClose(IntPtr hwi);
 
+        private readonly object _lifecycleLock = new();
         private readonly object _lock = new();
         private IntPtr _hWaveIn = IntPtr.Zero;
         private WaveInProc? _callbackDelegate;
@@ -304,22 +367,49 @@ namespace SlimeHelper
         private AdaptiveVoiceActivityDetector? _vad;
         private bool _vadAutoStopEnabled;
         private bool _autoStopFired;
+        private int _maxPcmBytes;
         private volatile bool _isRecording;
+        private int _inFlightCallbacks;
+        private VadAutoStopReason _lastAutoStopReason;
 
         public bool IsRecording => _isRecording;
+        public VadAutoStopReason LastAutoStopReason => _lastAutoStopReason;
         public event Action? AutoStopSilenceDetected;
 
-        public (bool Ok, string Error) Start(bool enableVadAutoStop = false, int autoStopSilenceMs = 1400)
+        public (bool Ok, string Error) Start(
+            bool enableVadAutoStop = false,
+            int autoStopSilenceMs = 1400,
+            int maxNoSpeechMs = 12000,
+            int maxRecordingMs = 60000)
+        {
+            lock (_lifecycleLock)
+            {
+                return StartLocked(enableVadAutoStop, autoStopSilenceMs, maxNoSpeechMs, maxRecordingMs);
+            }
+        }
+
+        private (bool Ok, string Error) StartLocked(
+            bool enableVadAutoStop,
+            int autoStopSilenceMs,
+            int maxNoSpeechMs,
+            int maxRecordingMs)
         {
             lock (_lock)
             {
                 if (_isRecording) return (true, "");
                 CleanupLocked();
 
+                int clampedMaxMs = Math.Clamp(maxRecordingMs, 5000, 180000);
+                _maxPcmBytes = SampleRate * 2 * (clampedMaxMs / 1000);
                 _pcmStream = new MemoryStream(64 * 1024);
                 _vadAutoStopEnabled = enableVadAutoStop;
                 _autoStopFired = false;
-                _vad = new AdaptiveVoiceActivityDetector(SampleRate, autoStopSilenceMs: autoStopSilenceMs);
+                _lastAutoStopReason = VadAutoStopReason.None;
+                _vad = new AdaptiveVoiceActivityDetector(
+                    SampleRate,
+                    autoStopSilenceMs: autoStopSilenceMs,
+                    maxNoSpeechMs: maxNoSpeechMs,
+                    maxRecordingMs: clampedMaxMs);
 
                 var fmt = new WaveFormatEx
                 {
@@ -370,19 +460,39 @@ namespace SlimeHelper
         public (byte[]? WavBytes, string Error) StopAndGetWavBytes(bool trimSilence = true)
         {
             byte[] rawPcm;
-            lock (_lock)
-            {
-                if (!_isRecording) return (null, "Not currently recording.");
-                _isRecording = false;
+            VadAutoStopReason stopReason;
 
-                if (_hWaveIn != IntPtr.Zero)
+            lock (_lifecycleLock)
+            {
+                IntPtr hWaveInToStop;
+                lock (_lock)
                 {
-                    try { waveInStop(_hWaveIn); } catch { }
-                    try { waveInReset(_hWaveIn); } catch { }
+                    if (!_isRecording) return (null, "Not currently recording.");
+                    _isRecording = false;
+                    hWaveInToStop = _hWaveIn;
+                    _hWaveIn = IntPtr.Zero;
                 }
 
-                rawPcm = _pcmStream?.ToArray() ?? [];
-                CleanupLocked();
+                // Call waveInStop/waveInReset outside _lock to avoid deadlocking with OnWaveInCallback on the WinMM thread.
+                if (hWaveInToStop != IntPtr.Zero)
+                {
+                    try { waveInStop(hWaveInToStop); } catch { }
+                    try { waveInReset(hWaveInToStop); } catch { }
+                }
+
+                WaitForCallbacksToDrain();
+
+                lock (_lock)
+                {
+                    stopReason = _lastAutoStopReason;
+                    rawPcm = _pcmStream?.ToArray() ?? [];
+                    CleanupLocked(hWaveInToStop);
+                }
+            }
+
+            if (stopReason == VadAutoStopReason.NoSpeechTimeout)
+            {
+                return (null, "No speech detected (recording timed out).");
             }
 
             if (rawPcm.Length < 1600)
@@ -403,24 +513,40 @@ namespace SlimeHelper
         {
             if (uMsg != WimData || !_isRecording) return;
 
+            Interlocked.Increment(ref _inFlightCallbacks);
             try
             {
+                if (!_isRecording) return;
+
                 var hdr = Marshal.PtrToStructure<WaveHdr>(dwParam1);
                 int recorded = (int)hdr.dwBytesRecorded;
+                bool shouldAutoStop = false;
                 if (recorded > 0 && hdr.lpData != IntPtr.Zero)
                 {
                     var chunk = new byte[recorded];
                     Marshal.Copy(hdr.lpData, chunk, 0, recorded);
 
-                    bool shouldAutoStop = false;
                     lock (_lock)
                     {
                         if (_isRecording && _pcmStream != null)
                         {
-                            _pcmStream.Write(chunk, 0, recorded);
-                            if (_vadAutoStopEnabled && !_autoStopFired && _vad != null && _vad.ProcessPcm16Frame(chunk))
+                            int remaining = _maxPcmBytes > 0 ? _maxPcmBytes - (int)_pcmStream.Length : recorded;
+                            int toWrite = Math.Min(recorded, Math.Max(0, remaining));
+                            if (toWrite > 0)
+                            {
+                                _pcmStream.Write(chunk, 0, toWrite);
+                            }
+
+                            if (!_autoStopFired && _maxPcmBytes > 0 && _pcmStream.Length >= _maxPcmBytes)
                             {
                                 _autoStopFired = true;
+                                _lastAutoStopReason = VadAutoStopReason.MaxDuration;
+                                shouldAutoStop = true;
+                            }
+                            else if (_vadAutoStopEnabled && !_autoStopFired && _vad != null && _vad.ProcessPcm16Frame(chunk))
+                            {
+                                _autoStopFired = true;
+                                _lastAutoStopReason = _vad.StopReason;
                                 shouldAutoStop = true;
                             }
                         }
@@ -432,25 +558,41 @@ namespace SlimeHelper
                     }
                 }
 
-                if (_isRecording && _hWaveIn != IntPtr.Zero)
+                if (_isRecording && !shouldAutoStop && hwi != IntPtr.Zero && Volatile.Read(ref _hWaveIn) == hwi)
                 {
-                    waveInAddBuffer(_hWaveIn, dwParam1, Marshal.SizeOf<WaveHdr>());
+                    waveInAddBuffer(hwi, dwParam1, Marshal.SizeOf<WaveHdr>());
                 }
             }
             catch { }
+            finally
+            {
+                Interlocked.Decrement(ref _inFlightCallbacks);
+            }
         }
 
-        private void CleanupLocked()
+        private void WaitForCallbacksToDrain()
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var spinner = new SpinWait();
+            while (Volatile.Read(ref _inFlightCallbacks) > 0 && sw.ElapsedMilliseconds < 250)
+            {
+                spinner.SpinOnce();
+            }
+        }
+
+        private void CleanupLocked(IntPtr detachedHandle = default)
+        {
+            IntPtr hWaveIn = detachedHandle != IntPtr.Zero ? detachedHandle : _hWaveIn;
+            _hWaveIn = IntPtr.Zero;
+
             int hdrSize = Marshal.SizeOf<WaveHdr>();
-            if (_hWaveIn != IntPtr.Zero)
+            if (hWaveIn != IntPtr.Zero)
             {
                 foreach (var (hdrPtr, _) in _buffers)
                 {
-                    try { waveInUnprepareHeader(_hWaveIn, hdrPtr, hdrSize); } catch { }
+                    try { waveInUnprepareHeader(hWaveIn, hdrPtr, hdrSize); } catch { }
                 }
-                try { waveInClose(_hWaveIn); } catch { }
-                _hWaveIn = IntPtr.Zero;
+                try { waveInClose(hWaveIn); } catch { }
             }
 
             foreach (var (hdrPtr, dataPtr) in _buffers)
@@ -466,14 +608,27 @@ namespace SlimeHelper
 
         public void Dispose()
         {
-            lock (_lock)
+            lock (_lifecycleLock)
             {
-                _isRecording = false;
-                if (_hWaveIn != IntPtr.Zero)
+                IntPtr hWaveInToStop;
+                lock (_lock)
                 {
-                    try { waveInReset(_hWaveIn); } catch { }
+                    _isRecording = false;
+                    hWaveInToStop = _hWaveIn;
+                    _hWaveIn = IntPtr.Zero;
                 }
-                CleanupLocked();
+
+                if (hWaveInToStop != IntPtr.Zero)
+                {
+                    try { waveInReset(hWaveInToStop); } catch { }
+                }
+
+                WaitForCallbacksToDrain();
+
+                lock (_lock)
+                {
+                    CleanupLocked(hWaveInToStop);
+                }
             }
         }
     }
@@ -528,7 +683,7 @@ namespace SlimeHelper
         private readonly object _handleLock = new();
         private IntPtr _activeHandle = IntPtr.Zero;
 
-        public async Task PlayWavBytesAsync(byte[] wavBytes, Action<float> onAmplitude, CancellationToken ct)
+        public async Task PlayWavBytesAsync(byte[] wavBytes, Action<float> onAmplitude, CancellationToken ct, double volume = 1.0)
         {
             if (!WavAudioHelper.TryExtractPcmFromWav(wavBytes, out byte[] pcm, out int sampleRate, out short channels, out short bitsPerSample))
             {
@@ -563,7 +718,9 @@ namespace SlimeHelper
 
             try
             {
-                Marshal.Copy(pcm, 0, dataPtr, pcm.Length);
+                // Scale PCM directly instead of calling waveOutSetVolume so we never alter the shared Windows session mixer.
+                byte[] playbackPcm = WavAudioHelper.ScalePcm16(pcm, volume);
+                Marshal.Copy(playbackPcm, 0, dataPtr, playbackPcm.Length);
                 var hdr = new WaveHdr { lpData = dataPtr, dwBufferLength = (uint)pcm.Length };
                 Marshal.StructureToPtr(hdr, hdrPtr, false);
 
@@ -574,30 +731,45 @@ namespace SlimeHelper
                 int sliceBytes = Math.Max(4, (bytesPerSecond * 30) / 1000);
                 sliceBytes -= sliceBytes % (channels * 2);
 
+                double estimatedDurationSec = (double)pcm.Length / bytesPerSecond;
+                double maxWaitSec = estimatedDurationSec + 0.5;
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 float smoothedAmp = 0f;
+                bool driverDone = false;
 
                 while (!ct.IsCancellationRequested)
                 {
                     var curHdr = Marshal.PtrToStructure<WaveHdr>(hdrPtr);
-                    if ((curHdr.dwFlags & WhdrDone) != 0) break;
+                    if ((curHdr.dwFlags & WhdrDone) != 0)
+                    {
+                        driverDone = true;
+                        break;
+                    }
 
-                    int byteOffset = (int)(sw.Elapsed.TotalSeconds * bytesPerSecond);
+                    double elapsedSec = sw.Elapsed.TotalSeconds;
+                    if (elapsedSec >= maxWaitSec) break;
+
+                    int byteOffset = (int)(elapsedSec * bytesPerSecond);
                     byteOffset -= byteOffset % (channels * 2);
-                    if (byteOffset >= pcm.Length) break;
-
-                    int len = Math.Min(sliceBytes, pcm.Length - byteOffset);
-                    float rawAmp = AdaptiveVoiceActivityDetector.ComputeNormalizedAmplitude(pcm.AsSpan(byteOffset, len));
-                    smoothedAmp = rawAmp > smoothedAmp
-                        ? smoothedAmp * 0.35f + rawAmp * 0.65f
-                        : smoothedAmp * 0.72f + rawAmp * 0.28f;
-                    onAmplitude(smoothedAmp);
+                    if (byteOffset < pcm.Length)
+                    {
+                        int len = Math.Min(sliceBytes, pcm.Length - byteOffset);
+                        float rawAmp = AdaptiveVoiceActivityDetector.ComputeNormalizedAmplitude(pcm.AsSpan(byteOffset, len));
+                        smoothedAmp = rawAmp > smoothedAmp
+                            ? smoothedAmp * 0.35f + rawAmp * 0.65f
+                            : smoothedAmp * 0.72f + rawAmp * 0.28f;
+                        onAmplitude(smoothedAmp);
+                    }
+                    else
+                    {
+                        onAmplitude(0f);
+                    }
 
                     try { await Task.Delay(25, ct); }
                     catch (OperationCanceledException) { break; }
                 }
 
-                if (ct.IsCancellationRequested)
+                if (!driverDone)
                 {
                     try { waveOutReset(hwo); } catch { }
                 }

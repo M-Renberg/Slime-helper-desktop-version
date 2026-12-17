@@ -49,5 +49,46 @@ namespace SlimeHelper.Tests
             Assert.True(GlobalMousePttWatcher.MatchesXButton(backData, GlobalMousePttWatcher.XButton1Back));
             Assert.False(GlobalMousePttWatcher.MatchesXButton(forwardData, GlobalMousePttWatcher.XButtonNone));
         }
+
+        [Fact]
+        public void GlobalMousePttWatcher_TracksHoldAndReleaseTransitions()
+        {
+            using var watcher = new GlobalMousePttWatcher();
+            var t0 = new System.DateTime(2026, 12, 17, 12, 0, 0, System.DateTimeKind.Utc);
+
+            // Stray release before press is ignored
+            watcher.ProcessButtonTransition(isDown: false, t0, out bool pressed, out bool released);
+            Assert.False(pressed);
+            Assert.False(released);
+            Assert.False(watcher.IsHeld);
+
+            // Initial press enters held state
+            watcher.ProcessButtonTransition(isDown: true, t0.AddMilliseconds(100), out pressed, out released);
+            Assert.True(pressed);
+            Assert.False(released);
+            Assert.True(watcher.IsHeld);
+
+            // Duplicate press while held is ignored
+            watcher.ProcessButtonTransition(isDown: true, t0.AddMilliseconds(150), out pressed, out released);
+            Assert.False(pressed);
+            Assert.False(released);
+            Assert.True(watcher.IsHeld);
+
+            // Release exits held state
+            watcher.ProcessButtonTransition(isDown: false, t0.AddMilliseconds(500), out pressed, out released);
+            Assert.False(pressed);
+            Assert.True(released);
+            Assert.False(watcher.IsHeld);
+
+            // Immediate bounce right after release is ignored
+            watcher.ProcessButtonTransition(isDown: true, t0.AddMilliseconds(520), out pressed, out released);
+            Assert.False(pressed);
+            Assert.False(watcher.IsHeld);
+
+            // Subsequent press after debounce works again
+            watcher.ProcessButtonTransition(isDown: true, t0.AddMilliseconds(600), out pressed, out released);
+            Assert.True(pressed);
+            Assert.True(watcher.IsHeld);
+        }
     }
 }

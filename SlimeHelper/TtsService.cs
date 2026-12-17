@@ -171,7 +171,13 @@ namespace SlimeHelper
                 return null;
             }
 
-            await _ioLock.WaitAsync(ct);
+            // Avoid stalling TTS behind a slow background pre-warm for up to 90 seconds.
+            if (!await _ioLock.WaitAsync(TimeSpan.FromSeconds(8), ct))
+            {
+                LastError = "Kitten TTS worker is busy warming up.";
+                return null;
+            }
+            bool wroteRequest = false;
             try
             {
                 string targetModel = string.IsNullOrWhiteSpace(modelId) ? "KittenML/kitten-tts-2-nano" : modelId.Trim();
@@ -179,7 +185,10 @@ namespace SlimeHelper
 
                 if (!await EnsureWorkerReadyLockedAsync(targetPy, scriptPath, targetModel, ct))
                 {
-                    _unavailableUntil = DateTime.UtcNow.AddMinutes(5);
+                    if (!ct.IsCancellationRequested)
+                    {
+                        _unavailableUntil = DateTime.UtcNow.AddMinutes(5);
+                    }
                     return null;
                 }
 
@@ -190,6 +199,8 @@ namespace SlimeHelper
                     ["speed"] = Math.Clamp(speed, 0.7, 1.5)
                 };
 
+                // Mark written before WriteLineAsync so cancellation mid-write also restarts the worker and avoids stdin desync.
+                wroteRequest = true;
                 await _process!.StandardInput.WriteLineAsync(req.ToJsonString().AsMemory(), ct);
                 await _process.StandardInput.FlushAsync(ct);
 
@@ -215,6 +226,12 @@ namespace SlimeHelper
 
                 byte[] wavBytes = Convert.FromBase64String(b64);
                 return new TtsAudioClip(wavBytes, "wav", [], $"KittenTTS ({voice})");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // If cancelled after writing a line to stdin, reset the worker so the next reply cannot desync.
+                if (wroteRequest) DisposeProcessLocked();
+                return null;
             }
             catch (Exception ex)
             {
@@ -279,6 +296,11 @@ namespace SlimeHelper
                 _activeModelId = modelId;
                 _activePythonExe = pythonExe;
                 return true;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                DisposeProcessLocked();
+                return false;
             }
             catch (Exception ex)
             {
@@ -356,12 +378,24 @@ namespace SlimeHelper
             return v;
         }
 
+        public static string ResolveSsmlLang(string voiceName)
+        {
+            if (string.IsNullOrWhiteSpace(voiceName)) return "en-US";
+            string[] parts = voiceName.Trim().Split('-');
+            if (parts.Length >= 2 && parts[0].Length >= 2 && parts[1].Length >= 2)
+            {
+                return $"{parts[0]}-{parts[1]}";
+            }
+            return "en-US";
+        }
+
         public static string BuildSsml(string text, string voiceName, string rate = "+0%", string pitch = "+0Hz")
         {
             string safeRate = string.IsNullOrWhiteSpace(rate) ? "+0%" : rate.Trim();
             string safePitch = string.IsNullOrWhiteSpace(pitch) ? "+0Hz" : pitch.Trim();
+            string xmlLang = ResolveSsmlLang(voiceName);
             string escaped = WebUtility.HtmlEncode(text ?? "");
-            return $"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>" +
+            return $"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='{xmlLang}'>" +
                    $"<voice name='{voiceName}'><prosody pitch='{safePitch}' rate='{safeRate}' volume='+0%'>{escaped}</prosody></voice></speak>";
         }
 

@@ -174,5 +174,120 @@ namespace SlimeHelper.Tests
             Assert.False(VoiceService.ShouldSpeakEventNotification(true, true, false, false, false, false, "CI failed!", isSpeaking: true));
             Assert.False(VoiceService.ShouldSpeakEventNotification(true, true, false, false, false, false, "   "));
         }
+
+        [Fact]
+        public void AdaptiveVad_StopsOnNoSpeechTimeout_AndMaxDuration()
+        {
+            byte[] silentChunk = new byte[1600]; // 50ms at 16kHz mono 16-bit
+            var noSpeechVad = new AdaptiveVoiceActivityDetector(16000, autoStopSilenceMs: 1000, maxNoSpeechMs: 2000, maxRecordingMs: 10000);
+            bool stopped = false;
+            for (int i = 0; i < 60; i++)
+            {
+                if (noSpeechVad.ProcessPcm16Frame(silentChunk))
+                {
+                    stopped = true;
+                    break;
+                }
+            }
+            Assert.True(stopped);
+            Assert.False(noSpeechVad.SpeechDetected);
+            Assert.Equal(VadAutoStopReason.NoSpeechTimeout, noSpeechVad.StopReason);
+
+            byte[] speechChunk = MakeSinePcm16(16000, 50, amplitude: 0.3, freqHz: 300);
+            var maxDurVad = new AdaptiveVoiceActivityDetector(16000, autoStopSilenceMs: 1000, maxNoSpeechMs: 2000, maxRecordingMs: 5000);
+            bool maxStopped = false;
+            for (int i = 0; i < 120; i++)
+            {
+                if (maxDurVad.ProcessPcm16Frame(speechChunk))
+                {
+                    maxStopped = true;
+                    break;
+                }
+            }
+            Assert.True(maxStopped);
+            Assert.True(maxDurVad.SpeechDetected);
+            Assert.Equal(VadAutoStopReason.MaxDuration, maxDurVad.StopReason);
+        }
+
+        [Fact]
+        public void EdgeTtsProvider_DerivesXmlLangFromVoiceName()
+        {
+            string svSsml = EdgeTtsProvider.BuildSsml("Hej!", "sv-SE-SofieNeural");
+            Assert.Contains("xml:lang='sv-SE'", svSsml);
+
+            string enSsml = EdgeTtsProvider.BuildSsml("Hello!", "en-GB-SoniaNeural");
+            Assert.Contains("xml:lang='en-GB'", enSsml);
+
+            string fallbackSsml = EdgeTtsProvider.BuildSsml("Hi!", "custom");
+            Assert.Contains("xml:lang='en-US'", fallbackSsml);
+        }
+
+        [Fact]
+        public void SttProviderFactory_RejectsPlaceholderGeminiKey_AndPromptHandlesSilence()
+        {
+            var resolved = SttProviderFactory.Resolve(new SlimeSettings
+            {
+                VoiceSttProvider = "Gemini",
+                GeminiKey = "Enter your Key here!"
+            });
+            Assert.Null(resolved);
+
+            string autoPrompt = GeminiSttProvider.BuildTranscriptionPrompt("Auto");
+            string enPrompt = GeminiSttProvider.BuildTranscriptionPrompt("English");
+            Assert.Contains("empty string", autoPrompt, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("empty string", enPrompt, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private sealed class SequenceHttpHandler : HttpMessageHandler
+        {
+            private readonly Queue<HttpResponseMessage> _responses;
+            public int CallCount { get; private set; }
+            public SequenceHttpHandler(params HttpResponseMessage[] responses) =>
+                _responses = new Queue<HttpResponseMessage>(responses);
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                CallCount++;
+                return Task.FromResult(_responses.Dequeue());
+            }
+        }
+
+        [Fact]
+        public async Task GeminiSttProvider_FallsBackOnTransient503()
+        {
+            byte[] wav = WavAudioHelper.WrapPcm16AsWav(MakeSinePcm16(16000, 100, 0.2), 16000);
+            var handler = new SequenceHttpHandler(
+                new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = new StringContent("{\"error\":{\"message\":\"UNAVAILABLE\"}}", Encoding.UTF8, "application/json")
+                },
+                new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hello world\"}]}}]}", Encoding.UTF8, "application/json")
+                });
+            using var http = new HttpClient(handler);
+            var stt = new GeminiSttProvider("AIza_test", http);
+
+            var (ok, text, err) = await stt.TranscribeAsync(wav);
+            Assert.True(ok, err);
+            Assert.Equal("Hello world", text);
+            Assert.Equal(2, handler.CallCount);
+        }
+
+        [Fact]
+        public void WavAudioHelper_ScalePcm16_ScalesMutesAndClampsVolume()
+        {
+            byte[] pcm = [0x00, 0x40, 0x00, 0xC0]; // +16384, -16384
+
+            byte[] muted = WavAudioHelper.ScalePcm16(pcm, 0.0);
+            Assert.All(muted, b => Assert.Equal(0, b));
+
+            byte[] half = WavAudioHelper.ScalePcm16(pcm, 0.5);
+            Assert.Equal((short)8192, (short)(half[0] | (half[1] << 8)));
+            Assert.Equal((short)-8192, (short)(half[2] | (half[3] << 8)));
+
+            byte[] full = WavAudioHelper.ScalePcm16(pcm, 1.5);
+            Assert.Equal(pcm, full);
+        }
     }
 }

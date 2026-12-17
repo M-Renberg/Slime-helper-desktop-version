@@ -416,15 +416,36 @@
                     BorderThickness="0,1,0,0"
                     Padding="12,6"
                     Visibility="Collapsed">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="💭" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="StatusTextBlock"
-                               Text="Slime is thinking..."
-                               FontSize="12"
-                               FontWeight="SemiBold"
-                               Foreground="#82AAFF"
-                               VerticalAlignment="Center"/>
-                </StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid Grid.Column="0" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="💭" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="StatusTextBlock"
+                                   Grid.Column="1"
+                                   Text="Slime is thinking..."
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="#82AAFF"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                    </Grid>
+                    <Button x:Name="CancelRequestButton"
+                            Grid.Column="1"
+                            Content="Cancel"
+                            Margin="8,0,0,0"
+                            Padding="8,2"
+                            FontSize="11"
+                            Style="{StaticResource PillButtonStyle}"
+                            Click="CancelRequestButton_Click"
+                            ToolTip="Cancel active request or voice transcription"/>
+                </Grid>
             </Border>
 
             <!-- 5. Quick Command Chips (Wrapped cleanly inside window bounds) -->
@@ -588,7 +609,6 @@
                                 Width="44"
                                 Height="38"
                                 Margin="6,0,0,0"
-                                Background="#4CAF50"
                                 BorderThickness="0"
                                 Cursor="Hand"
                                 Click="SendButton_Click"
@@ -609,6 +629,7 @@
                             </Button.Template>
                             <Button.Style>
                                 <Style TargetType="Button">
+                                    <Setter Property="Background" Value="#4CAF50"/>
                                     <Style.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
                                             <Setter Property="Background" Value="#43A047"/>

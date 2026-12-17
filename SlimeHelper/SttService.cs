@@ -36,16 +36,17 @@ namespace SlimeHelper
 
         public static string BuildTranscriptionPrompt(string preferredLanguage)
         {
+            const string emptyRule = " If the recording contains only silence, background noise, or no clear speech, return an empty string.";
             string lang = (preferredLanguage ?? "Auto").Trim().ToLowerInvariant();
             if (lang is "english" or "en")
             {
-                return "Transcribe this voice recording in English. Do NOT translate it into Swedish. Preserve developer terms like GitHub, WSL, PR, git, repo. Return ONLY the exact spoken text, with no quotes or commentary.";
+                return "Transcribe this voice recording in English. Do NOT translate it into Swedish. Preserve developer terms like GitHub, WSL, PR, git, repo. Return ONLY the exact spoken text, with no quotes or commentary." + emptyRule;
             }
             if (lang is "swedish" or "svenska" or "sv")
             {
-                return "Transcribe this voice recording in Swedish (preserving English developer terms like GitHub, WSL, PR). Return ONLY the exact spoken text, with no quotes or commentary.";
+                return "Transcribe this voice recording in Swedish (preserving English developer terms like GitHub, WSL, PR). Return ONLY the exact spoken text, with no quotes or commentary." + emptyRule;
             }
-            return "Transcribe this voice recording accurately in the exact language spoken (English or Swedish) without translating. Preserve developer terms like GitHub, WSL, PR. Return ONLY the exact spoken text, with no quotes or commentary.";
+            return "Transcribe this voice recording accurately in the exact language spoken (English or Swedish) without translating. Preserve developer terms like GitHub, WSL, PR. Return ONLY the exact spoken text, with no quotes or commentary." + emptyRule;
         }
 
         public async Task<(bool Ok, string Text, string Error)> TranscribeAsync(byte[] wavBytes, CancellationToken ct = default)
@@ -55,55 +56,85 @@ namespace SlimeHelper
             if (wavBytes == null || wavBytes.Length < 44)
                 return (false, "", "Audio buffer is empty.");
 
-            try
+            string jsonPayload = new JsonObject
             {
-                string url = $"https://generativelanguage.googleapis.com/v1beta/models/{GeminiProvider.DefaultModel}:generateContent?key={Uri.EscapeDataString(_apiKey)}";
-                var payload = new JsonObject
+                ["contents"] = new JsonArray
                 {
-                    ["contents"] = new JsonArray
+                    new JsonObject
                     {
-                        new JsonObject
+                        ["parts"] = new JsonArray
                         {
-                            ["parts"] = new JsonArray
+                            new JsonObject { ["text"] = BuildTranscriptionPrompt(_preferredLanguage) },
+                            new JsonObject
                             {
-                                new JsonObject { ["text"] = BuildTranscriptionPrompt(_preferredLanguage) },
-                                new JsonObject
+                                ["inline_data"] = new JsonObject
                                 {
-                                    ["inline_data"] = new JsonObject
-                                    {
-                                        ["mime_type"] = "audio/wav",
-                                        ["data"] = Convert.ToBase64String(wavBytes)
-                                    }
+                                    ["mime_type"] = "audio/wav",
+                                    ["data"] = Convert.ToBase64String(wavBytes)
                                 }
                             }
                         }
                     }
-                };
-
-                using var req = new HttpRequestMessage(HttpMethod.Post, url)
-                {
-                    Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
-                };
-                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
-
-                using var resp = await _http.SendAsync(req, timeoutCts.Token);
-                string body = await resp.Content.ReadAsStringAsync(timeoutCts.Token);
-                if (!resp.IsSuccessStatusCode)
-                {
-                    return (false, "", $"Gemini STT HTTP {(int)resp.StatusCode}");
                 }
+            }.ToJsonString();
 
-                var root = JsonNode.Parse(body);
-                string text = root?["candidates"]?[0]?["content"]?["parts"]?[0]?["text"]?.GetValue<string>()?.Trim() ?? "";
-                return string.IsNullOrWhiteSpace(text)
-                    ? (false, "", "Gemini STT returned empty transcription.")
-                    : (true, text, "");
-            }
-            catch (Exception ex)
+            var models = GeminiProvider.GetOrderedCandidateModels();
+            string lastError = "Gemini STT failed.";
+
+            for (int i = 0; i < models.Count; i++)
             {
-                return (false, "", ex.Message);
+                string model = models[i];
+                try
+                {
+                    string url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={Uri.EscapeDataString(_apiKey)}";
+                    using var req = new HttpRequestMessage(HttpMethod.Post, url)
+                    {
+                        Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
+                    };
+                    using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
+
+                    using var resp = await _http.SendAsync(req, timeoutCts.Token);
+                    string body = await resp.Content.ReadAsStringAsync(timeoutCts.Token);
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        int status = (int)resp.StatusCode;
+                        lastError = $"Gemini STT HTTP {status}";
+                        if (i + 1 < models.Count && GeminiProvider.ShouldFallbackOnError(body, status))
+                        {
+                            continue;
+                        }
+                        return (false, "", lastError);
+                    }
+
+                    var root = JsonNode.Parse(body);
+                    string text = root?["candidates"]?[0]?["content"]?["parts"]?[0]?["text"]?.GetValue<string>()?.Trim() ?? "";
+                    return string.IsNullOrWhiteSpace(text)
+                        ? (false, "", "Gemini STT returned empty transcription.")
+                        : (true, text, "");
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (OperationCanceledException)
+                {
+                    lastError = "Gemini STT timed out.";
+                    if (i + 1 < models.Count) continue;
+                    return (false, "", lastError);
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex.Message;
+                    if (i + 1 < models.Count && GeminiProvider.ShouldFallbackOnError(ex.Message))
+                    {
+                        continue;
+                    }
+                    return (false, "", lastError);
+                }
             }
+
+            return (false, "", lastError);
         }
     }
 
@@ -172,6 +203,10 @@ namespace SlimeHelper
                     ? (false, "", "Groq Whisper returned empty transcription.")
                     : (true, text, "");
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 return (false, "", ex.Message);
@@ -221,12 +256,24 @@ namespace SlimeHelper
                 using var proc = Process.Start(psi);
                 if (proc == null) return (false, "", "Failed to start whisper-cli.");
 
-                var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
+                // Drain stderr asynchronously so whisper-cli progress output cannot fill the pipe buffer and deadlock.
+                proc.BeginErrorReadLine();
                 using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
-                await proc.WaitForExitAsync(timeoutCts.Token);
 
-                string text = (await stdoutTask).Trim();
+                string text;
+                var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+                try
+                {
+                    await proc.WaitForExitAsync(timeoutCts.Token);
+                    text = (await stdoutTask).Trim();
+                }
+                catch (OperationCanceledException)
+                {
+                    try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                    if (ct.IsCancellationRequested) throw;
+                    return (false, "", "whisper-cli timed out.");
+                }
                 return string.IsNullOrWhiteSpace(text)
                     ? (false, "", "whisper-cli returned empty output.")
                     : (true, text, "");
@@ -275,7 +322,7 @@ namespace SlimeHelper
             }
             if (mode == "gemini")
             {
-                return !string.IsNullOrWhiteSpace(settings.GeminiKey)
+                return !string.IsNullOrWhiteSpace(settings.GeminiKey) && settings.GeminiKey != "Enter your Key here!"
                     ? new GeminiSttProvider(settings.GeminiKey, httpClient, settings.ResponseLanguage)
                     : null;
             }
