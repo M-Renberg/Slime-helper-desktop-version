@@ -194,5 +194,33 @@ namespace SlimeHelper.Tests
                 0.5);
             Assert.True(pulseScale > 1.05);
         }
+
+        [Fact]
+        public void PaperDollResolver_SeparatesStaticLayersFromAnimatedFrames()
+        {
+            string stateDir = Path.Combine(_tempRoot, "ThrowSkin", "IDLE");
+            string layersDir = Path.Combine(stateDir, "Layers");
+            string throwDir = Path.Combine(layersDir, "Animations", "slime-throw");
+            Directory.CreateDirectory(throwDir);
+
+            File.WriteAllBytes(Path.Combine(layersDir, "base.png"), [0x89, 0x50, 0x4E, 0x47]);
+            File.WriteAllBytes(Path.Combine(throwDir, "arm-right-throw.png"), [0x89, 0x50, 0x4E, 0x47]);
+            File.WriteAllBytes(Path.Combine(throwDir, "hand-right-throw.png"), [0x89, 0x50, 0x4E, 0x47]);
+            File.WriteAllBytes(Path.Combine(throwDir, "slime-right-throw.png"), [0x89, 0x50, 0x4E, 0x47]);
+            File.WriteAllText(Path.Combine(throwDir, "animation.json"), """
+            {
+              "hideLayers": ["arm-right"],
+              "staticLayers": ["arm-right-throw.png", "hand-right-throw.png"],
+              "motion": { "type": "toss", "amplitudeY": 24, "speed": 1.5 }
+            }
+            """);
+
+            var resolved = PaperDollResolver.ResolveLayers(stateDir);
+            Assert.NotNull(resolved);
+            var anim = Assert.Single(resolved!.CustomAnimations);
+            Assert.Equal(2, anim.StaticLayers.Count);
+            Assert.Single(anim.Frames);
+            Assert.EndsWith("slime-right-throw.png", anim.Frames[0], StringComparison.OrdinalIgnoreCase);
+        }
     }
 }

@@ -23,12 +23,14 @@ namespace SlimeHelper
         public bool PingPong { get; set; } = true;
         public double DurationSec { get; set; } = 6.0;
         public List<string>? HideLayers { get; set; }
+        public List<string>? StaticLayers { get; set; }
         public PaperDollAnimationMotion? Motion { get; set; }
     }
 
     public sealed class PaperDollAnimationSpec
     {
         public required string Name { get; init; }
+        public List<string> StaticLayers { get; init; } = [];
         public List<string> Frames { get; init; } = [];
         public double Fps { get; init; } = 6.0;
         public bool PingPong { get; init; } = true;
@@ -248,10 +250,34 @@ namespace SlimeHelper
                         }
                     }
 
+                    var staticLayerPaths = new List<string>();
+                    var staticNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (cfg.StaticLayers != null)
+                    {
+                        foreach (string sName in cfg.StaticLayers)
+                        {
+                            if (string.IsNullOrWhiteSpace(sName)) continue;
+                            string trimmed = sName.Trim();
+                            var match = pngs.FirstOrDefault(p =>
+                                Path.GetFileName(p).Equals(trimmed, StringComparison.OrdinalIgnoreCase) ||
+                                Path.GetFileNameWithoutExtension(p).Equals(trimmed, StringComparison.OrdinalIgnoreCase));
+                            if (match != null && staticNames.Add(Path.GetFileName(match)))
+                            {
+                                staticLayerPaths.Add(match);
+                            }
+                        }
+                    }
+
+                    var animatedFrames = pngs
+                        .Where(p => !staticNames.Contains(Path.GetFileName(p)))
+                        .ToList();
+                    if (animatedFrames.Count == 0 && staticLayerPaths.Count == 0) continue;
+
                     results.Add(new PaperDollAnimationSpec
                     {
                         Name = Path.GetFileName(animDir),
-                        Frames = pngs,
+                        StaticLayers = staticLayerPaths,
+                        Frames = animatedFrames,
                         Fps = Math.Clamp(cfg.Fps <= 0 ? 6.0 : cfg.Fps, 1.0, 30.0),
                         PingPong = cfg.PingPong,
                         DurationSec = Math.Clamp(cfg.DurationSec <= 0 ? 6.0 : cfg.DurationSec, 1.5, 30.0),

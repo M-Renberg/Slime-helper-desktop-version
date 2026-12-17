@@ -1,0 +1,12 @@
+{
+  "fps": 4,
+  "pingPong": true,
+  "durationSec": 10,
+  "hideLayers": ["arm-left"],
+  "motion": {
+    "type": "tilt",
+    "amplitudeY": 5,
+    "rotationDeg": -1.5,
+    "speed": 1.1
+  }
+}

@@ -182,6 +182,7 @@ To keep community skins 100% safe (no arbitrary executable scripts), each animat
 | `pingPong` | `true` | Plays frames forward then backward (`01 → 02 → 03 → 02 → 01`). |
 | `durationSec` | `6` | How long the mini-act runs (`1.5`–`30` seconds). |
 | `hideLayers` | `[]` | Base layers to hide while this act plays (e.g. `["arm-left"]` or `["arm-right"]`). |
+| `staticLayers` | `[]` | PNGs inside the animation folder that stay anchored in place behind the animated prop (e.g. an arm holding or tossing an object). |
 | `motion.type` | `"none"` | Built-in 60 FPS motion preset: `"none"`, `"bob"` (vertical bounce), `"sway"` (pendulum rotation), `"toss"` (parabolic arc throw), `"tilt"` (gentle look/phone tilt), or `"pulse"` (breathing scale). |
 | `motion.amplitudeX` / `amplitudeY` | `0` / `12` | Horizontal and vertical travel in pixels. |
 | `motion.rotationDeg` | `8` | Rotation angle in degrees. |

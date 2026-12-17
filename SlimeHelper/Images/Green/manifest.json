@@ -1,0 +1,12 @@
+{
+  "id": "Green",
+  "name": "Green Slime",
+  "author": "SlimeHelper",
+  "version": "1.0.0",
+  "description": "Acid-green developer slime with 2.5D Paper-Doll layers and gooey bug-melting attitude.",
+  "scale": 1.0,
+  "eyeScale": 1.0,
+  "eyeOffsetX": 0.0,
+  "eyeOffsetY": 0.0,
+  "greeting": "Goo-morning! Let's melt some bugs."
+}

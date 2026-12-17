@@ -1,0 +1,12 @@
+{
+  "id": "Girl",
+  "name": "Slime Girl",
+  "author": "SlimeHelper",
+  "version": "1.0.0",
+  "description": "Full 2.5D Paper-Doll Slime Girl with cursor eye-tracking, blinking, hair sway, live lip-sync, and autonomous idle acts.",
+  "scale": 1.0,
+  "eyeScale": 1.0,
+  "eyeOffsetX": 0.0,
+  "eyeOffsetY": 0.0,
+  "greeting": "I'm ready! Let's go!"
+}

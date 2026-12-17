@@ -1,0 +1,18 @@
+{
+  "fps": 6,
+  "pingPong": true,
+  "durationSec": 8,
+  "hideLayers": ["arm-right"],
+  "staticLayers": [
+    "arm-right-throw-background.png",
+    "arm-right-throw.png",
+    "hand-right-throw.png"
+  ],
+  "motion": {
+    "type": "toss",
+    "amplitudeX": 2,
+    "amplitudeY": 24,
+    "rotationDeg": 16,
+    "speed": 1.5
+  }
+}

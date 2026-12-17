@@ -1,0 +1,12 @@
+{
+  "id": "Default",
+  "name": "Blue (Default)",
+  "author": "SlimeHelper",
+  "version": "1.0.0",
+  "description": "The classic blue desktop slime companion with 2.5D Paper-Doll layers and live lip-sync.",
+  "scale": 1.0,
+  "eyeScale": 1.0,
+  "eyeOffsetX": 0.0,
+  "eyeOffsetY": 0.0,
+  "greeting": "I'm blue dabidi dabida."
+}

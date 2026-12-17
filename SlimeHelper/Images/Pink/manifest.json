@@ -1,0 +1,12 @@
+{
+  "id": "Pink",
+  "name": "Pink Slime",
+  "author": "SlimeHelper",
+  "version": "1.0.0",
+  "description": "Fluffy pink slime companion with 2.5D Paper-Doll layers and cheerful energy.",
+  "scale": 1.0,
+  "eyeScale": 1.0,
+  "eyeOffsetX": 0.0,
+  "eyeOffsetY": 0.0,
+  "greeting": "Fabulous! I feel... different."
+}

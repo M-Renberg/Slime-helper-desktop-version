@@ -5013,9 +5013,10 @@ namespace SlimeHelper
                     .Select(spec => new LoadedCustomAnimation
                     {
                         Spec = spec,
+                        StaticLayers = spec.StaticLayers.Select(LoadFrozenBitmap).OfType<BitmapImage>().ToList(),
                         Frames = spec.Frames.Select(LoadFrozenBitmap).OfType<BitmapImage>().ToList()
                     })
-                    .Where(a => a.Frames.Count > 0)
+                    .Where(a => a.Frames.Count > 0 || a.StaticLayers.Count > 0)
                     .ToList()
             };
         }
@@ -5120,6 +5121,11 @@ namespace SlimeHelper
             _activeCustomAnim = null;
             _lastCustomAnimName = null;
             _lastCustomAnimFrameIdx = -1;
+            if (PdCustomAnimStaticHost != null)
+            {
+                PdCustomAnimStaticHost.Children.Clear();
+                PdCustomAnimStaticHost.Visibility = Visibility.Collapsed;
+            }
             if (PdCustomAnimImage != null)
             {
                 PdCustomAnimImage.Source = null;
@@ -5267,12 +5273,42 @@ namespace SlimeHelper
             }
 
             // Apply custom folder-based IDLE animation (IDLE/Layers/Animations/<name>/) + declarative motion script
-            bool showCustomAnim = _idleActMode == 3 && _activeCustomAnim != null && _activeCustomAnim.Frames.Count > 0;
+            bool showCustomAnim = _idleActMode == 3 && _activeCustomAnim != null &&
+                                  (_activeCustomAnim.Frames.Count > 0 || _activeCustomAnim.StaticLayers.Count > 0);
+            if (PdCustomAnimStaticHost != null)
+            {
+                if (showCustomAnim && _activeCustomAnim!.StaticLayers.Count > 0)
+                {
+                    if (_lastCustomAnimFrameIdx == -1)
+                    {
+                        PdCustomAnimStaticHost.Children.Clear();
+                        foreach (var bmp in _activeCustomAnim.StaticLayers)
+                        {
+                            PdCustomAnimStaticHost.Children.Add(new Image
+                            {
+                                Source = bmp,
+                                Stretch = Stretch.Uniform,
+                                IsHitTestVisible = false
+                            });
+                        }
+                    }
+                    PdCustomAnimStaticHost.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    if (PdCustomAnimStaticHost.Visibility == Visibility.Visible)
+                    {
+                        PdCustomAnimStaticHost.Visibility = Visibility.Collapsed;
+                        PdCustomAnimStaticHost.Children.Clear();
+                    }
+                }
+            }
+
             if (PdCustomAnimImage != null)
             {
-                if (showCustomAnim)
+                if (showCustomAnim && _activeCustomAnim!.Frames.Count > 0)
                 {
-                    var spec = _activeCustomAnim!.Spec;
+                    var spec = _activeCustomAnim.Spec;
                     var frames = _activeCustomAnim.Frames;
                     double elapsed = Math.Max(0, t - _idleActStartClock);
 
@@ -5975,6 +6011,7 @@ namespace SlimeHelper
     public sealed class LoadedCustomAnimation
     {
         public required PaperDollAnimationSpec Spec { get; init; }
+        public List<BitmapImage> StaticLayers { get; init; } = [];
         public List<BitmapImage> Frames { get; init; } = [];
     }
 

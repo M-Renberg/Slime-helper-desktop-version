@@ -426,6 +426,7 @@
             <Image x:Name="PdMotion1Image" Stretch="Uniform" IsHitTestVisible="False"/>
             <Image x:Name="PdMotion2Image" Stretch="Uniform" IsHitTestVisible="False"/>
             <Image x:Name="PdMotion3Image" Stretch="Uniform" IsHitTestVisible="False"/>
+            <Grid x:Name="PdCustomAnimStaticHost" Visibility="Collapsed" IsHitTestVisible="False"/>
             <Image x:Name="PdCustomAnimImage" Stretch="Uniform" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
                 <Image.RenderTransform>
                     <TransformGroup>
