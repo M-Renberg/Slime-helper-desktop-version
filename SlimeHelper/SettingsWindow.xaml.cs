@@ -110,6 +110,7 @@ namespace SlimeHelper
                 ? AgentHookPolicy.DefaultSafeCommandPrefixes
                 : s.AgentHookSafeCommandPrefixes;
             RefreshSkinsList(s.CurrentSkin);
+            LoadProgressionStyleControls();
 
             _mcpServers.Clear();
             if (s.McpServers != null)
@@ -445,6 +446,9 @@ namespace SlimeHelper
             if (s.AgentHookHubEnabled) _mainWindow.StartAgentHookHub();
             else _mainWindow.StopAgentHookHub();
 
+            SaveProgressionStyleControls();
+            _mainWindow.ApplyActiveProgressionVisuals();
+
             _mainWindow.StartDiscordBridgeIfConfigured();
             _mainWindow.RefreshPhase5MenuChecks();
 
@@ -557,6 +561,87 @@ namespace SlimeHelper
             {
                 SkinStatusText.Text = $"⚠️ Could not open skins folder: {ex.Message}";
             }
+        }
+
+        private sealed record UnlockComboItem(string Id, string Label, bool IsUnlocked)
+        {
+            public override string ToString() => Label;
+        }
+
+        private void LoadProgressionStyleControls()
+        {
+            var prog = _mainWindow.LoadProgression();
+            var (lvl, xpIn, xpNeed) = SlimeProgressionService.ComputeLevelState(prog.TotalXp);
+            string title = SlimeProgressionService.GetTitleForLevel(lvl);
+            var activeTheme = SlimeProgressionService.GetActiveTheme(prog);
+
+            // Apply unified theme to SettingsWindow
+            Background = MainWindow.BrushFromHex(activeTheme.WindowBgHex, System.Windows.Media.Brushes.Black);
+            Foreground = MainWindow.BrushFromHex(activeTheme.TextPrimaryHex, System.Windows.Media.Brushes.White);
+
+            ProgressionSummaryText.Text =
+                $"Lvl {lvl} · {title} · {xpIn}/{xpNeed} XP · Streak: {prog.DailyStreak}d (Freezes: {prog.StreakFreezes}/{SlimeProgressionService.MaxStreakFreezes})";
+
+            PopulateUnlockCombo(
+                ThemeCombo,
+                SlimeProgressionService.Themes.Select(t => (t.Id, t.DisplayName, t.RequiredLevel)),
+                lvl,
+                prog.SelectedThemeId);
+            PopulateUnlockCombo(
+                BurstCombo,
+                SlimeProgressionService.Bursts.Select(b => (b.Id, b.DisplayName, b.RequiredLevel)),
+                lvl,
+                prog.SelectedBurstId);
+            PopulateUnlockCombo(
+                AuraCombo,
+                SlimeProgressionService.Auras.Select(a => (a.Id, a.DisplayName, a.RequiredLevel)),
+                lvl,
+                prog.SelectedAuraId);
+            PopulateUnlockCombo(
+                ToneCombo,
+                SlimeProgressionService.Tones.Select(t => (t.Id, t.DisplayName, t.RequiredLevel)),
+                lvl,
+                prog.SelectedToneId);
+        }
+
+        private static void PopulateUnlockCombo(
+            ComboBox combo,
+            IEnumerable<(string Id, string Name, int ReqLevel)> items,
+            int currentLevel,
+            string selectedId)
+        {
+            var list = items.Select(x =>
+            {
+                bool unlocked = currentLevel >= x.ReqLevel;
+                string label = unlocked ? x.Name : $"{x.Name} [Locked · Lvl {x.ReqLevel}]";
+                return new UnlockComboItem(x.Id, label, unlocked);
+            }).ToList();
+
+            combo.ItemsSource = list;
+            combo.SelectedItem = list.FirstOrDefault(x => x.Id.Equals(selectedId, StringComparison.OrdinalIgnoreCase) && x.IsUnlocked)
+                                 ?? list.FirstOrDefault(x => x.IsUnlocked)
+                                 ?? list.FirstOrDefault();
+        }
+
+        private void SaveProgressionStyleControls()
+        {
+            try
+            {
+                var mem = _brainManager.LoadMemory();
+                mem.Progression ??= new SlimeProgression();
+
+                if (ThemeCombo.SelectedItem is UnlockComboItem themeItem && themeItem.IsUnlocked)
+                    mem.Progression.SelectedThemeId = themeItem.Id;
+                if (BurstCombo.SelectedItem is UnlockComboItem burstItem && burstItem.IsUnlocked)
+                    mem.Progression.SelectedBurstId = burstItem.Id;
+                if (AuraCombo.SelectedItem is UnlockComboItem auraItem && auraItem.IsUnlocked)
+                    mem.Progression.SelectedAuraId = auraItem.Id;
+                if (ToneCombo.SelectedItem is UnlockComboItem toneItem && toneItem.IsUnlocked)
+                    mem.Progression.SelectedToneId = toneItem.Id;
+
+                _brainManager.SaveMemory(mem);
+            }
+            catch { }
         }
     }
 }

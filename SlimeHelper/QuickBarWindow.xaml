@@ -12,7 +12,8 @@
         ResizeMode="NoResize"
         PreviewKeyDown="Window_PreviewKeyDown"
         Deactivated="Window_Deactivated">
-    <Border Margin="14"
+    <Border x:Name="RootBorder"
+            Margin="14"
             CornerRadius="14"
             Background="#F5181B28"
             BorderBrush="#3C4466"

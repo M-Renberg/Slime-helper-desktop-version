@@ -1,11 +1,11 @@
 # SlimeHelper – Genomförda Faser & Historik (Fas 1–13)
 
-Den här filen arkiverar allt som redan är byggt, verifierat och levererat i SlimeHelper (Fas 1–13, motsvarande **19 av 22** roadmap-punkter samt **111 automatiska xUnit-tester**).  
+Den här filen arkiverar allt som redan är byggt, verifierat och levererat i SlimeHelper (Fas 1–13, motsvarande **20 av 22** roadmap-punkter samt **119 automatiska xUnit-tester**).  
 För aktuella kvarvarande mål och planer, se [ROADMAP.md](ROADMAP.md).
 
 ---
 
-## Översikt av avklarade roadmap-punkter (19 / 22)
+## Översikt av avklarade roadmap-punkter (20 / 22)
 
 | Prio | # | Funktion | Kategori | Fas | Nyckelklasser / Filer |
 | :--- | :-: | :--- | :--- | :-: | :--- |
@@ -24,6 +24,7 @@ För aktuella kvarvarande mål och planer, se [ROADMAP.md](ROADMAP.md).
 | **P2** | **#11** | ✅ Opt-in lokal aktivitetstidslinje + `Windows.Media.Ocr` i delad SQLite (`slime.db`) | Kontext | Fas 10 | `SlimeDatabase.cs`, `ActivityTimelineService.cs`, `WindowsOcrService.cs` |
 | **P2** | **#16** | ✅ E-postintegration (Gmail REST API v1: sök, läs & Human-in-the-Loop-utkast) | Integrationer | Fas 10 | `GmailService.cs`, `/gmail`, `search_emails`/`read_email`/`create_email_draft` |
 | **P3** | **#3** | ✅ Portabelt `.slimeskin`-paketformat (ZIP + `manifest.json` + drag-and-drop + Skin Manager) | Avatar | Fas 11 | `SlimeSkinService.cs`, `SettingsWindow.xaml`, `docs/SLIMESKIN_GUIDE.md` |
+| **P3** | **#5** | ✅ "Dev-Tamagotchi"-progression: universella XP/streaks, achievements, hover XP-bar & Unified App Themes | Retention | Fas 11 | `SlimeProgressionService.cs`, `MainWindow.xaml`, `ChatWindow.xaml`, `SettingsWindow.xaml` |
 | **P3** | **#6** | ✅ Global Quick Command Bar (`Alt+Space`) i Raycast/Spotlight-stil | UX & Fart | Fas 11 | `QuickBarWindow.xaml`, `QuickBarWindow.xaml.cs`, `MainWindow.xaml.cs` |
 | **P3** | **#7** | ✅ "Context-on-Cursor": läs markerad text & aktivt fönster automatiskt | UX & Fart | Fas 11 | `DesktopContextCapture.cs`, `QuickBarWindow.xaml.cs` |
 | **P2** | **#21** | ✅ Full WSL-integration (`\\wsl.localhost\` + `wsl.exe`) & GitHub i WSL | Utveckling / WSL | Fas 12 | `WslBridgeService.cs`, `GitHubService.cs`, `/wsl` |
@@ -87,7 +88,8 @@ För aktuella kvarvarande mål och planer, se [ROADMAP.md](ROADMAP.md).
 - **#16 E-postintegration (Gmail API):** Beroendefri `GmailService.cs` (0 nya NuGet-paket, återanvänder `Google.Apis.Auth` + `credentials.json` med separat `gmail_token.json`), `search_emails` + `read_email` (read-only), `create_email_draft` (alltid Human-in-the-Loop-bekräftelse, RFC 2822 UTF-8 MIME), `/gmail` och opt-in-reglage i `SettingsWindow`.
 
 ## Fas 11 (delvis) – `.slimeskin`, Snabbkommandon & Context-on-Cursor ✅
-- **#3 Portabelt `.slimeskin`-paketformat & Skin Manager (`SlimeSkinService.cs`):** ZIP-baserat `.slimeskin`-format med `manifest.json` (namn, författare, hälsning, valfri `personaPrompt`, egna `.wav`-ljud), säker Zip-Slip- och filändelsevalidering, upptäckt i både inbyggda `Images/` och `%LOCALAPPDATA%\SlimeHelper\Skins\`, drag-and-drop-import direkt på Slime, export, Skin Manager i `SettingsWindow`, rensad `SlimeHelper.csproj` med wildcards (629 → 45 rader) och komplett skaparguide i `docs/SLIMESKIN_GUIDE.md`.
+- **#3 Portabelt `.slimeskin`-paketformat & Skin Manager (`SlimeSkinService.cs`):** ZIP-baserat `.slimeskin`-format med `manifest.json` (namn, författare, hälsning, valfri `personaPrompt`, egna `.wav`-ljud), säker Zip-Slip- och filändelsevalidering, upptäckt i både inbyggda `Images/` och `%LOCALAPPDATA%\SlimeHelper\Skins\`, drag-and-drop-import direkt på Slime, export, Skin Manager i `SettingsWindow`, rensad `SlimeHelper.csproj` med wildcards (629 → 45 rader), `IDLE/Layers/Animations/<name>/` med `staticLayers` + 14 `animation.json`-rörelsetyper och komplett engelsk guide i `docs/SLIMESKIN_GUIDE.md`.
+- **#5 "Dev-Tamagotchi"-progression (`SlimeProgressionService.cs`):** Universella XP-källor (kontor, gaming, vardag + dev-bonus), mjuk XP-kurva med universella titlar (*Pocket Slime → Mythic Slime*), daglig inchecknings-streak med Weekend Grace & automatisk Streak Freeze, 11 Achievements, Hover XP-bar på Slime, 100 % skin-oberoende upplåsningar (**Unified App Themes** för Pratbubbla + Chat + QuickBar + Settings, Poke & Milestone Bursts, Subtil statisk Aura, Tone Packs), Profil-badge i `ChatWindow`, `/stats` och *Progression & Style* i `SettingsWindow`.
 - **#6 Global Quick Command Bar (`Alt+Space`):** Kantlös, alltid-redo Raycast/Spotlight-kommandorad (`QuickBarWindow.xaml` / `.xaml.cs`) med konfigurerbar global hotkey i `SettingsWindow`, snabbkommandon (`/note`, `/remind`, `/screen`, `/brief`, `/skill`, `/ask`), minisvar med **Copy** och **Continue in Chat →** samt `Esc`/blur-stängning.
 - **#7 Context-on-Cursor (`DesktopContextCapture.cs`):** Läser aktivt fönster + markerad text innan Quick Bar öppnas (Windows UI Automation `TextPattern` primärt + urklipps-bevarande `Ctrl+C`-fallback med skydd mot terminal-`SIGINT`, bilder/fillistor och full **Privacy Guard**), visat som löstagbar kontext-chip.
 

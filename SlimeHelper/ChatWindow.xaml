@@ -110,7 +110,8 @@
     </Window.Resources>
 
     <!-- Main Container with rounded border & shadow -->
-    <Border Background="#161722"
+    <Border x:Name="ChatRootBorder"
+            Background="#161722"
             BorderBrush="#2C3044"
             BorderThickness="1"
             CornerRadius="12">
@@ -129,7 +130,8 @@
             </Grid.RowDefinitions>
 
             <!-- 1. Custom Title Bar -->
-            <Border Grid.Row="0"
+            <Border x:Name="ChatTitleBarBorder"
+                    Grid.Row="0"
                     Background="#1E202E"
                     CornerRadius="12,12,0,0"
                     BorderBrush="#2C3044"
@@ -161,6 +163,22 @@
                                        FontSize="10.5"
                                        FontWeight="SemiBold"
                                        Foreground="#A5B4FC"/>
+                        </Border>
+                        <Border x:Name="ProgressionBadgeBorder"
+                                Background="#262A3E"
+                                BorderBrush="#383E58"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="8,2"
+                                Margin="6,0,0,0"
+                                VerticalAlignment="Center"
+                                ToolTip="Type /stats for full progression details">
+                            <TextBlock x:Name="ProgressionBadgeText"
+                                       Text="Lvl 1 · Pocket Slime"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="#C9D4F5"
+                                       VerticalAlignment="Center"/>
                         </Border>
                     </StackPanel>
 

@@ -53,6 +53,7 @@ namespace SlimeHelper
             _calendarWatcher = calendarWatcher;
             _gitHubWatcher = gitHubWatcher;
             _gitHubService = gitHubWatcher?.Service ?? new GitHubService();
+            ApplyTheme(_mainWindow.GetActiveThemePalette(), _mainWindow.LoadProgression());
 
             // Subscribe to MainWindow AI pipeline events (unsubscribed cleanly in OnClosed)
             _mainWindow.AiStatusChanged += OnAiStatusChanged;
@@ -827,6 +828,12 @@ namespace SlimeHelper
                 }
 
                 AddSystemMessage("Usage: `/gmail [status|on|off|search <query>]`.");
+                return;
+            }
+
+            if (lower == "/stats" || lower == "/xp")
+            {
+                AddSystemMessage(SlimeProgressionService.BuildStatsReport(_mainWindow.LoadProgression()));
                 return;
             }
 
@@ -2102,6 +2109,39 @@ namespace SlimeHelper
             catch { }
 
             return null;
+        }
+
+        public void ApplyTheme(SlimeThemePalette theme, SlimeProgression? prog = null)
+        {
+            if (ChatRootBorder != null)
+            {
+                ChatRootBorder.Background = MainWindow.BrushFromHex(theme.WindowBgHex, Brushes.Black);
+                ChatRootBorder.BorderBrush = MainWindow.BrushFromHex(theme.BorderHex, Brushes.Gray);
+            }
+            if (ChatTitleBarBorder != null)
+            {
+                ChatTitleBarBorder.Background = MainWindow.BrushFromHex(theme.PanelBgHex, Brushes.Black);
+                ChatTitleBarBorder.BorderBrush = MainWindow.BrushFromHex(theme.BorderHex, Brushes.Gray);
+            }
+            if (ProgressionBadgeBorder != null)
+            {
+                ProgressionBadgeBorder.Background = MainWindow.BrushFromHex(theme.PanelBgHex, Brushes.Black);
+                ProgressionBadgeBorder.BorderBrush = MainWindow.BrushFromHex(theme.AccentHex, Brushes.MediumSeaGreen);
+            }
+            if (ProgressionBadgeText != null)
+            {
+                ProgressionBadgeText.Foreground = MainWindow.BrushFromHex(theme.TextPrimaryHex, Brushes.White);
+            }
+            RefreshProgressionBadge(prog ?? _mainWindow.LoadProgression());
+        }
+
+        public void RefreshProgressionBadge(SlimeProgression prog)
+        {
+            if (ProgressionBadgeText == null) return;
+            var (lvl, _, _) = SlimeProgressionService.ComputeLevelState(prog.TotalXp);
+            string title = SlimeProgressionService.GetTitleForLevel(lvl);
+            string streakPart = prog.DailyStreak > 0 ? $" · {prog.DailyStreak}d" : "";
+            ProgressionBadgeText.Text = $"Lvl {lvl} · {title}{streakPart}";
         }
 
         public void AddSystemMessage(string text)

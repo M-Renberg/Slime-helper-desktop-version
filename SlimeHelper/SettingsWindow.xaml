@@ -333,6 +333,34 @@
                         </WrapPanel>
                         <TextBlock x:Name="SkinStatusText" FontSize="12" Foreground="#9AA3C2" TextWrapping="Wrap" Margin="0,0,0,6"
                                    Text="Tip: You can also drag-and-drop any .slimeskin file directly onto Slime on your desktop."/>
+
+                        <TextBlock Text="Progression &amp; Style (Dev-Tamagotchi)" FontWeight="SemiBold" Margin="0,14,0,4"/>
+                        <TextBlock x:Name="ProgressionSummaryText" FontSize="12" Foreground="#9AA3C2" Margin="0,0,0,8"
+                                   Text="Lvl 1 · Pocket Slime · 0 / 100 XP · Streak: 0d"/>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Unified App Theme:" VerticalAlignment="Center" Margin="0,0,8,6"/>
+                            <ComboBox x:Name="ThemeCombo" Grid.Row="0" Grid.Column="1" Margin="0,0,0,6"/>
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Poke &amp; Milestone Burst:" VerticalAlignment="Center" Margin="0,0,8,6"/>
+                            <ComboBox x:Name="BurstCombo" Grid.Row="1" Grid.Column="1" Margin="0,0,0,6"/>
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Subtle Static Aura:" VerticalAlignment="Center" Margin="0,0,8,6"/>
+                            <ComboBox x:Name="AuraCombo" Grid.Row="2" Grid.Column="1" Margin="0,0,0,6"/>
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Tone Pack:" VerticalAlignment="Center" Margin="0,0,8,6"/>
+                            <ComboBox x:Name="ToneCombo" Grid.Row="3" Grid.Column="1" Margin="0,0,0,6"/>
+                        </Grid>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

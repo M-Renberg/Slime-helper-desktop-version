@@ -10,7 +10,9 @@
         ShowInTaskbar="False"
         AllowDrop="True"
         DragOver="Window_DragOver"
-        Drop="Window_Drop">
+        Drop="Window_Drop"
+        MouseEnter="Window_MouseEnter"
+        MouseLeave="Window_MouseLeave">
 
     <Window.ContextMenu>
         <ContextMenu
@@ -445,5 +447,50 @@
                 VerticalAlignment="Top"
                 IsHitTestVisible="False"
                 ClipToBounds="False"/>
+
+        <!-- Hover XP Bar Pill (#5 Dev-Tamagotchi) -->
+        <Border x:Name="HoverXpPill"
+                Grid.Row="1"
+                Visibility="Collapsed"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Margin="0,0,0,2"
+                Padding="8,4"
+                CornerRadius="8"
+                Background="#E8151824"
+                BorderBrush="#353D5C"
+                BorderThickness="1"
+                IsHitTestVisible="False">
+            <StackPanel Width="148">
+                <Grid Margin="0,0,0,3">
+                    <TextBlock x:Name="HoverXpTitleText"
+                               Text="Lvl 1 · Pocket Slime"
+                               FontSize="10"
+                               FontWeight="SemiBold"
+                               Foreground="#F2F4FF"
+                               TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Left"/>
+                    <TextBlock x:Name="HoverXpStreakText"
+                               Text="1d"
+                               FontSize="10"
+                               Foreground="#9AA3C2"
+                               HorizontalAlignment="Right"/>
+                </Grid>
+                <ProgressBar x:Name="HoverXpBar"
+                             Height="5"
+                             Minimum="0"
+                             Maximum="100"
+                             Value="0"
+                             Background="#262C42"
+                             Foreground="#2E7D5B"
+                             BorderThickness="0"/>
+                <TextBlock x:Name="HoverXpValueText"
+                           Text="0 / 100 XP"
+                           FontSize="9.5"
+                           Foreground="#9AA3C2"
+                           HorizontalAlignment="Center"
+                           Margin="0,2,0,0"/>
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

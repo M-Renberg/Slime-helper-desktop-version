@@ -310,6 +310,7 @@ namespace SlimeHelper
             LoadSettings();
             LoadAnimations();
             RefreshSkinsMenu();
+            ApplyActiveProgressionVisuals();
             StartMotionLoop();
             UpdateCliMenuItem();
             var settings = LoadFullSettings();
@@ -366,6 +367,8 @@ namespace SlimeHelper
                     "STREAK" => "code_streak",
                     _ => null
                 };
+                if (trigger == "break_due") GrantProgressionXp("break_taken");
+                else if (trigger == "code_streak") GrantProgressionXp("session_15m", sessionMinutes: 15);
                 if (trigger != null) PublishAutomationEvent(new SlimeEvent(trigger, "ActivityWatcher", msg));
             };
             _codeWatcher.OnReaction += (status, msg) =>
@@ -434,6 +437,7 @@ namespace SlimeHelper
                 Dispatcher.Invoke(() =>
                 {
                     RecordMoodEvent("CI_SUCCESS");
+                    GrantProgressionXp("ci_green", celebrateBurst: true);
                     PlaySounds("Idle.wav");
                     string? repoLabel = GitHubService.TryGetRepoNameFromUrl(run.HtmlUrl);
                     string repoPrefix = !string.IsNullOrEmpty(repoLabel) ? $"{repoLabel}: " : "";
@@ -631,9 +635,10 @@ namespace SlimeHelper
                 await Task.Delay(500);
                 if (_servicesDisposed) return;
 
-                // 1. Dynamic welcome greeting based on day, time of day, and absence duration
+                // 1. Dynamic welcome greeting + daily progression check-in (Weekend Grace + Streak Freeze)
                 TimeSpan? awayDuration = null;
                 string? userName = null;
+                ProgressionGrantResult? checkInResult = null;
                 try
                 {
                     var mem = _brainManager.LoadMemory();
@@ -644,9 +649,20 @@ namespace SlimeHelper
                         if (diff.TotalSeconds > 0) awayDuration = diff;
                     }
                     mem.LastSeenAtUtc = DateTime.UtcNow;
+                    checkInResult = SlimeProgressionService.RecordDailyCheckIn(mem.Progression, DateTime.Now);
                     _brainManager.SaveMemory(mem);
                 }
                 catch { }
+
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_servicesDisposed) return;
+                    ApplyActiveProgressionVisuals();
+                    if (checkInResult != null && checkInResult.HasCelebration)
+                    {
+                        CelebrateProgressionResult(checkInResult);
+                    }
+                });
 
                 var (greetStatus, greetMsg) = SlimeResponses.PickStartupGreeting(DateTime.Now, awayDuration, userName);
                 await Dispatcher.InvokeAsync(() =>
@@ -846,7 +862,8 @@ namespace SlimeHelper
         {
             isInteracting = true;
             SpeechText.Text = text;
-            SpeechText.Foreground = Brushes.Black;
+            var activeTheme = GetActiveThemePalette();
+            SpeechText.Foreground = BrushFromHex(activeTheme.BubbleTextHex, Brushes.Black);
             SpeechBubble.Visibility = Visibility.Visible;
             TriggerTalkingForText(text, emotion);
             ShowSlimeReaction(emotion, "");
@@ -1270,12 +1287,20 @@ namespace SlimeHelper
 
             var (emotion, phrase, impact, emote) = SlimeResponses.GetPokeComboReaction(_pokeStreak, currentSkin, rng);
             RecordMoodEvent(_pokeStreak <= 2 ? "POKE_GENTLE" : "POKE_SPAM");
+            if (_pokeStreak <= 2) GrantProgressionXp("daily_poke");
 
             PlaySounds(emotion == "SCARED" ? "Warning.wav" : "Poke.wav");
             TriggerImpact(impact);
 
             int particleCount = _pokeStreak >= 5 ? 4 : (_pokeStreak >= 3 ? 3 : 2);
-            SpawnEmoteBurst(emote, particleCount, spin: _pokeStreak >= 5);
+            if (_pokeStreak <= 2)
+            {
+                SpawnThemedBurst(particleCount);
+            }
+            else
+            {
+                SpawnEmoteBurst(emote, particleCount, spin: _pokeStreak >= 5);
+            }
 
             ShowTempMessage(phrase, emotion, 4);
         }
@@ -1304,6 +1329,186 @@ namespace SlimeHelper
                 MoodChanged?.Invoke(memory);
             }
             catch { }
+        }
+
+        public SlimeProgression LoadProgression()
+        {
+            try
+            {
+                var mem = _brainManager.LoadMemory();
+                return mem.Progression ?? new SlimeProgression();
+            }
+            catch
+            {
+                return new SlimeProgression();
+            }
+        }
+
+        public SlimeThemePalette GetActiveThemePalette() =>
+            SlimeProgressionService.GetActiveTheme(LoadProgression());
+
+        public static SolidColorBrush BrushFromHex(string? hex, SolidColorBrush fallback)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(hex))
+                {
+                    var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+                    brush.Freeze();
+                    return brush;
+                }
+            }
+            catch { }
+            return fallback;
+        }
+
+        public void GrantProgressionXp(string eventType, int sessionMinutes = 0, bool celebrateBurst = false)
+        {
+            try
+            {
+                var mem = _brainManager.LoadMemory();
+                mem.Progression ??= new SlimeProgression();
+                var res = SlimeProgressionService.RecordEvent(mem.Progression, eventType, DateTime.Now, DateTime.UtcNow, sessionMinutes);
+                _brainManager.SaveMemory(mem);
+
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (_servicesDisposed) return;
+                    RefreshHoverXpBar(mem.Progression);
+                    _chatWindow?.RefreshProgressionBadge(mem.Progression);
+                    if (celebrateBurst) SpawnThemedBurst(4);
+                    if (res.HasCelebration) CelebrateProgressionResult(res);
+                });
+            }
+            catch { }
+        }
+
+        private void CelebrateProgressionResult(ProgressionGrantResult res)
+        {
+            if (_servicesDisposed) return;
+            SpawnThemedBurst(6);
+            PlaySounds("Idle.wav");
+
+            string msg;
+            if (res.LeveledUp)
+            {
+                string unlocks = res.NewlyUnlockedItems.Count > 0
+                    ? $" Unlocked: {string.Join(", ", res.NewlyUnlockedItems)}!"
+                    : "";
+                msg = $"Level {res.NewLevel}! New title: {res.NewTitle}!{unlocks}";
+            }
+            else if (res.NewlyUnlockedAchievements.Count > 0)
+            {
+                var ach = res.NewlyUnlockedAchievements[0];
+                msg = $"Achievement unlocked: {ach.Name} (+{ach.BonusXp} XP)!";
+            }
+            else
+            {
+                return;
+            }
+
+            if (!VoiceService.IsRecording && !_isAiBusy)
+            {
+                ShowTempMessage(msg, "HURRAY", 6);
+            }
+            _chatWindow?.AddSystemMessage($"[Progression] {msg}");
+        }
+
+        public void SpawnThemedBurst(int count = 3)
+        {
+            var burst = SlimeProgressionService.GetActiveBurst(LoadProgression());
+            string symbol = burst.Symbols.Length > 0 ? burst.Symbols[rng.Next(burst.Symbols.Length)] : "✨";
+            SpawnEmoteBurst(symbol, count, spin: false);
+        }
+
+        public void ApplyActiveProgressionVisuals()
+        {
+            var prog = LoadProgression();
+            var theme = SlimeProgressionService.GetActiveTheme(prog);
+            var aura = SlimeProgressionService.GetActiveAura(prog);
+
+            // 1. Speech Bubble Theme
+            if (SpeechBubble != null)
+            {
+                SpeechBubble.Background = BrushFromHex(theme.BubbleBgHex, Brushes.White);
+                SpeechBubble.BorderBrush = BrushFromHex(theme.BubbleBorderHex, Brushes.Black);
+            }
+            if (SpeechText != null)
+            {
+                SpeechText.Foreground = BrushFromHex(theme.BubbleTextHex, Brushes.Black);
+            }
+
+            // 2. Subtle Static Aura (zero flying particles)
+            System.Windows.Media.Effects.DropShadowEffect? auraEffect = null;
+            if (!string.IsNullOrWhiteSpace(aura.GlowColorHex))
+            {
+                try
+                {
+                    auraEffect = new System.Windows.Media.Effects.DropShadowEffect
+                    {
+                        Color = (Color)ColorConverter.ConvertFromString(aura.GlowColorHex),
+                        ShadowDepth = 0,
+                        BlurRadius = aura.BlurRadius,
+                        Opacity = aura.Opacity
+                    };
+                }
+                catch { }
+            }
+            if (PaperDollHost != null) PaperDollHost.Effect = auraEffect;
+            if (SlimeImage != null) SlimeImage.Effect = auraEffect;
+
+            // 3. Hover XP Pill Theme + live values
+            if (HoverXpPill != null)
+            {
+                HoverXpPill.Background = BrushFromHex(theme.WindowBgHex, Brushes.Black);
+                HoverXpPill.BorderBrush = BrushFromHex(theme.BorderHex, Brushes.Gray);
+            }
+            if (HoverXpBar != null)
+            {
+                HoverXpBar.Foreground = BrushFromHex(theme.AccentHex, Brushes.MediumSeaGreen);
+            }
+            if (HoverXpTitleText != null) HoverXpTitleText.Foreground = BrushFromHex(theme.TextPrimaryHex, Brushes.White);
+            if (HoverXpStreakText != null) HoverXpStreakText.Foreground = BrushFromHex(theme.TextMutedHex, Brushes.LightGray);
+            if (HoverXpValueText != null) HoverXpValueText.Foreground = BrushFromHex(theme.TextMutedHex, Brushes.LightGray);
+
+            RefreshHoverXpBar(prog);
+
+            // 4. Sync Unified Theme to open child windows
+            _chatWindow?.ApplyTheme(theme, prog);
+            _quickBarWindow?.ApplyTheme(theme);
+        }
+
+        private void RefreshHoverXpBar(SlimeProgression? prog = null)
+        {
+            prog ??= LoadProgression();
+            var (lvl, xpIn, xpNeed) = SlimeProgressionService.ComputeLevelState(prog.TotalXp);
+            string title = SlimeProgressionService.GetTitleForLevel(lvl);
+
+            if (HoverXpTitleText != null) HoverXpTitleText.Text = $"Lvl {lvl} · {title}";
+            if (HoverXpStreakText != null) HoverXpStreakText.Text = prog.DailyStreak > 0 ? $"{prog.DailyStreak}d" : "";
+            if (HoverXpBar != null)
+            {
+                HoverXpBar.Maximum = xpNeed;
+                HoverXpBar.Value = xpIn;
+            }
+            if (HoverXpValueText != null) HoverXpValueText.Text = $"{xpIn} / {xpNeed} XP";
+        }
+
+        private void Window_MouseEnter(object sender, MouseEventArgs e)
+        {
+            if (HoverXpPill != null)
+            {
+                RefreshHoverXpBar();
+                HoverXpPill.Visibility = Visibility.Visible;
+            }
+        }
+
+        private void Window_MouseLeave(object sender, MouseEventArgs e)
+        {
+            if (HoverXpPill != null)
+            {
+                HoverXpPill.Visibility = Visibility.Collapsed;
+            }
         }
 
         public SlimeMemory GetCurrentMoodMemory()
@@ -2923,6 +3128,7 @@ namespace SlimeHelper
                         string notesFile = Path.Combine(_brainManager.GetGeneralNotesFolder(), "quick_notes.md");
                         Directory.CreateDirectory(Path.GetDirectoryName(notesFile)!);
                         File.AppendAllText(notesFile, $"\n- [{DateTime.Now:yyyy-MM-dd HH:mm}] {noteContent}\n");
+                        GrantProgressionXp("note_or_todo", celebrateBurst: true);
                         ShowTempMessage("Saved quick note!", "NOTES", 3, speakIfTtsEnabled: false);
                         onCompleted($"📝 Saved note to quick_notes.md:\n{parsed.Payload}");
                         return;
@@ -2937,6 +3143,7 @@ namespace SlimeHelper
                         }
                         var (whenPart, msgPart) = SlimeBrainManager.SplitReminderCommand(parsed.Payload);
                         var (ok, msg, _) = _brainManager.AddReminder(whenPart, msgPart);
+                        if (ok) GrantProgressionXp("note_or_todo", celebrateBurst: true);
                         onCompleted(ok ? $"⏰ {msg}" : $"⚠️ {msg}");
                         return;
                     }
@@ -3056,6 +3263,7 @@ namespace SlimeHelper
                         ev == "stop" ? "agent_finished" : "agent_notification",
                         AgentHookPolicy.FormatAgentName(req.Agent),
                         summary));
+                    if (ev == "stop") GrantProgressionXp("agent_stop");
                 });
                 return new AgentHookDecision { Decision = "ack", Reason = "Notified user.", Source = "ack" };
             }
@@ -3528,6 +3736,12 @@ namespace SlimeHelper
                     {
                         systemBuilder.AppendLine($"[Active Skin Persona ({_activeSkin.DisplayName})] {_activeSkin.Manifest.PersonaPrompt}");
                     }
+                    var activeTone = SlimeProgressionService.GetActiveTone(LoadProgression());
+                    if (!string.IsNullOrWhiteSpace(activeTone.PromptInstruction))
+                    {
+                        systemBuilder.AppendLine($"[Active Tone Pack ({activeTone.DisplayName})] {activeTone.PromptInstruction}");
+                    }
+                    GrantProgressionXp("chat_message");
                     if (!string.IsNullOrWhiteSpace(memoryContext)) systemBuilder.AppendLine(memoryContext);
                     if (!string.IsNullOrWhiteSpace(ragContext)) systemBuilder.AppendLine(ragContext);
                     if (!string.IsNullOrWhiteSpace(standardContext)) systemBuilder.AppendLine(standardContext);

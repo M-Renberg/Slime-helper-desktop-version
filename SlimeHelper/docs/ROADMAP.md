@@ -1,36 +1,27 @@
 # SlimeHelper – Utvecklingsroadmap (Aktiva & Kvarvarande Mål)
 
 Den här filen fokuserar på **nästa steg** för SlimeHelper.  
-Allt som redan är byggt och levererat (Fas 1–13, **19 av 22 punkter**) finns arkiverat i [COMPLETED_ROADMAP.md](COMPLETED_ROADMAP.md).
+Allt som redan är byggt och levererat (Fas 1–13, **20 av 22 punkter**) finns arkiverat i [COMPLETED_ROADMAP.md](COMPLETED_ROADMAP.md).
 
 ---
 
 ## Nuläge i korthet
-- **Plattform & Data:** `.NET 10 / WPF`, single-instance `Mutex`, delad lokal SQLite (`slime.db` via Windows `winsqlite3.dll` i WAL-läge med `FTS5`), Windows DPAPI-krypterade nycklar och **111 automatiska xUnit-tester**.
+- **Plattform & Data:** `.NET 10 / WPF`, single-instance `Mutex`, delad lokal SQLite (`slime.db` via Windows `winsqlite3.dll` i WAL-läge med `FTS5`), Windows DPAPI-krypterade nycklar och **119 automatiska xUnit-tester**.
 - **Agent & Integrationer:** Parallell agentloop (`SlimeAgentRunner`, `ParallelToolExecutor`, `BackgroundAgentQueue`), Hybrid modell-routing (`Fast`/`Smart`), Hybrid RAG (`FTS5` + binära SIMD-vektorer), MCP 2.0 (`stdio` + Streamable HTTP), Skills, Event-regler (`/rules`), Aktivitetstidslinje + opt-in lokal OCR (`/timeline`), **full WSL + WSL-GitHub**, **Agent Control Tower (`/hooks` + `slime hook`)**, Google Calendar (samma-dag spontan koll), Gmail (sök/läs/utkast), GitHub, Slack och Discord-brygga med fjärrgodkännande-knappar.
 - **Röst & UX:** 100 % gratis röststack (Kitten TTS 2 Tiny `Serena` med bakgrunds-pre-warm → Edge Neural `Ava` → SAPI) med realtids-läppsynk, adaptiv VAD + universell STT, Mouse 5 + `Win+Alt+V` Push-to-Talk, **Global Quick Command Bar (`Alt+Space`) + Context-on-Cursor**, dynamiska AI-reaktioner med Privacy Guard samt visuella verktygskort och färgkodad kod-diff.
 
 ---
 
-## Kvarvarande Prioriteringslista (3 / 22 punkter – Fas 11 / P3)
+## Kvarvarande Prioriteringslista (2 / 22 punkter – Fas 11 / P3)
 
 | Prio | # | Funktion | Kategori | Effekt / Insats | Beroenden | Fas |
 | :--- | :-: | :--- | :--- | :---: | :--- | :---: |
-| **P3** | **#5** | "Dev-Tamagotchi"-progression & upplåsbara accessoarer ovanpå Paper-Doll | Retention | Medel / Låg–Medel | #3 ✅ | Fas 11 |
 | **P3** | **#19** | 1-klicks-installer & auto-updater via Velopack + GitHub Releases | Distribution | Medel–Hög / Medel | #18, #20 ✅ | Fas 11 |
 | **P3** | **#4** | Valfritt Live2D / VRM-stöd via transparent click-through WebView2 | Avatar | Medel / Hög | #3 ✅ | Fas 11 |
 
 ---
 
-## Fas 11 – Ekosystem, Avatar-plattform & Distribution (P3)
-
-### #5 "Dev-Tamagotchi"-progression & upplåsbara accessoarer `[P3]`
-- **Nuläge / Problem:** `Mood` och `Energy` i `SlimeMemory.cs` har idag liten långsiktig effekt.
-- **Rekommenderad teknisk lösning (.NET 10 / WPF):**
-  - Lägg till ett lättviktigt `SlimeProgression`-objekt i `SlimeMemory.cs` (XP, Level, `DailyFocusStreak`, upplåsta accessoarer).
-  - Ge XP för riktiga goda vanor (avslutade fokuspass, gröna byggen, avklarade todos, paus-påminnelser som följs).
-  - Rendera utrustade accessoarer (t.ex. kaffekopp, hörlurar, solglasögon, guld-krona) som ett extra fristående PNG-lager i `PaperDollResolver.cs` ovanpå `PdHeadGroup` (så de automatiskt följer med i 2.5D-parallax och huvudlutning).
-- **Varför detta är bäst:** Utnyttjar den befintliga Paper-Doll-arkitekturen med minimal kod för stor personlighet och daglig motivation.
+## Fas 11 – Distribution & Valfri 3D/Live2D-renderer (P3)
 
 ### #19 1-klicks-installer & auto-updater (Velopack + GitHub Releases) `[P3]`
 - **Nuläge / Problem:** Kräver manuell byggning/kopiering; ingen automatisk uppdatering.

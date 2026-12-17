@@ -28,6 +28,25 @@ namespace SlimeHelper
         {
             InitializeComponent();
             _mainWindow = mainWindow;
+            ApplyTheme(_mainWindow.GetActiveThemePalette());
+        }
+
+        public void ApplyTheme(SlimeThemePalette theme)
+        {
+            if (RootBorder != null)
+            {
+                RootBorder.Background = MainWindow.BrushFromHex(theme.WindowBgHex, System.Windows.Media.Brushes.Black);
+                RootBorder.BorderBrush = MainWindow.BrushFromHex(theme.BorderHex, System.Windows.Media.Brushes.Gray);
+            }
+            if (ReplyPanel != null)
+            {
+                ReplyPanel.Background = MainWindow.BrushFromHex(theme.PanelBgHex, System.Windows.Media.Brushes.Black);
+                ReplyPanel.BorderBrush = MainWindow.BrushFromHex(theme.BorderHex, System.Windows.Media.Brushes.Gray);
+            }
+            if (ContinueInChatBtn != null)
+            {
+                ContinueInChatBtn.Background = MainWindow.BrushFromHex(theme.AccentHex, System.Windows.Media.Brushes.MediumSeaGreen);
+            }
         }
 
         /// <summary>
