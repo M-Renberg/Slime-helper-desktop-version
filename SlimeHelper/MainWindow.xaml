@@ -7,7 +7,10 @@
         Background="Transparent"
         IsHitTestVisible="True"
         Topmost="True" 
-        ShowInTaskbar="False">
+        ShowInTaskbar="False"
+        AllowDrop="True"
+        DragOver="Window_DragOver"
+        Drop="Window_Drop">
 
     <Window.ContextMenu>
         <ContextMenu
@@ -49,7 +52,7 @@
 
             <Separator/>
 
-            <MenuItem Header="Skins">
+            <MenuItem x:Name="SkinsMenuItem" Header="Skins">
                 <MenuItem.Icon>
                     <TextBlock Text="🎨"/>
                 </MenuItem.Icon>
@@ -423,6 +426,15 @@
             <Image x:Name="PdMotion1Image" Stretch="Uniform" IsHitTestVisible="False"/>
             <Image x:Name="PdMotion2Image" Stretch="Uniform" IsHitTestVisible="False"/>
             <Image x:Name="PdMotion3Image" Stretch="Uniform" IsHitTestVisible="False"/>
+            <Image x:Name="PdCustomAnimImage" Stretch="Uniform" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
+                <Image.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="PdCustomAnimScale" ScaleX="1" ScaleY="1"/>
+                        <RotateTransform x:Name="PdCustomAnimRotate" Angle="0"/>
+                        <TranslateTransform x:Name="PdCustomAnimTranslate" X="0" Y="0"/>
+                    </TransformGroup>
+                </Image.RenderTransform>
+            </Image>
         </Grid>
         <Canvas x:Name="EmoteCanvas"
                 Grid.Row="1"

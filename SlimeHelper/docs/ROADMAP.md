@@ -1,37 +1,28 @@
 # SlimeHelper – Utvecklingsroadmap (Aktiva & Kvarvarande Mål)
 
 Den här filen fokuserar på **nästa steg** för SlimeHelper.  
-Allt som redan är byggt och levererat (Fas 1–13, **18 av 22 punkter**) finns arkiverat i [COMPLETED_ROADMAP.md](COMPLETED_ROADMAP.md).
+Allt som redan är byggt och levererat (Fas 1–13, **19 av 22 punkter**) finns arkiverat i [COMPLETED_ROADMAP.md](COMPLETED_ROADMAP.md).
 
 ---
 
 ## Nuläge i korthet
-- **Plattform & Data:** `.NET 10 / WPF`, single-instance `Mutex`, delad lokal SQLite (`slime.db` via Windows `winsqlite3.dll` i WAL-läge med `FTS5`), Windows DPAPI-krypterade nycklar och **108 automatiska xUnit-tester**.
+- **Plattform & Data:** `.NET 10 / WPF`, single-instance `Mutex`, delad lokal SQLite (`slime.db` via Windows `winsqlite3.dll` i WAL-läge med `FTS5`), Windows DPAPI-krypterade nycklar och **111 automatiska xUnit-tester**.
 - **Agent & Integrationer:** Parallell agentloop (`SlimeAgentRunner`, `ParallelToolExecutor`, `BackgroundAgentQueue`), Hybrid modell-routing (`Fast`/`Smart`), Hybrid RAG (`FTS5` + binära SIMD-vektorer), MCP 2.0 (`stdio` + Streamable HTTP), Skills, Event-regler (`/rules`), Aktivitetstidslinje + opt-in lokal OCR (`/timeline`), **full WSL + WSL-GitHub**, **Agent Control Tower (`/hooks` + `slime hook`)**, Google Calendar (samma-dag spontan koll), Gmail (sök/läs/utkast), GitHub, Slack och Discord-brygga med fjärrgodkännande-knappar.
 - **Röst & UX:** 100 % gratis röststack (Kitten TTS 2 Tiny `Serena` med bakgrunds-pre-warm → Edge Neural `Ava` → SAPI) med realtids-läppsynk, adaptiv VAD + universell STT, Mouse 5 + `Win+Alt+V` Push-to-Talk, **Global Quick Command Bar (`Alt+Space`) + Context-on-Cursor**, dynamiska AI-reaktioner med Privacy Guard samt visuella verktygskort och färgkodad kod-diff.
 
 ---
 
-## Kvarvarande Prioriteringslista (4 / 22 punkter – Fas 11 / P3)
+## Kvarvarande Prioriteringslista (3 / 22 punkter – Fas 11 / P3)
 
 | Prio | # | Funktion | Kategori | Effekt / Insats | Beroenden | Fas |
 | :--- | :-: | :--- | :--- | :---: | :--- | :---: |
-| **P3** | **#3** | Portabelt `.slimeskin`-paketformat (ZIP + `manifest.json` + drag-and-drop) | Avatar | Medel / Medel | Inga | Fas 11 |
-| **P3** | **#5** | "Dev-Tamagotchi"-progression & upplåsbara accessoarer ovanpå Paper-Doll | Retention | Medel / Låg–Medel | #3 (gärna) | Fas 11 |
+| **P3** | **#5** | "Dev-Tamagotchi"-progression & upplåsbara accessoarer ovanpå Paper-Doll | Retention | Medel / Låg–Medel | #3 ✅ | Fas 11 |
 | **P3** | **#19** | 1-klicks-installer & auto-updater via Velopack + GitHub Releases | Distribution | Medel–Hög / Medel | #18, #20 ✅ | Fas 11 |
-| **P3** | **#4** | Valfritt Live2D / VRM-stöd via transparent click-through WebView2 | Avatar | Medel / Hög | #3 | Fas 11 |
+| **P3** | **#4** | Valfritt Live2D / VRM-stöd via transparent click-through WebView2 | Avatar | Medel / Hög | #3 ✅ | Fas 11 |
 
 ---
 
 ## Fas 11 – Ekosystem, Avatar-plattform & Distribution (P3)
-
-### #3 Portabelt `.slimeskin`-paketformat & Skin Manager `[P3]`
-- **Nuläge / Problem:** Skins ligger som lösa mappar och är statiskt listade i `SlimeHelper.csproj`.
-- **Rekommenderad teknisk lösning (.NET 10 / WPF):**
-  - Definiera ett `.slimeskin`-format (vanlig `.zip` med `manifest.json` innehållande namn, författare, skala, ögonskala/centrum, ankarpunkter, egna ljud och valfri personlighetsprompt + `STATES/Layers/*.png`).
-  - Ladda användarinstallerade skins från `%LOCALAPPDATA%\SlimeHelper\Skins\` utöver inbyggda `Images/`, med drag-and-drop-import direkt på Slime eller i `SettingsWindow`.
-  - Rensa bort manuella `<None Update="Images\...">`-rader (och `*.PNG~`-filer) ur `SlimeHelper.csproj` till förmån för rena wildcards.
-- **Varför detta är bäst:** Gör Slime utbyggbar för communityn och superenkel att anpassa utan utvecklingsmiljö.
 
 ### #5 "Dev-Tamagotchi"-progression & upplåsbara accessoarer `[P3]`
 - **Nuläge / Problem:** `Mood` och `Energy` i `SlimeMemory.cs` har idag liten långsiktig effekt.

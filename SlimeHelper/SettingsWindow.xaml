@@ -315,6 +315,24 @@
                         <CheckBox x:Name="AgentHookAutoApproveCheck" Content="Auto-approve safe read-only / test commands matching the whitelist below (never destructive/chained)"/>
                         <TextBlock Text="Safe command prefixes (comma-separated):" FontSize="12" Foreground="#9AA3C2" Margin="22,2,0,2"/>
                         <TextBox x:Name="AgentHookPrefixesBox" Margin="22,0,0,4" ToolTip="Example: git status, git diff, dotnet test, npm test"/>
+
+                        <TextBlock Text="Skin Manager (Portable .slimeskin Packages)" FontWeight="SemiBold" Margin="0,14,0,6"/>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="SkinsCombo" Grid.Column="0" DisplayMemberPath="DisplayName"/>
+                            <Button Grid.Column="1" Content="Apply Skin" Margin="8,0,0,0" Padding="10,4" Click="ApplySelectedSkin_Click"/>
+                        </Grid>
+                        <WrapPanel Margin="0,0,0,4">
+                            <Button Content="📦 Import .slimeskin" Padding="10,4" Margin="0,0,6,4" Click="ImportSkin_Click"/>
+                            <Button Content="📤 Export Selected" Padding="10,4" Margin="0,0,6,4" Click="ExportSkin_Click"/>
+                            <Button Content="🗑️ Delete Custom" Padding="10,4" Margin="0,0,6,4" Click="DeleteCustomSkin_Click"/>
+                            <Button Content="📁 Open Skins Folder" Padding="10,4" Margin="0,0,0,4" Click="OpenSkinsFolder_Click"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="SkinStatusText" FontSize="12" Foreground="#9AA3C2" TextWrapping="Wrap" Margin="0,0,0,6"
+                                   Text="Tip: You can also drag-and-drop any .slimeskin file directly onto Slime on your desktop."/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

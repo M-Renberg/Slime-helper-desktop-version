@@ -109,6 +109,7 @@ namespace SlimeHelper
             AgentHookPrefixesBox.Text = string.IsNullOrWhiteSpace(s.AgentHookSafeCommandPrefixes)
                 ? AgentHookPolicy.DefaultSafeCommandPrefixes
                 : s.AgentHookSafeCommandPrefixes;
+            RefreshSkinsList(s.CurrentSkin);
 
             _mcpServers.Clear();
             if (s.McpServers != null)
@@ -455,6 +456,107 @@ namespace SlimeHelper
         {
             DialogResult = false;
             Close();
+        }
+
+        private void RefreshSkinsList(string? selectId = null)
+        {
+            var skins = SlimeSkinService.DiscoverSkins(AppDomain.CurrentDomain.BaseDirectory);
+            SkinsCombo.ItemsSource = skins;
+            string targetId = !string.IsNullOrWhiteSpace(selectId) ? selectId : _mainWindow.LoadFullSettings().CurrentSkin;
+            var match = skins.FirstOrDefault(sk => sk.Id.Equals(targetId, StringComparison.OrdinalIgnoreCase)) ?? skins.FirstOrDefault();
+            if (match != null) SkinsCombo.SelectedItem = match;
+        }
+
+        private void ApplySelectedSkin_Click(object sender, RoutedEventArgs e)
+        {
+            if (SkinsCombo.SelectedItem is SlimeSkinDescriptor skin)
+            {
+                _mainWindow.ApplySkin(skin.Id);
+                SkinStatusText.Text = $"Active skin: {skin.DisplayName} (v{skin.Manifest.Version} by {skin.Manifest.Author}).";
+            }
+        }
+
+        private void ImportSkin_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Import Portable Slime Skin (.slimeskin)",
+                Filter = "Slime Skin Package (*.slimeskin;*.zip)|*.slimeskin;*.zip|All files (*.*)|*.*"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+
+            var (ok, msg) = _mainWindow.ImportSkinPackageAndApply(dlg.FileName);
+            SkinStatusText.Text = msg;
+            if (ok)
+            {
+                RefreshSkinsList(_mainWindow.LoadFullSettings().CurrentSkin);
+            }
+        }
+
+        private void ExportSkin_Click(object sender, RoutedEventArgs e)
+        {
+            if (SkinsCombo.SelectedItem is not SlimeSkinDescriptor skin) return;
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = $"Export '{skin.DisplayName}' as .slimeskin",
+                FileName = $"{SlimeSkinService.SanitizeSkinId(skin.Id)}.slimeskin",
+                Filter = "Slime Skin Package (*.slimeskin)|*.slimeskin"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+
+            var (ok, msg) = SlimeSkinService.ExportPackage(skin, dlg.FileName);
+            SkinStatusText.Text = ok ? $"✅ {msg}" : $"⚠️ {msg}";
+        }
+
+        private void DeleteCustomSkin_Click(object sender, RoutedEventArgs e)
+        {
+            if (SkinsCombo.SelectedItem is not SlimeSkinDescriptor skin) return;
+            if (skin.IsBuiltIn)
+            {
+                SkinStatusText.Text = "⚠️ Built-in skins cannot be deleted.";
+                return;
+            }
+
+            var confirm = MessageBox.Show(
+                this,
+                $"Delete custom skin '{skin.DisplayName}'?",
+                "Delete Skin",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            var (ok, msg) = SlimeSkinService.DeleteUserSkin(skin.Id);
+            SkinStatusText.Text = ok ? $"✅ {msg}" : $"⚠️ {msg}";
+            if (ok)
+            {
+                if (string.Equals(_mainWindow.LoadFullSettings().CurrentSkin, skin.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    _mainWindow.ApplySkin("Default");
+                }
+                else
+                {
+                    _mainWindow.RefreshSkinsMenu();
+                }
+                RefreshSkinsList("Default");
+            }
+        }
+
+        private void OpenSkinsFolder_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string folder = SlimeSkinService.GetUserSkinsRoot();
+                Directory.CreateDirectory(folder);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = folder,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                SkinStatusText.Text = $"⚠️ Could not open skins folder: {ex.Message}";
+            }
         }
     }
 }

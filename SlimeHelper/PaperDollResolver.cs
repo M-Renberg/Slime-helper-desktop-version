@@ -1,8 +1,42 @@
 using System.IO;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace SlimeHelper
 {
+    public sealed class PaperDollAnimationMotion
+    {
+        /// <summary>
+        /// Declarative motion preset: "none", "bob", "sway", "toss", "tilt", or "pulse".
+        /// </summary>
+        public string Type { get; set; } = "none";
+        public double AmplitudeX { get; set; } = 0.0;
+        public double AmplitudeY { get; set; } = 12.0;
+        public double RotationDeg { get; set; } = 8.0;
+        public double ScaleAmount { get; set; } = 0.05;
+        public double Speed { get; set; } = 1.5;
+    }
+
+    public sealed class PaperDollAnimationConfig
+    {
+        public double Fps { get; set; } = 6.0;
+        public bool PingPong { get; set; } = true;
+        public double DurationSec { get; set; } = 6.0;
+        public List<string>? HideLayers { get; set; }
+        public PaperDollAnimationMotion? Motion { get; set; }
+    }
+
+    public sealed class PaperDollAnimationSpec
+    {
+        public required string Name { get; init; }
+        public List<string> Frames { get; init; } = [];
+        public double Fps { get; init; } = 6.0;
+        public bool PingPong { get; init; } = true;
+        public double DurationSec { get; init; } = 6.0;
+        public HashSet<string> HideLayers { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+        public PaperDollAnimationMotion Motion { get; init; } = new();
+    }
+
     public sealed class PaperDollLayerPaths
     {
         public required string Base { get; init; }
@@ -31,6 +65,7 @@ namespace SlimeHelper
         public string? Overlay { get; init; }
         public List<string> OverlayFrames { get; init; } = [];
         public List<List<string>> MotionGroups { get; init; } = [];
+        public List<PaperDollAnimationSpec> CustomAnimations { get; init; } = [];
     }
 
     /// <summary>
@@ -154,8 +189,134 @@ namespace SlimeHelper
                 HairRight = FindLayer("hair-right", "hair_right"),
                 Overlay = FindLayer("overlay") ?? staticNumberedOverlay,
                 OverlayFrames = overlayFrames,
-                MotionGroups = motionGroups
+                MotionGroups = motionGroups,
+                CustomAnimations = ResolveCustomAnimations(layersDir)
             };
+        }
+
+        private static readonly JsonSerializerOptions AnimJsonOptions = new()
+        {
+            PropertyNameCaseInsensitive = true,
+            AllowTrailingCommas = true,
+            ReadCommentHandling = JsonCommentHandling.Skip
+        };
+
+        /// <summary>
+        /// Discovers self-contained custom animations under &lt;State&gt;/Layers/Animations/&lt;name&gt;/
+        /// (or singular Animation/&lt;name&gt;/), reading numbered PNG frames and an optional declarative animation.json.
+        /// </summary>
+        public static List<PaperDollAnimationSpec> ResolveCustomAnimations(string layersDir)
+        {
+            var results = new List<PaperDollAnimationSpec>();
+            if (string.IsNullOrWhiteSpace(layersDir) || !Directory.Exists(layersDir)) return results;
+
+            string[] candidateRoots =
+            [
+                Path.Combine(layersDir, "Animations"),
+                Path.Combine(layersDir, "Animation")
+            ];
+
+            foreach (string animRoot in candidateRoots)
+            {
+                if (!Directory.Exists(animRoot)) continue;
+
+                foreach (string animDir in Directory.GetDirectories(animRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+                {
+                    var pngs = OrderPathsNaturally(
+                        Directory.GetFiles(animDir, "*.*")
+                            .Where(f => f.EndsWith(".png", StringComparison.OrdinalIgnoreCase)));
+                    if (pngs.Count == 0) continue;
+
+                    PaperDollAnimationConfig cfg = new();
+                    string cfgPath = Path.Combine(animDir, "animation.json");
+                    if (File.Exists(cfgPath))
+                    {
+                        try
+                        {
+                            cfg = JsonSerializer.Deserialize<PaperDollAnimationConfig>(File.ReadAllText(cfgPath), AnimJsonOptions)
+                                  ?? new PaperDollAnimationConfig();
+                        }
+                        catch { }
+                    }
+
+                    var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (cfg.HideLayers != null)
+                    {
+                        foreach (string h in cfg.HideLayers)
+                        {
+                            if (!string.IsNullOrWhiteSpace(h)) hidden.Add(h.Trim());
+                        }
+                    }
+
+                    results.Add(new PaperDollAnimationSpec
+                    {
+                        Name = Path.GetFileName(animDir),
+                        Frames = pngs,
+                        Fps = Math.Clamp(cfg.Fps <= 0 ? 6.0 : cfg.Fps, 1.0, 30.0),
+                        PingPong = cfg.PingPong,
+                        DurationSec = Math.Clamp(cfg.DurationSec <= 0 ? 6.0 : cfg.DurationSec, 1.5, 30.0),
+                        HideLayers = hidden,
+                        Motion = cfg.Motion ?? new PaperDollAnimationMotion()
+                    });
+                }
+            }
+
+            return results;
+        }
+
+        /// <summary>
+        /// Evaluates a safe declarative animation motion preset at elapsedSec, returning (tx, ty, angleDeg, scale).
+        /// </summary>
+        public static (double Tx, double Ty, double AngleDeg, double Scale) EvaluateMotion(
+            PaperDollAnimationMotion? motion,
+            double elapsedSec)
+        {
+            if (motion == null || string.IsNullOrWhiteSpace(motion.Type))
+                return (0, 0, 0, 1.0);
+
+            double speed = Math.Clamp(motion.Speed <= 0 ? 1.5 : motion.Speed, 0.1, 10.0);
+            double phase = elapsedSec * speed * Math.PI * 2.0;
+
+            return motion.Type.Trim().ToLowerInvariant() switch
+            {
+                "bob" => (
+                    Math.Sin(phase * 0.5) * motion.AmplitudeX,
+                    -Math.Abs(Math.Sin(phase * 0.5)) * motion.AmplitudeY,
+                    0,
+                    1.0),
+                "sway" => (
+                    Math.Sin(phase * 0.5) * motion.AmplitudeX,
+                    0,
+                    Math.Sin(phase * 0.5) * motion.RotationDeg,
+                    1.0),
+                "toss" => EvaluateToss(motion, elapsedSec, speed),
+                "tilt" => (
+                    0,
+                    Math.Sin(phase * 0.35) * Math.Min(4.0, motion.AmplitudeY * 0.25),
+                    Math.Sin(phase * 0.35) * motion.RotationDeg,
+                    1.0),
+                "pulse" => (
+                    0,
+                    0,
+                    0,
+                    1.0 + Math.Sin(phase * 0.5) * Math.Clamp(motion.ScaleAmount, 0.0, 0.25)),
+                _ => (0, 0, 0, 1.0)
+            };
+        }
+
+        private static (double Tx, double Ty, double AngleDeg, double Scale) EvaluateToss(
+            PaperDollAnimationMotion motion,
+            double elapsedSec,
+            double speed)
+        {
+            // Parabolic arc: u in [0, 1), peak at u = 0.5
+            double cyclePeriod = Math.Max(0.45, 1.6 / speed);
+            double u = (elapsedSec % cyclePeriod) / cyclePeriod;
+            double arc = 4.0 * u * (1.0 - u); // 0 -> 1 -> 0
+            double ty = -arc * motion.AmplitudeY;
+            double tx = Math.Sin(u * Math.PI) * motion.AmplitudeX;
+            double angle = (u * 360.0) * (motion.RotationDeg / 360.0);
+            return (tx, ty, angle, 1.0);
         }
     }
 }

@@ -32,6 +32,7 @@ namespace SlimeHelper
         private readonly MediaPlayer mediaPlayer = new();
         private Point startWindowPos;
         private string currentSkin = "Default";
+        private SlimeSkinDescriptor? _activeSkin;
         private string settingsPath => SlimeSettings.ResolveSettingsPath();
 
         private readonly ActivityWatcher _activityWatcher = new();
@@ -177,7 +178,10 @@ namespace SlimeHelper
         private double _headOffsetX = 0;
         private double _headOffsetY = 0;
         private double _eyebrowOffsetY = 0;
-        private int _idleActMode = 0; // 0 = None, 1 = Phone, 2 = SlimeThrow
+        private int _idleActMode = 0; // 0 = None, 1 = Phone, 2 = SlimeThrow, 3 = CustomAnimation
+        private LoadedCustomAnimation? _activeCustomAnim;
+        private string? _lastCustomAnimName;
+        private int _lastCustomAnimFrameIdx = -1;
         private int _lastIdleActMode = 0;
         private double _idleActStartClock = 0;
         private DateTime _idleActEndsAt = DateTime.MinValue;
@@ -304,6 +308,7 @@ namespace SlimeHelper
 
             LoadSettings();
             LoadAnimations();
+            RefreshSkinsMenu();
             StartMotionLoop();
             UpdateCliMenuItem();
             var settings = LoadFullSettings();
@@ -1023,21 +1028,25 @@ namespace SlimeHelper
             _animationCts = null;
             _currentPlayingState = "";
             _animationProfiles.Clear();
-            string basePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Images", currentSkin);
+            _activeSkin = SlimeSkinService.FindSkin(currentSkin, AppDomain.CurrentDomain.BaseDirectory);
+            string basePath = _activeSkin?.DirectoryPath
+                ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Images", currentSkin);
 
             if (!Directory.Exists(basePath)) return;
 
             foreach (var stateDir in Directory.GetDirectories(basePath))
             {
                 string stateName = new DirectoryInfo(stateDir).Name.ToUpperInvariant();
+                if (stateName == "SOUNDS") continue;
 
                 var files = PaperDollResolver.OrderPathsNaturally(Directory.GetFiles(stateDir, "*.png"));
-                if (files.Count == 0) continue;
+                var paperDoll = LoadPaperDollLayers(stateDir);
+                if (files.Count == 0 && paperDoll == null) continue;
 
                 var profile = new AnimationProfile
                 {
                     Frames = files,
-                    PaperDoll = LoadPaperDollLayers(stateDir)
+                    PaperDoll = paperDoll
                 };
 
                 if (stateName == "IDLE")
@@ -1232,8 +1241,8 @@ namespace SlimeHelper
         {
             try
             {
-                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Sounds", soundFile);
-                if (File.Exists(path))
+                string? path = SlimeSkinService.ResolveSoundPath(_activeSkin, soundFile, AppDomain.CurrentDomain.BaseDirectory);
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
                 {
                     mediaPlayer.Open(new Uri(path));
                     mediaPlayer.Volume = currentVolume;
@@ -1975,24 +1984,115 @@ namespace SlimeHelper
         public void ApplySkin(string newSkin)
         {
             if (string.IsNullOrWhiteSpace(newSkin)) return;
-            newSkin = string.Concat(char.ToUpperInvariant(newSkin[0]), newSkin.AsSpan(1).ToString().ToLowerInvariant());
 
-            currentSkin = newSkin;
+            var resolved = SlimeSkinService.FindSkin(newSkin, AppDomain.CurrentDomain.BaseDirectory);
+            currentSkin = resolved?.Id ?? newSkin.Trim();
+            _activeSkin = resolved;
+
             var settings = LoadFullSettings();
             settings.CurrentSkin = currentSkin;
             SaveFullSettings(settings);
 
-            string greeting = currentSkin switch
-            {
-                "Green" => "Goo-morning! Let's melt some bugs.",
-                "Pink" => "Fabulous! I feel... different.",
-                "Girl" => "I'm ready! Let's go!",
-                _ => "I'm blue dabidi dabida."
-            };
+            string greeting = !string.IsNullOrWhiteSpace(resolved?.Manifest.Greeting)
+                ? resolved.Manifest.Greeting!
+                : currentSkin switch
+                {
+                    "Green" => "Goo-morning! Let's melt some bugs.",
+                    "Pink" => "Fabulous! I feel... different.",
+                    "Girl" => "I'm ready! Let's go!",
+                    "Default" => "I'm blue dabidi dabida.",
+                    _ => $"Switched to {resolved?.DisplayName ?? currentSkin}! Looking fresh!"
+                };
 
             LoadAnimations();
+            RefreshSkinsMenu();
             StartMotionLoop();
             ShowTempMessage(greeting, "IDLE", 3);
+        }
+
+        public void RefreshSkinsMenu()
+        {
+            if (SkinsMenuItem == null) return;
+            try
+            {
+                SkinsMenuItem.Items.Clear();
+                var skins = SlimeSkinService.DiscoverSkins(AppDomain.CurrentDomain.BaseDirectory);
+                foreach (var skin in skins)
+                {
+                    var item = new MenuItem
+                    {
+                        Header = skin.IsBuiltIn ? skin.DisplayName : $"{skin.DisplayName} (Custom)",
+                        Tag = skin.Id,
+                        IsCheckable = true,
+                        IsChecked = string.Equals(skin.Id, currentSkin, StringComparison.OrdinalIgnoreCase)
+                    };
+                    item.Click += ChangeSkin;
+                    SkinsMenuItem.Items.Add(item);
+                }
+
+                SkinsMenuItem.Items.Add(new Separator());
+                var importItem = new MenuItem { Header = "📦 Import .slimeskin..." };
+                importItem.Click += (_, _) => PromptImportSkinPackage();
+                SkinsMenuItem.Items.Add(importItem);
+            }
+            catch { }
+        }
+
+        public void PromptImportSkinPackage()
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Import Portable Slime Skin (.slimeskin)",
+                Filter = "Slime Skin Package (*.slimeskin;*.zip)|*.slimeskin;*.zip|All files (*.*)|*.*"
+            };
+            if (dlg.ShowDialog() == true)
+            {
+                ImportSkinPackageAndApply(dlg.FileName);
+            }
+        }
+
+        public (bool Success, string Message) ImportSkinPackageAndApply(string packagePath)
+        {
+            var (ok, msg, skin) = SlimeSkinService.ImportPackage(packagePath);
+            if (ok && skin != null)
+            {
+                RefreshSkinsMenu();
+                ApplySkin(skin.Id);
+                ShowTempMessage($"Ooh, new skin: {skin.DisplayName}!", "HURRAY", 4);
+                return (true, msg);
+            }
+
+            ShowTempMessage($"Skin import failed: {msg}", "ERROR", 5);
+            return (false, msg);
+        }
+
+        private void Window_DragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files != null && files.Any(f =>
+                    f.EndsWith(SlimeSkinService.PackageExtension, StringComparison.OrdinalIgnoreCase)))
+                {
+                    e.Effects = DragDropEffects.Copy;
+                    e.Handled = true;
+                    return;
+                }
+            }
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void Window_Drop(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            string? pkg = files?.FirstOrDefault(f =>
+                f.EndsWith(SlimeSkinService.PackageExtension, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(pkg))
+            {
+                ImportSkinPackageAndApply(pkg);
+            }
         }
 
         public void OpenChatWindow(string? initialThread = null, GitHubWorkflowRun? failedRun = null, string? failedLog = null)
@@ -3423,6 +3523,10 @@ namespace SlimeHelper
                 if (!string.IsNullOrWhiteSpace(standardContext) || !string.IsNullOrWhiteSpace(tagContext) || !string.IsNullOrWhiteSpace(memoryContext) || !string.IsNullOrWhiteSpace(ragContext))
                 {
                     systemBuilder.AppendLine("[System Context]");
+                    if (!string.IsNullOrWhiteSpace(_activeSkin?.Manifest.PersonaPrompt))
+                    {
+                        systemBuilder.AppendLine($"[Active Skin Persona ({_activeSkin.DisplayName})] {_activeSkin.Manifest.PersonaPrompt}");
+                    }
                     if (!string.IsNullOrWhiteSpace(memoryContext)) systemBuilder.AppendLine(memoryContext);
                     if (!string.IsNullOrWhiteSpace(ragContext)) systemBuilder.AppendLine(ragContext);
                     if (!string.IsNullOrWhiteSpace(standardContext)) systemBuilder.AppendLine(standardContext);
@@ -4904,6 +5008,14 @@ namespace SlimeHelper
                 MotionGroups = paths.MotionGroups
                     .Select(g => g.Select(LoadFrozenBitmap).OfType<BitmapImage>().ToList())
                     .Where(g => g.Count > 0)
+                    .ToList(),
+                CustomAnimations = paths.CustomAnimations
+                    .Select(spec => new LoadedCustomAnimation
+                    {
+                        Spec = spec,
+                        Frames = spec.Frames.Select(LoadFrozenBitmap).OfType<BitmapImage>().ToList()
+                    })
+                    .Where(a => a.Frames.Count > 0)
                     .ToList()
             };
         }
@@ -5005,6 +5117,14 @@ namespace SlimeHelper
             if (PdMotion1Image != null) PdMotion1Image.Source = pd.MotionGroups.Count > 0 ? pd.MotionGroups[0][0] : null;
             if (PdMotion2Image != null) PdMotion2Image.Source = pd.MotionGroups.Count > 1 ? pd.MotionGroups[1][0] : null;
             if (PdMotion3Image != null) PdMotion3Image.Source = pd.MotionGroups.Count > 2 ? pd.MotionGroups[2][0] : null;
+            _activeCustomAnim = null;
+            _lastCustomAnimName = null;
+            _lastCustomAnimFrameIdx = -1;
+            if (PdCustomAnimImage != null)
+            {
+                PdCustomAnimImage.Source = null;
+                PdCustomAnimImage.Visibility = Visibility.Collapsed;
+            }
 
             PaperDollHost.Visibility = Visibility.Visible;
             TriggerImpact(0.55);
@@ -5096,41 +5216,109 @@ namespace SlimeHelper
             bool canKeepIdleAct = isIdleAwake && !isInteracting && !isTalking && !cursorVeryCloseToSlime && !_isDraggingWindow && !_isRoamingHopActive;
             bool hasPhone = _activePaperDoll.ArmLeftPhone != null;
             bool hasThrow = _activePaperDoll.SlimeRightThrow != null && _activePaperDoll.ArmRightThrow != null;
+            bool hasCustomAnims = _activePaperDoll.CustomAnimations.Count > 0;
 
             if (!canKeepIdleAct && _idleActMode != 0)
             {
-                // User approached closely or started talking: put phone/slime away and perk up!
+                // User approached closely or started talking: stop idle act and perk up!
                 _idleActMode = 0;
+                _activeCustomAnim = null;
+                _lastCustomAnimFrameIdx = -1;
                 _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(8, 15));
             }
-            else if (canStartIdleAct && _idleActMode == 0 && (hasPhone || hasThrow) && DateTime.Now >= _nextIdleActAt)
+            else if (canStartIdleAct && _idleActMode == 0 && (hasPhone || hasThrow || hasCustomAnims) && DateTime.Now >= _nextIdleActAt)
             {
-                if (hasPhone && hasThrow)
+                var availableModes = new List<int>();
+                if (hasPhone) availableModes.Add(1);
+                if (hasThrow) availableModes.Add(2);
+                if (hasCustomAnims) availableModes.Add(3);
+
+                if (availableModes.Count > 1 && availableModes.Contains(_lastIdleActMode))
                 {
-                    // Alternate acts so both Phone and Slime-Throw appear regularly
-                    _idleActMode = _lastIdleActMode == 1 ? 2 : 1;
+                    availableModes.Remove(_lastIdleActMode);
+                }
+                _idleActMode = availableModes[rng.Next(availableModes.Count)];
+                _lastIdleActMode = _idleActMode;
+                _idleActStartClock = t;
+
+                if (_idleActMode == 3 && hasCustomAnims)
+                {
+                    var pool = _activePaperDoll.CustomAnimations;
+                    var candidates = pool.Count > 1 && !string.IsNullOrEmpty(_lastCustomAnimName)
+                        ? pool.Where(a => !string.Equals(a.Spec.Name, _lastCustomAnimName, StringComparison.OrdinalIgnoreCase)).ToList()
+                        : pool;
+                    _activeCustomAnim = candidates[rng.Next(candidates.Count)];
+                    _lastCustomAnimName = _activeCustomAnim.Spec.Name;
+                    _lastCustomAnimFrameIdx = -1;
+                    _idleActEndsAt = DateTime.Now.AddSeconds(_activeCustomAnim.Spec.DurationSec);
                 }
                 else
                 {
-                    _idleActMode = hasPhone ? 1 : 2;
+                    _activeCustomAnim = null;
+                    _idleActEndsAt = DateTime.Now.AddSeconds(_idleActMode == 1 ? rng.Next(8, 16) : rng.Next(6, 10));
                 }
-
-                _lastIdleActMode = _idleActMode;
-                _idleActStartClock = t;
-                _idleActEndsAt = DateTime.Now.AddSeconds(_idleActMode == 1 ? rng.Next(8, 16) : rng.Next(6, 10));
             }
             else if (_idleActMode != 0 && DateTime.Now >= _idleActEndsAt)
             {
                 _idleActMode = 0;
+                _activeCustomAnim = null;
+                _lastCustomAnimFrameIdx = -1;
                 _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(8, 15));
             }
+
+            // Apply custom folder-based IDLE animation (IDLE/Layers/Animations/<name>/) + declarative motion script
+            bool showCustomAnim = _idleActMode == 3 && _activeCustomAnim != null && _activeCustomAnim.Frames.Count > 0;
+            if (PdCustomAnimImage != null)
+            {
+                if (showCustomAnim)
+                {
+                    var spec = _activeCustomAnim!.Spec;
+                    var frames = _activeCustomAnim.Frames;
+                    double elapsed = Math.Max(0, t - _idleActStartClock);
+
+                    int frameIdx;
+                    if (frames.Count == 1)
+                    {
+                        frameIdx = 0;
+                    }
+                    else if (spec.PingPong)
+                    {
+                        int span = (frames.Count - 1) * 2;
+                        int step = (int)Math.Floor(elapsed * spec.Fps) % span;
+                        frameIdx = step < frames.Count ? step : span - step;
+                    }
+                    else
+                    {
+                        frameIdx = (int)Math.Floor(elapsed * spec.Fps) % frames.Count;
+                    }
+
+                    if (frameIdx != _lastCustomAnimFrameIdx)
+                    {
+                        _lastCustomAnimFrameIdx = frameIdx;
+                        PdCustomAnimImage.Source = frames[frameIdx];
+                    }
+
+                    var (tx, ty, angle, scale) = PaperDollResolver.EvaluateMotion(spec.Motion, elapsed);
+                    if (PdCustomAnimScale != null) { PdCustomAnimScale.ScaleX = scale; PdCustomAnimScale.ScaleY = scale; }
+                    if (PdCustomAnimRotate != null) PdCustomAnimRotate.Angle = angle;
+                    if (PdCustomAnimTranslate != null) { PdCustomAnimTranslate.X = tx; PdCustomAnimTranslate.Y = ty; }
+                    PdCustomAnimImage.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    PdCustomAnimImage.Visibility = Visibility.Collapsed;
+                }
+            }
+
+            bool hideLeftArmForCustom = showCustomAnim && _activeCustomAnim!.Spec.HideLayers.Contains("arm-left");
+            bool hideRightArmForCustom = showCustomAnim && _activeCustomAnim!.Spec.HideLayers.Contains("arm-right");
 
             // Apply left arm / phone visibility & motion
             if (PdArmLeftImage != null && PdArmLeftPhoneImage != null)
             {
                 bool showPhone = _idleActMode == 1 && hasPhone;
                 PdArmLeftPhoneImage.Visibility = showPhone ? Visibility.Visible : Visibility.Collapsed;
-                PdArmLeftImage.Visibility = (!showPhone && _activePaperDoll.ArmLeft != null) ? Visibility.Visible : Visibility.Collapsed;
+                PdArmLeftImage.Visibility = (!showPhone && !hideLeftArmForCustom && _activePaperDoll.ArmLeft != null) ? Visibility.Visible : Visibility.Collapsed;
 
                 if (showPhone)
                 {
@@ -5162,7 +5350,7 @@ namespace SlimeHelper
                 PdSlimeThrowImage.Visibility = showThrow ? Visibility.Visible : Visibility.Collapsed;
                 PdArmRightThrowImage.Visibility = showThrow ? Visibility.Visible : Visibility.Collapsed;
                 PdHandRightThrowImage.Visibility = (showThrow && _activePaperDoll.HandRightThrow != null) ? Visibility.Visible : Visibility.Collapsed;
-                PdArmRightImage.Visibility = (!showThrow && _activePaperDoll.ArmRight != null) ? Visibility.Visible : Visibility.Collapsed;
+                PdArmRightImage.Visibility = (!showThrow && !hideRightArmForCustom && _activePaperDoll.ArmRight != null) ? Visibility.Visible : Visibility.Collapsed;
 
                 if (showThrow)
                 {
@@ -5781,6 +5969,13 @@ namespace SlimeHelper
         public BitmapImage? Overlay { get; init; }
         public List<BitmapImage> OverlayFrames { get; init; } = [];
         public List<List<BitmapImage>> MotionGroups { get; init; } = [];
+        public List<LoadedCustomAnimation> CustomAnimations { get; init; } = [];
+    }
+
+    public sealed class LoadedCustomAnimation
+    {
+        public required PaperDollAnimationSpec Spec { get; init; }
+        public List<BitmapImage> Frames { get; init; } = [];
     }
 
     public class AnimationProfile
