@@ -702,6 +702,10 @@ namespace SlimeHelper
                     if (_servicesDisposed) return;
                     _gitHubWatcher.Start(null, settings.GitHubToken);
                     _slackWatcher.Start(settings.SlackToken);
+                    if (settings.AgentHookHubEnabled)
+                    {
+                        StartAgentHookHub();
+                    }
                     _ = CheckCalendarAsync();
                     RunStartupAlertsCheck();
                 });
@@ -737,6 +741,11 @@ namespace SlimeHelper
             _mousePttWatcher.OnPushToTalkPressed -= OnMousePushToTalkPressed;
             try { _mousePttWatcher.Dispose(); } catch { }
             UnregisterPttHotkey();
+            UnregisterQuickBarHotkey();
+            try { _quickBarWindow?.Close(); } catch { }
+            _quickBarWindow = null;
+            try { _agentHookHub?.Dispose(); } catch { }
+            _agentHookHub = null;
             if (_hotkeyHwndSource != null)
             {
                 try { _hotkeyHwndSource.RemoveHook(WndProcHotkeyHook); } catch { }
@@ -2682,10 +2691,15 @@ namespace SlimeHelper
         }
 
         private const int PttHotkeyId = 0x534C; // "SL"
+        private const int QuickBarHotkeyId = 0x5351; // "SQ"
         private System.Windows.Interop.HwndSource? _hotkeyHwndSource;
         private IntPtr _hotkeyHwnd = IntPtr.Zero;
         private bool _pttHotkeyRegistered;
+        private bool _quickBarHotkeyRegistered;
+        private QuickBarWindow? _quickBarWindow;
+        private AgentHookHubService? _agentHookHub;
         public string ActivePttHotkeyLabel { get; private set; } = GlobalHotkeyHelper.DefaultPttHotkey;
+        public string ActiveQuickBarHotkeyLabel { get; private set; } = "Alt+Space";
 
         private void OnMainWindowSourceInitialized(object? sender, EventArgs e)
         {
@@ -2696,6 +2710,10 @@ namespace SlimeHelper
 
             var s = LoadFullSettings();
             RegisterPttHotkey(s.VoicePttHotkey);
+            if (s.QuickBarEnabled)
+            {
+                RegisterQuickBarHotkey(s.QuickBarHotkey);
+            }
         }
 
         public bool RegisterPttHotkey(string? hotkeySpec)
@@ -2728,6 +2746,272 @@ namespace SlimeHelper
             }
         }
 
+        public bool RegisterQuickBarHotkey(string? hotkeySpec)
+        {
+            UnregisterQuickBarHotkey();
+            if (_hotkeyHwnd == IntPtr.Zero) return false;
+
+            string spec = string.IsNullOrWhiteSpace(hotkeySpec) ? "Alt+Space" : hotkeySpec.Trim();
+            if (!GlobalHotkeyHelper.TryParse(spec, out uint mods, out uint vk))
+            {
+                spec = "Alt+Space";
+                GlobalHotkeyHelper.TryParse(spec, out mods, out vk);
+            }
+
+            _quickBarHotkeyRegistered = GlobalHotkeyHelper.RegisterHotKey(
+                _hotkeyHwnd,
+                QuickBarHotkeyId,
+                mods | GlobalHotkeyHelper.MOD_NOREPEAT,
+                vk);
+            ActiveQuickBarHotkeyLabel = spec;
+            return _quickBarHotkeyRegistered;
+        }
+
+        public void UnregisterQuickBarHotkey()
+        {
+            if (_quickBarHotkeyRegistered && _hotkeyHwnd != IntPtr.Zero)
+            {
+                try { GlobalHotkeyHelper.UnregisterHotKey(_hotkeyHwnd, QuickBarHotkeyId); } catch { }
+                _quickBarHotkeyRegistered = false;
+            }
+        }
+
+        public async Task ToggleQuickBarAsync()
+        {
+            if (_servicesDisposed) return;
+
+            if (_quickBarWindow != null && _quickBarWindow.IsVisible)
+            {
+                _quickBarWindow.Hide();
+                return;
+            }
+
+            var settings = LoadFullSettings();
+            DesktopCapturedContext captured = await DesktopContextCapture.CaptureForegroundAsync(
+                settings.ActivityTimelineExcludedPatterns);
+
+            _quickBarWindow ??= new QuickBarWindow(this);
+            _quickBarWindow.OpenWithContext(captured, ActiveQuickBarHotkeyLabel);
+        }
+
+        public void OpenOrFocusChatWindow()
+        {
+            OpenChatWindow();
+        }
+
+        public void ExecuteQuickBarCommand(
+            QuickBarParsedCommand parsed,
+            DesktopCapturedContext? context,
+            Action<string> onStatusOrChunk,
+            Action<string> onCompleted)
+        {
+            try
+            {
+                switch (parsed.Kind)
+                {
+                    case QuickBarActionKind.Note:
+                    {
+                        if (string.IsNullOrWhiteSpace(parsed.Payload))
+                        {
+                            onCompleted("Usage: /note <your note text>");
+                            return;
+                        }
+                        string noteContent = context != null && context.HasSelection
+                            ? $"{parsed.Payload}\n\n> Context ({context.ProcessName}):\n> {context.SelectedText}"
+                            : parsed.Payload;
+                        string notesFile = Path.Combine(_brainManager.GetGeneralNotesFolder(), "quick_notes.md");
+                        Directory.CreateDirectory(Path.GetDirectoryName(notesFile)!);
+                        File.AppendAllText(notesFile, $"\n- [{DateTime.Now:yyyy-MM-dd HH:mm}] {noteContent}\n");
+                        ShowTempMessage("Saved quick note!", "NOTES", 3, speakIfTtsEnabled: false);
+                        onCompleted($"📝 Saved note to quick_notes.md:\n{parsed.Payload}");
+                        return;
+                    }
+
+                    case QuickBarActionKind.Remind:
+                    {
+                        if (string.IsNullOrWhiteSpace(parsed.Payload))
+                        {
+                            onCompleted("Usage: /remind in 20m <message>");
+                            return;
+                        }
+                        var (whenPart, msgPart) = SlimeBrainManager.SplitReminderCommand(parsed.Payload);
+                        var (ok, msg, _) = _brainManager.AddReminder(whenPart, msgPart);
+                        onCompleted(ok ? $"⏰ {msg}" : $"⚠️ {msg}");
+                        return;
+                    }
+
+                    case QuickBarActionKind.Brief:
+                    {
+                        onStatusOrChunk("Building your daily briefing...");
+                        ProcessAiRequest(
+                            "Give me a concise daily briefing of my upcoming meetings, reminders, and active priorities.",
+                            source: "QuickBar",
+                            onCompleted: onCompleted);
+                        return;
+                    }
+
+                    case QuickBarActionKind.Screen:
+                    {
+                        onStatusOrChunk("Capturing screen...");
+                        var (pngBytes, _, _, label) = CaptureScreenPng(fullScreen: false);
+                        var images = pngBytes is { Length: > 0 }
+                            ? new List<AiImageAttachment> { new("image/png", Convert.ToBase64String(pngBytes), label) }
+                            : null;
+                        string prompt = string.IsNullOrWhiteSpace(parsed.Payload)
+                            ? "Look at my screen and tell me what's going on or if anything needs attention."
+                            : parsed.Payload;
+                        ProcessAiRequest(prompt, source: "QuickBar", images: images, onCompleted: onCompleted);
+                        return;
+                    }
+
+                    case QuickBarActionKind.Skill:
+                    {
+                        string prompt = string.IsNullOrWhiteSpace(parsed.Payload)
+                            ? "List my available Slime skills."
+                            : $"Use the relevant skill for: {parsed.Payload}";
+                        string augmented = DesktopContextCapture.BuildAugmentedPrompt(prompt, context);
+                        ProcessAiRequest(augmented, source: "QuickBar", onCompleted: onCompleted);
+                        return;
+                    }
+
+                    default:
+                    {
+                        if (string.IsNullOrWhiteSpace(parsed.Payload))
+                        {
+                            onCompleted("");
+                            return;
+                        }
+                        string augmented = DesktopContextCapture.BuildAugmentedPrompt(parsed.Payload, context);
+                        ProcessAiRequest(augmented, source: "QuickBar", onCompleted: onCompleted);
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                onCompleted($"⚠️ Quick Bar error: {ex.Message}");
+            }
+        }
+
+        public void StartAgentHookHub()
+        {
+            if (_agentHookHub != null && _agentHookHub.IsRunning) return;
+            _agentHookHub?.Dispose();
+            _agentHookHub = new AgentHookHubService(HandleAgentHookRequestAsync);
+            _agentHookHub.Start();
+        }
+
+        public void StopAgentHookHub()
+        {
+            try { _agentHookHub?.Dispose(); } catch { }
+            _agentHookHub = null;
+        }
+
+        public string BuildAgentHooksStatusReport()
+        {
+            var s = LoadFullSettings();
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("🗼 Agent Control Tower (#22)");
+            sb.AppendLine($"• Status: {(_agentHookHub?.IsRunning == true ? "Listening (pipe: " + AgentHookHubService.PipeName + ")" : "Stopped")}");
+            sb.AppendLine($"• Safe-command auto-approve: {(s.AgentHookAutoApproveSafeCommands ? "ON" : "OFF (ask every time)")}");
+
+            var entries = _agentHookHub?.GetRecentEntries(8) ?? [];
+            if (entries.Count > 0)
+            {
+                sb.AppendLine("\nRecent hook events:");
+                foreach (var e in entries)
+                {
+                    sb.AppendLine($"• [{e.TimestampUtc.ToLocalTime():HH:mm:ss}] {e.Agent} ({e.Event}) → {e.Decision} ({e.Source}) — {e.Summary}");
+                }
+            }
+            else
+            {
+                sb.AppendLine("\nNo hook events received yet in this session.");
+            }
+
+            sb.AppendLine("\nAdd this to `~/.claude/settings.json` to connect Claude Code:");
+            sb.AppendLine("```json");
+            sb.AppendLine(AgentHookPolicy.BuildClaudeHooksSnippet().Trim());
+            sb.AppendLine("```");
+            return sb.ToString();
+        }
+
+        private async Task<AgentHookDecision> HandleAgentHookRequestAsync(AgentHookRequest req)
+        {
+            var settings = LoadFullSettings();
+            string ev = (req.Event ?? "notification").Trim().ToLowerInvariant();
+            string summary = AgentHookPolicy.FormatNotificationSummary(req);
+
+            if (ev is "stop" or "notification")
+            {
+                string emotion = ev == "stop" ? "HURRAY" : "NOTES";
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_servicesDisposed) return;
+                    PlaySounds(ev == "stop" ? "Idle.wav" : "Poke.wav");
+                    ShowTempMessage(summary, emotion, 7);
+                    _chatWindow?.AddSystemMessage($"🗼 {summary}");
+                    PublishAutomationEvent(new SlimeEvent(
+                        ev == "stop" ? "agent_finished" : "agent_notification",
+                        AgentHookPolicy.FormatAgentName(req.Agent),
+                        summary));
+                });
+                return new AgentHookDecision { Decision = "ack", Reason = "Notified user.", Source = "ack" };
+            }
+
+            // Permission request gatekeeper
+            if (AgentHookPolicy.CanAutoApprove(req, settings.AgentHookAutoApproveSafeCommands, settings.AgentHookSafeCommandPrefixes))
+            {
+                string autoMsg = $"Auto-approved safe command for {AgentHookPolicy.FormatAgentName(req.Agent)}: {req.Command}";
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_servicesDisposed) return;
+                    ShowTempMessage(autoMsg, "STREAK", 4, speakIfTtsEnabled: false);
+                    _chatWindow?.AddSystemMessage($"✅ {autoMsg}");
+                });
+                return new AgentHookDecision
+                {
+                    Decision = "allow",
+                    Reason = "Matched configured safe command whitelist.",
+                    Source = "whitelist"
+                };
+            }
+
+            // Announce to user and request explicit HITL approval on desktop
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (_servicesDisposed) return;
+                PlaySounds("Warning.wav");
+                ShowTempMessage(summary, "WARNING", 8);
+                _chatWindow?.AddSystemMessage($"🗼 Permission requested: {summary}");
+            });
+
+            bool approved = false;
+            string source = "user_ui";
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (_servicesDisposed) return;
+                string detail = !string.IsNullOrWhiteSpace(req.Command)
+                    ? $"Agent: {AgentHookPolicy.FormatAgentName(req.Agent)}\nProject: {req.Project ?? "(unknown)"}\nTool: {req.ToolName ?? "Command"}\n\nCommand:\n{req.Command}\n\nAllow this action?"
+                    : $"{summary}\n\nAllow this action?";
+                try { Activate(); } catch { }
+                var result = MessageBox.Show(
+                    this,
+                    detail,
+                    "Slime Agent Control Tower — Permission Request",
+                    MessageBoxButton.YesNo,
+                    AgentHookPolicy.IsDestructiveOrChained(req.Command) ? MessageBoxImage.Warning : MessageBoxImage.Question);
+                approved = result == MessageBoxResult.Yes;
+            });
+
+            return new AgentHookDecision
+            {
+                Decision = approved ? "allow" : "deny",
+                Reason = approved ? "Approved by user in Slime Control Tower." : "Denied by user in Slime Control Tower.",
+                Source = source
+            };
+        }
+
         public void ConfigureMousePttButton(string? mouseButtonSetting)
         {
             _mousePttWatcher.Configure(mouseButtonSetting);
@@ -2740,10 +3024,19 @@ namespace SlimeHelper
 
         private IntPtr WndProcHotkeyHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == GlobalHotkeyHelper.WM_HOTKEY && wParam.ToInt32() == PttHotkeyId)
+            if (msg == GlobalHotkeyHelper.WM_HOTKEY)
             {
-                handled = true;
-                Dispatcher.InvokeAsync(ToggleGlobalPushToTalk);
+                int id = wParam.ToInt32();
+                if (id == PttHotkeyId)
+                {
+                    handled = true;
+                    Dispatcher.InvokeAsync(ToggleGlobalPushToTalk);
+                }
+                else if (id == QuickBarHotkeyId)
+                {
+                    handled = true;
+                    _ = Dispatcher.InvokeAsync(ToggleQuickBarAsync);
+                }
             }
             return IntPtr.Zero;
         }

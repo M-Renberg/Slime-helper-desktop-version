@@ -302,8 +302,19 @@
 
                         <TextBlock Text="Desktop Behavior" FontWeight="SemiBold" Margin="0,0,0,6"/>
                         <CheckBox x:Name="AiDynamicReactionsCheck" Content="Dynamic AI reactions (fresh witty one-liners for window switches &amp; breaks, with local fallback)"/>
+                        <CheckBox x:Name="QuickBarEnabledCheck" Content="Enable Global Quick Command Bar (Raycast/Spotlight-style launcher with Context-on-Cursor)"/>
+                        <StackPanel Orientation="Horizontal" Margin="22,2,0,8">
+                            <TextBlock Text="Quick Bar Hotkey:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#9AA3C2"/>
+                            <TextBox x:Name="QuickBarHotkeyBox" Width="140" ToolTip="Example: Alt+Space or Win+Shift+Space"/>
+                        </StackPanel>
                         <CheckBox x:Name="RoamingCheck" Content="Allow Slime to roam freely on the desktop"/>
                         <CheckBox x:Name="AutoStartCheck" Content="Start Slime automatically with Windows"/>
+
+                        <TextBlock Text="Agent Control Tower (Claude Code &amp; Antigravity Hooks)" FontWeight="SemiBold" Margin="0,14,0,6"/>
+                        <CheckBox x:Name="AgentHookHubEnabledCheck" Content="Listen for external AI agent hooks via SlimeCli (slime hook)"/>
+                        <CheckBox x:Name="AgentHookAutoApproveCheck" Content="Auto-approve safe read-only / test commands matching the whitelist below (never destructive/chained)"/>
+                        <TextBlock Text="Safe command prefixes (comma-separated):" FontSize="12" Foreground="#9AA3C2" Margin="22,2,0,2"/>
+                        <TextBox x:Name="AgentHookPrefixesBox" Margin="22,0,0,4" ToolTip="Example: git status, git diff, dotnet test, npm test"/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

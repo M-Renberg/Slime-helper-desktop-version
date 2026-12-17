@@ -1,3 +1,4 @@
+using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 
@@ -89,6 +90,9 @@ namespace SlimeCli
                     string undoTag = args.Length > 1 ? args[1] : "";
                     await ForwardToDesktopAppAsync($"UNDO_EDIT:{undoTag}", waitForReply: true);
                     break;
+                case "hook":
+                    await HandleAgentHookAsync(args.Skip(1).ToArray());
+                    break;
                 default:
                     string fullQuery = string.Join(" ", args);
                     await ForwardToDesktopAppAsync(fullQuery, waitForReply: true);
@@ -118,6 +122,7 @@ namespace SlimeCli
             PrintCommand("slime edit <file> \"<task>\"", "Refactor or edit an existing file with an interactive diff.");
             PrintCommand("slime todo \"<task>\"", "Add a new To-Do item to slime_notes.md.");
             PrintCommand("slime cal \"<titel>\" [tid]", "Add a new event to Google Calendar.");
+            PrintCommand("slime hook --agent claude --event <stop|notification|permission>", "Bridge external AI agent hooks to Slime Control Tower.");
             PrintCommand("slime commit", "Generate a commit message based on staged git changes.");
             PrintCommand("slime explain <file>", "Get a quick explanation of a code file.");
             PrintCommand("slime sql \"<task>\"", "Generate raw SQL code for a specific requirement.");
@@ -755,6 +760,126 @@ namespace SlimeCli
             catch (Exception ex)
             {
                 return $"Error: {ex.Message}";
+            }
+        }
+
+        private static async Task HandleAgentHookAsync(string[] hookArgs)
+        {
+            string agent = "claude";
+            string ev = "notification";
+            string? project = null;
+            string? toolName = null;
+            string? command = null;
+            string? message = null;
+
+            for (int i = 0; i < hookArgs.Length; i++)
+            {
+                string a = hookArgs[i];
+                string? next = i + 1 < hookArgs.Length ? hookArgs[i + 1] : null;
+                if (a.Equals("--agent", StringComparison.OrdinalIgnoreCase) && next != null) { agent = next; i++; }
+                else if (a.Equals("--event", StringComparison.OrdinalIgnoreCase) && next != null) { ev = next; i++; }
+                else if (a.Equals("--project", StringComparison.OrdinalIgnoreCase) && next != null) { project = next; i++; }
+                else if (a.Equals("--tool", StringComparison.OrdinalIgnoreCase) && next != null) { toolName = next; i++; }
+                else if (a.Equals("--command", StringComparison.OrdinalIgnoreCase) && next != null) { command = next; i++; }
+                else if (a.Equals("--message", StringComparison.OrdinalIgnoreCase) && next != null) { message = next; i++; }
+            }
+
+            // Read native hook JSON from stdin when invoked by Claude Code / Antigravity hooks
+            if (Console.IsInputRedirected)
+            {
+                try
+                {
+                    string stdinRaw = await Console.In.ReadToEndAsync();
+                    if (!string.IsNullOrWhiteSpace(stdinRaw))
+                    {
+                        using var doc = JsonDocument.Parse(stdinRaw);
+                        var root = doc.RootElement;
+                        if (root.TryGetProperty("hook_event_name", out var hev) && hev.ValueKind == JsonValueKind.String)
+                        {
+                            string rawEv = hev.GetString() ?? "";
+                            if (rawEv.Equals("Stop", StringComparison.OrdinalIgnoreCase)) ev = "stop";
+                            else if (rawEv.Equals("PermissionRequest", StringComparison.OrdinalIgnoreCase)) ev = "permission";
+                            else if (rawEv.Equals("Notification", StringComparison.OrdinalIgnoreCase)) ev = "notification";
+                        }
+                        if (string.IsNullOrWhiteSpace(toolName) && root.TryGetProperty("tool_name", out var tn) && tn.ValueKind == JsonValueKind.String)
+                            toolName = tn.GetString();
+                        if (string.IsNullOrWhiteSpace(message) && root.TryGetProperty("message", out var msgEl) && msgEl.ValueKind == JsonValueKind.String)
+                            message = msgEl.GetString();
+                        if (string.IsNullOrWhiteSpace(project) && root.TryGetProperty("cwd", out var cwdEl) && cwdEl.ValueKind == JsonValueKind.String)
+                        {
+                            string? cwd = cwdEl.GetString();
+                            if (!string.IsNullOrWhiteSpace(cwd)) project = Path.GetFileName(cwd.TrimEnd('\\', '/'));
+                        }
+                        if (string.IsNullOrWhiteSpace(command) && root.TryGetProperty("tool_input", out var ti) && ti.ValueKind == JsonValueKind.Object)
+                        {
+                            if (ti.TryGetProperty("command", out var cmdEl) && cmdEl.ValueKind == JsonValueKind.String)
+                                command = cmdEl.GetString();
+                            else if (ti.TryGetProperty("file_path", out var fpEl) && fpEl.ValueKind == JsonValueKind.String)
+                                command = $"{toolName ?? "Edit"} {fpEl.GetString()}";
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            if (string.IsNullOrWhiteSpace(project))
+            {
+                try { project = Path.GetFileName(Directory.GetCurrentDirectory().TrimEnd('\\', '/')); } catch { }
+            }
+
+            var payload = new
+            {
+                agent,
+                @event = ev,
+                project,
+                toolName,
+                command,
+                message
+            };
+
+            try
+            {
+                using var client = new NamedPipeClientStream(".", "SlimeHelper_AgentHookHub", PipeDirection.InOut, PipeOptions.Asynchronous);
+                using var connectCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+                await client.ConnectAsync(connectCts.Token);
+
+                using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+                using var reader = new StreamReader(client, new UTF8Encoding(false), leaveOpen: true);
+
+                await writer.WriteLineAsync(JsonSerializer.Serialize(payload));
+                using var readCts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+                string? replyLine = await reader.ReadLineAsync(readCts.Token);
+
+                if (!string.IsNullOrWhiteSpace(replyLine) && ev.Equals("permission", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var replyDoc = JsonDocument.Parse(replyLine);
+                    string decision = replyDoc.RootElement.TryGetProperty("Decision", out var d1)
+                        ? d1.GetString() ?? "ask"
+                        : replyDoc.RootElement.TryGetProperty("decision", out var d2)
+                            ? d2.GetString() ?? "ask"
+                            : "ask";
+
+                    if (decision.Equals("allow", StringComparison.OrdinalIgnoreCase) ||
+                        decision.Equals("deny", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var hookOutput = new
+                        {
+                            hookSpecificOutput = new
+                            {
+                                hookEventName = "PermissionRequest",
+                                decision = new
+                                {
+                                    behavior = decision.ToLowerInvariant()
+                                }
+                            }
+                        };
+                        Console.WriteLine(JsonSerializer.Serialize(hookOutput));
+                    }
+                }
+            }
+            catch
+            {
+                // If SlimeHelper desktop app is not running, exit cleanly so the external agent falls back to its own prompt
             }
         }
     }

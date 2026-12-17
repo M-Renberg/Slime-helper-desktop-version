@@ -100,8 +100,15 @@ namespace SlimeHelper
             TimelineOcrCheck.IsChecked = s.ActivityTimelineOcrEnabled;
             TimelineExcludedBox.Text = s.ActivityTimelineExcludedPatterns ?? "";
             AiDynamicReactionsCheck.IsChecked = s.AiDynamicReactionsEnabled;
+            QuickBarEnabledCheck.IsChecked = s.QuickBarEnabled;
+            QuickBarHotkeyBox.Text = string.IsNullOrWhiteSpace(s.QuickBarHotkey) ? "Alt+Space" : s.QuickBarHotkey;
             RoamingCheck.IsChecked = s.AllowDesktopRoaming;
             AutoStartCheck.IsChecked = s.AutoStartWithWindows;
+            AgentHookHubEnabledCheck.IsChecked = s.AgentHookHubEnabled;
+            AgentHookAutoApproveCheck.IsChecked = s.AgentHookAutoApproveSafeCommands;
+            AgentHookPrefixesBox.Text = string.IsNullOrWhiteSpace(s.AgentHookSafeCommandPrefixes)
+                ? AgentHookPolicy.DefaultSafeCommandPrefixes
+                : s.AgentHookSafeCommandPrefixes;
 
             _mcpServers.Clear();
             if (s.McpServers != null)
@@ -381,8 +388,15 @@ namespace SlimeHelper
             s.ActivityTimelineExcludedPatterns = TimelineExcludedBox.Text.Trim();
             s.RequireApprovalForSensitiveActions = ApprovalGateCheck.IsChecked == true;
             s.AiDynamicReactionsEnabled = AiDynamicReactionsCheck.IsChecked == true;
+            s.QuickBarEnabled = QuickBarEnabledCheck.IsChecked == true;
+            s.QuickBarHotkey = string.IsNullOrWhiteSpace(QuickBarHotkeyBox.Text) ? "Alt+Space" : QuickBarHotkeyBox.Text.Trim();
             s.AllowDesktopRoaming = RoamingCheck.IsChecked == true;
             s.AutoStartWithWindows = AutoStartCheck.IsChecked == true;
+            s.AgentHookHubEnabled = AgentHookHubEnabledCheck.IsChecked == true;
+            s.AgentHookAutoApproveSafeCommands = AgentHookAutoApproveCheck.IsChecked == true;
+            s.AgentHookSafeCommandPrefixes = string.IsNullOrWhiteSpace(AgentHookPrefixesBox.Text)
+                ? AgentHookPolicy.DefaultSafeCommandPrefixes
+                : AgentHookPrefixesBox.Text.Trim();
             s.McpServers = _mcpServers.ToList();
 
             _mainWindow.SaveFullSettings(s);
@@ -410,6 +424,26 @@ namespace SlimeHelper
                     MessageBoxImage.Warning);
             }
             _mainWindow.ConfigureMousePttButton(s.VoicePttMouseButton);
+            if (s.QuickBarEnabled)
+            {
+                if (!_mainWindow.RegisterQuickBarHotkey(s.QuickBarHotkey))
+                {
+                    MessageBox.Show(
+                        this,
+                        $"Could not register Quick Command Bar hotkey '{s.QuickBarHotkey}'. Another app (like PowerToys Run or Raycast) may already be using it — try 'Win+Shift+Space' or 'Ctrl+Alt+Space'.",
+                        "Quick Command Bar Hotkey",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+            }
+            else
+            {
+                _mainWindow.UnregisterQuickBarHotkey();
+            }
+
+            if (s.AgentHookHubEnabled) _mainWindow.StartAgentHookHub();
+            else _mainWindow.StopAgentHookHub();
+
             _mainWindow.StartDiscordBridgeIfConfigured();
             _mainWindow.RefreshPhase5MenuChecks();
 

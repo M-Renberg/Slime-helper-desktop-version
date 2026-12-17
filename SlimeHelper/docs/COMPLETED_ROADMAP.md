@@ -1,11 +1,11 @@
-# SlimeHelper – Genomförda Faser & Historik (Fas 1–10)
+# SlimeHelper – Genomförda Faser & Historik (Fas 1–13)
 
-Den här filen arkiverar allt som redan är byggt, verifierat och levererat i SlimeHelper (Fas 1–10, motsvarande **14 av 20** punkter från den stora konkurrentanalysen).  
+Den här filen arkiverar allt som redan är byggt, verifierat och levererat i SlimeHelper (Fas 1–13, motsvarande **18 av 22** roadmap-punkter samt **108 automatiska xUnit-tester**).  
 För aktuella kvarvarande mål och planer, se [ROADMAP.md](ROADMAP.md).
 
 ---
 
-## Översikt av avklarade roadmap-punkter (14 / 20)
+## Översikt av avklarade roadmap-punkter (18 / 22)
 
 | Prio | # | Funktion | Kategori | Fas | Nyckelklasser / Filer |
 | :--- | :-: | :--- | :--- | :-: | :--- |
@@ -23,6 +23,10 @@ För aktuella kvarvarande mål och planer, se [ROADMAP.md](ROADMAP.md).
 | **P2** | **#17** | ✅ Händelsedrivna regler ("If This Then Slime") mellan Watchers & Skills | Proaktivitet | Fas 10 | `AutomationRuleEngine.cs`, `/rules`, `create_rule` |
 | **P2** | **#11** | ✅ Opt-in lokal aktivitetstidslinje + `Windows.Media.Ocr` i delad SQLite (`slime.db`) | Kontext | Fas 10 | `SlimeDatabase.cs`, `ActivityTimelineService.cs`, `WindowsOcrService.cs` |
 | **P2** | **#16** | ✅ E-postintegration (Gmail REST API v1: sök, läs & Human-in-the-Loop-utkast) | Integrationer | Fas 10 | `GmailService.cs`, `/gmail`, `search_emails`/`read_email`/`create_email_draft` |
+| **P3** | **#6** | ✅ Global Quick Command Bar (`Alt+Space`) i Raycast/Spotlight-stil | UX & Fart | Fas 11 | `QuickBarWindow.xaml`, `QuickBarWindow.xaml.cs`, `MainWindow.xaml.cs` |
+| **P3** | **#7** | ✅ "Context-on-Cursor": läs markerad text & aktivt fönster automatiskt | UX & Fart | Fas 11 | `DesktopContextCapture.cs`, `QuickBarWindow.xaml.cs` |
+| **P2** | **#21** | ✅ Full WSL-integration (`\\wsl.localhost\` + `wsl.exe`) & GitHub i WSL | Utveckling / WSL | Fas 12 | `WslBridgeService.cs`, `GitHubService.cs`, `/wsl` |
+| **P2** | **#22** | ✅ Agent Control Tower: övervaka & godkänna Claude Code / Antigravity via officiella Hooks | Agent-orkestrering | Fas 13 | `AgentHookHubService.cs`, `SlimeCli/Program.cs`, `/hooks` |
 
 ---
 
@@ -80,3 +84,15 @@ För aktuella kvarvarande mål och planer, se [ROADMAP.md](ROADMAP.md).
 - **#17 Händelsedrivna regler ("If This Then Slime"):** `AutomationRuleEngine.cs` med atomisk `rules.json`, 9 watcher-triggers (`ci_failed`, `ci_succeeded`, `slack_mention`, `meeting_soon`, `git_dirty`, `git_unpushed`, `high_cpu`, `break_due`, `code_streak`), filter, `{{placeholder}}`/`skill:`-mallar, per-regel cooldown, globalt timtak, `/rules` och `create_rule`/`list_rules`/`delete_rule`.
 - **#11 Lokal aktivitetstidslinje + opt-in `Windows.Media.Ocr`:** `ActivityTimelineService.cs` + `WindowsOcrService.cs` i delad `slime.db` (`winsqlite3.dll` WAL + `FTS5`), automatisk sessionssammanslagning, hård Privacy Guard (blockerar lösenordshanterare, inkognito, banker och redakterar API-nycklar), 30-dagars retention, `query_activity_timeline`, `/timeline` och inställningar i `SettingsWindow`.
 - **#16 E-postintegration (Gmail API):** Beroendefri `GmailService.cs` (0 nya NuGet-paket, återanvänder `Google.Apis.Auth` + `credentials.json` med separat `gmail_token.json`), `search_emails` + `read_email` (read-only), `create_email_draft` (alltid Human-in-the-Loop-bekräftelse, RFC 2822 UTF-8 MIME), `/gmail` och opt-in-reglage i `SettingsWindow`.
+
+## Fas 11 (delvis) – Snabbkommandon & Context-on-Cursor ✅
+- **#6 Global Quick Command Bar (`Alt+Space`):** Kantlös, alltid-redo Raycast/Spotlight-kommandorad (`QuickBarWindow.xaml` / `.xaml.cs`) med konfigurerbar global hotkey i `SettingsWindow`, snabbkommandon (`/note`, `/remind`, `/screen`, `/brief`, `/skill`, `/ask`), minisvar med **Copy** och **Continue in Chat →** samt `Esc`/blur-stängning.
+- **#7 Context-on-Cursor (`DesktopContextCapture.cs`):** Läser aktivt fönster + markerad text innan Quick Bar öppnas (Windows UI Automation `TextPattern` primärt + urklipps-bevarande `Ctrl+C`-fallback med skydd mot terminal-`SIGINT`, bilder/fillistor och full **Privacy Guard**), visat som löstagbar kontext-chip.
+
+## Fas 12 – WSL-integration, GitHub i WSL & Desktop UX-lyft ✅
+- **#21 Full WSL-integration (`WslBridgeService.cs`):** Auto-upptäckt av WSL-distros (`wsl.exe -l -q`), sökning och filverktyg över `\\wsl.localhost\<distro>\home\*`, nativ `wsl.exe`-körning för Git och `run_command`, samt `/wsl`.
+- **GitHub-integration för WSL-repos (`GitHubService.cs`):** `ResolveRepoInfo` med `wsl.exe -- git config --get remote.origin.url`, `wsl.exe -- gh auth token`-fallback och valfri `repo`-parameter på `get_open_prs`, `get_github_failure_logs` och `comment_github_pr`.
+- **Röst-, startup- & personlighetslyft:** Global Push-to-Talk via musens sidoknapp (`GlobalMousePttWatcher.cs`, `Mouse 5` Framåt) och Win32 `RegisterHotKey` (`Win+Alt+V`), enhetligt **System Language**, `write_local_file` med enkel diff-godkännande, fördröjt startup-flöde med dynamisk välkomsthälsning + tyst Kitten TTS pre-warm, single-instance `Mutex`, samma-dag-filtrerad spontan kalenderkoll, synkad bubbla/TTS, full anti-repeat och dynamiska AI-reaktioner med Privacy Guard.
+
+## Fas 13 – Agent Control Tower (Externa AI-agenter via Hooks) ✅
+- **#22 Agent Control Tower (`AgentHookHubService.cs` + `SlimeCli`):** Lokal Windows Named Pipe-server (`SlimeHelper_AgentHookHub`, 0 portar) + `slime hook --agent <claude|antigravity> --event <stop|notification|permission>` som läser Claude Codes native stdin-JSON och svarar i `PermissionRequest`-format. Proaktiva bubbel-/röstnotiser när externa agenter blir klara eller väntar, säker `AgentHookPolicy`-gatekeeper (spärrar alltid kedjade/destruktiva/nästlade kommandon, valfri opt-in whitelist för ofarliga dev-kommandon, HITL-dialog för allt annat), `/hooks`-kommando med färdig `~/.claude/settings.json`-snippet och inställningar i `SettingsWindow`.

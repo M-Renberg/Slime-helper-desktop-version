@@ -830,6 +830,12 @@ namespace SlimeHelper
                 return;
             }
 
+            if (lower == "/hooks" || lower.StartsWith("/hooks "))
+            {
+                AddSystemMessage(_mainWindow.BuildAgentHooksStatusReport());
+                return;
+            }
+
             if (lower == "/wsl" || lower.StartsWith("/wsl "))
             {
                 string arg = cmd.Length > 4 ? cmd[4..].Trim() : "status";

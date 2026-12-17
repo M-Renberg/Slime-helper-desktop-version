@@ -57,6 +57,11 @@ namespace SlimeHelper
         public string WslReposRootPath { get; set; } = "";
         public string ResponseLanguage { get; set; } = "Auto";
         public bool AiDynamicReactionsEnabled { get; set; } = true;
+        public bool QuickBarEnabled { get; set; } = true;
+        public string QuickBarHotkey { get; set; } = "Alt+Space";
+        public bool AgentHookHubEnabled { get; set; } = true;
+        public bool AgentHookAutoApproveSafeCommands { get; set; } = false;
+        public string AgentHookSafeCommandPrefixes { get; set; } = AgentHookPolicy.DefaultSafeCommandPrefixes;
         public bool AutoStartWithWindows { get; set; } = false;
         public bool AllowDesktopRoaming { get; set; } = true;
         public bool RequireApprovalForSensitiveActions { get; set; } = true;

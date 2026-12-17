@@ -1,0 +1,170 @@
+<Window x:Class="SlimeHelper.QuickBarWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Slime Quick Bar"
+        Width="660"
+        SizeToContent="Height"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        Deactivated="Window_Deactivated">
+    <Border Margin="14"
+            CornerRadius="14"
+            Background="#F5181B28"
+            BorderBrush="#3C4466"
+            BorderThickness="1.2">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="28" ShadowDepth="8" Opacity="0.65" Color="#000000"/>
+        </Border.Effect>
+
+        <StackPanel Margin="16,14,16,14">
+            <!-- Top Input Row -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Column="0"
+                           Text="✨"
+                           FontSize="18"
+                           VerticalAlignment="Center"
+                           Margin="0,0,10,0"/>
+
+                <Grid Grid.Column="1">
+                    <TextBox x:Name="QueryBox"
+                             FontSize="16"
+                             Foreground="#F2F4FF"
+                             CaretBrush="#7CE8A6"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             VerticalContentAlignment="Center"
+                             Padding="0,4"
+                             AcceptsReturn="False"
+                             TextChanged="QueryBox_TextChanged"
+                             KeyDown="QueryBox_KeyDown"/>
+                    <TextBlock x:Name="PlaceholderText"
+                               Text="Ask Slime anything... (/note, /remind, /screen, /brief, /skill)"
+                               FontSize="15"
+                               Foreground="#6E7799"
+                               VerticalAlignment="Center"
+                               IsHitTestVisible="False"/>
+                </Grid>
+
+                <Border Grid.Column="2"
+                        Background="#252A40"
+                        CornerRadius="6"
+                        Padding="8,3"
+                        VerticalAlignment="Center"
+                        Margin="8,0,0,0">
+                    <TextBlock x:Name="HotkeyBadge"
+                               Text="Esc"
+                               FontSize="11"
+                               Foreground="#9AA3C2"/>
+                </Border>
+            </Grid>
+
+            <!-- Context-on-Cursor Chip (#7) -->
+            <Border x:Name="ContextChipBorder"
+                    Visibility="Collapsed"
+                    Background="#232B42"
+                    BorderBrush="#39476E"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10,5"
+                    Margin="0,10,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="ContextChipText"
+                               Grid.Column="0"
+                               Foreground="#B8D4FF"
+                               FontSize="12"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center"/>
+                    <Button x:Name="ClearContextBtn"
+                            Grid.Column="1"
+                            Content="✕"
+                            FontSize="11"
+                            Foreground="#9AA3C2"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Cursor="Hand"
+                            Padding="6,0"
+                            Click="ClearContextBtn_Click"
+                            ToolTip="Detach captured window/selection context"/>
+                </Grid>
+            </Border>
+
+            <!-- Quick Command Pills -->
+            <WrapPanel Margin="0,10,0,0">
+                <Button Content="/note" Style="{x:Null}" Click="QuickPill_Click" Tag="/note "
+                        Background="#22273B" Foreground="#C8D0EA" BorderBrush="#353D5C" BorderThickness="1"
+                        Padding="9,3" Margin="0,0,6,0" FontSize="12" Cursor="Hand"/>
+                <Button Content="/remind" Style="{x:Null}" Click="QuickPill_Click" Tag="/remind "
+                        Background="#22273B" Foreground="#C8D0EA" BorderBrush="#353D5C" BorderThickness="1"
+                        Padding="9,3" Margin="0,0,6,0" FontSize="12" Cursor="Hand"/>
+                <Button Content="/screen" Style="{x:Null}" Click="QuickPill_Click" Tag="/screen "
+                        Background="#22273B" Foreground="#C8D0EA" BorderBrush="#353D5C" BorderThickness="1"
+                        Padding="9,3" Margin="0,0,6,0" FontSize="12" Cursor="Hand"/>
+                <Button Content="/brief" Style="{x:Null}" Click="QuickPill_Click" Tag="/brief"
+                        Background="#22273B" Foreground="#C8D0EA" BorderBrush="#353D5C" BorderThickness="1"
+                        Padding="9,3" Margin="0,0,6,0" FontSize="12" Cursor="Hand"/>
+                <Button Content="/skill" Style="{x:Null}" Click="QuickPill_Click" Tag="/skill "
+                        Background="#22273B" Foreground="#C8D0EA" BorderBrush="#353D5C" BorderThickness="1"
+                        Padding="9,3" Margin="0,0,6,0" FontSize="12" Cursor="Hand"/>
+            </WrapPanel>
+
+            <!-- Mini Reply Area -->
+            <Border x:Name="ReplyPanel"
+                    Visibility="Collapsed"
+                    Background="#1E2235"
+                    BorderBrush="#313956"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="12,10"
+                    Margin="0,12,0,0">
+                <StackPanel>
+                    <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto">
+                        <TextBlock x:Name="ReplyText"
+                                   Foreground="#E8ECFF"
+                                   FontSize="13.5"
+                                   TextWrapping="Wrap"
+                                   LineHeight="20"/>
+                    </ScrollViewer>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                        <Button x:Name="CopyReplyBtn"
+                                Content="Copy"
+                                Background="#28304B"
+                                Foreground="#D5DCF5"
+                                BorderBrush="#3E4970"
+                                BorderThickness="1"
+                                Padding="10,4"
+                                Margin="0,0,8,0"
+                                FontSize="12"
+                                Cursor="Hand"
+                                Click="CopyReplyBtn_Click"/>
+                        <Button x:Name="ContinueInChatBtn"
+                                Content="Continue in Chat →"
+                                Background="#2E7D5B"
+                                Foreground="White"
+                                BorderThickness="0"
+                                Padding="12,4"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Cursor="Hand"
+                                Click="ContinueInChatBtn_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </Border>
+</Window>
