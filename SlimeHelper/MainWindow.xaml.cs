@@ -182,6 +182,7 @@ namespace SlimeHelper
         private LoadedCustomAnimation? _activeCustomAnim;
         private string? _lastCustomAnimName;
         private int _lastCustomAnimFrameIdx = -1;
+        private bool _customAnimStaticLoaded;
         private int _lastIdleActMode = 0;
         private double _idleActStartClock = 0;
         private DateTime _idleActEndsAt = DateTime.MinValue;
@@ -5121,6 +5122,7 @@ namespace SlimeHelper
             _activeCustomAnim = null;
             _lastCustomAnimName = null;
             _lastCustomAnimFrameIdx = -1;
+            _customAnimStaticLoaded = false;
             if (PdCustomAnimStaticHost != null)
             {
                 PdCustomAnimStaticHost.Children.Clear();
@@ -5230,6 +5232,7 @@ namespace SlimeHelper
                 _idleActMode = 0;
                 _activeCustomAnim = null;
                 _lastCustomAnimFrameIdx = -1;
+                _customAnimStaticLoaded = false;
                 _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(8, 15));
             }
             else if (canStartIdleAct && _idleActMode == 0 && (hasPhone || hasThrow || hasCustomAnims) && DateTime.Now >= _nextIdleActAt)
@@ -5256,6 +5259,7 @@ namespace SlimeHelper
                     _activeCustomAnim = candidates[rng.Next(candidates.Count)];
                     _lastCustomAnimName = _activeCustomAnim.Spec.Name;
                     _lastCustomAnimFrameIdx = -1;
+                    _customAnimStaticLoaded = false;
                     _idleActEndsAt = DateTime.Now.AddSeconds(_activeCustomAnim.Spec.DurationSec);
                 }
                 else
@@ -5269,6 +5273,7 @@ namespace SlimeHelper
                 _idleActMode = 0;
                 _activeCustomAnim = null;
                 _lastCustomAnimFrameIdx = -1;
+                _customAnimStaticLoaded = false;
                 _nextIdleActAt = DateTime.Now.AddSeconds(rng.Next(8, 15));
             }
 
@@ -5279,8 +5284,9 @@ namespace SlimeHelper
             {
                 if (showCustomAnim && _activeCustomAnim!.StaticLayers.Count > 0)
                 {
-                    if (_lastCustomAnimFrameIdx == -1)
+                    if (!_customAnimStaticLoaded)
                     {
+                        _customAnimStaticLoaded = true;
                         PdCustomAnimStaticHost.Children.Clear();
                         foreach (var bmp in _activeCustomAnim.StaticLayers)
                         {
@@ -5296,6 +5302,7 @@ namespace SlimeHelper
                 }
                 else
                 {
+                    _customAnimStaticLoaded = false;
                     if (PdCustomAnimStaticHost.Visibility == Visibility.Visible)
                     {
                         PdCustomAnimStaticHost.Visibility = Visibility.Collapsed;
