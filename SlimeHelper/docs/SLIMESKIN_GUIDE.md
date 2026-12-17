@@ -183,11 +183,30 @@ To keep community skins 100% safe (no arbitrary executable scripts), each animat
 | `durationSec` | `6` | How long the mini-act runs (`1.5`–`30` seconds). |
 | `hideLayers` | `[]` | Base layers to hide while this act plays (e.g. `["arm-left"]` or `["arm-right"]`). |
 | `staticLayers` | `[]` | PNGs inside the animation folder that stay anchored in place behind the animated prop (e.g. an arm holding or tossing an object). |
-| `motion.type` | `"none"` | Built-in 60 FPS motion preset: `"none"`, `"bob"` (vertical bounce), `"sway"` (pendulum rotation), `"toss"` (parabolic arc throw), `"tilt"` (gentle look/phone tilt), or `"pulse"` (breathing scale). |
+| `motion.type` | `"none"` | One of **14** built-in 60 FPS motion presets (see table below). |
 | `motion.amplitudeX` / `amplitudeY` | `0` / `12` | Horizontal and vertical travel in pixels. |
-| `motion.rotationDeg` | `8` | Rotation angle in degrees. |
-| `motion.scaleAmount` | `0.05` | Scale pulse amplitude (for `"pulse"`). |
+| `motion.rotationDeg` | `8` | Rotation angle in degrees (negative reverses `"spin"`). |
+| `motion.scaleAmount` | `0.05` | Scale amplitude for `"pulse"` and `"bounce"` (`0.0`–`0.25`). |
 | `motion.speed` | `1.5` | Speed multiplier (`0.1`–`10.0`). |
+
+#### Available `motion.type` Presets (14)
+
+| Preset | Motion Effect | Great For |
+| :--- | :--- | :--- |
+| `"none"` | No extra transform (frame-by-frame PNG playback only) | Hand-drawn sprite animations |
+| `"bob"` | Smooth vertical bounce up and down | Floating pets, bobbing props |
+| `"float"` | Gentle zero-gravity figure-8 drift | Halo, fairy, floating orb, ghost |
+| `"sway"` | Pendulum rotation back and forth | Tail wag, plant leaf, sipping cup |
+| `"toss"` | Parabolic throw arc with rotation | Tossing a slime ball, coin, or toy |
+| `"tilt"` | Calm tilt with subtle vertical drift | Checking a phone or reading a book |
+| `"pulse"` | Smooth breathing scale in and out | Magic aura, glowing core, heart |
+| `"orbit"` | Circular / elliptical orbit (`amplitudeX` × `amplitudeY`) | Orbiting stars, drones, mini-slimes |
+| `"spin"` | Continuous 360° rotation (`rotationDeg < 0` for counter-clockwise) | Spinning gear, pinwheel, magic rune |
+| `"shake"` | Fast energetic jitter/vibration | Coffee jitters, shivering, excited prop |
+| `"bounce"` | Elastic rubber-ball hop with subtle squash & stretch | Bouncing pet, energetic jump |
+| `"slide"` | Smooth horizontal glide left and right | Sliding visor, hovering skateboard |
+| `"wave"` | Friendly double-wave with brief resting beat | Waving hand, greeting gesture |
+| `"nod"` | Rhythmic beat-nod (quick dip, smooth return) | Listening to music / headphones |
 
 > **Note:** The built-in `Girl` skin's legacy layers (`arm-left-phone.png`, `arm-right-throw.png` + `slime-right-throw.png`, `slimemotion-1-1.png`) are completely opt-in and only activate if those exact files exist in your skin.
 

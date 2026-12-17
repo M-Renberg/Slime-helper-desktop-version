@@ -193,6 +193,19 @@ namespace SlimeHelper.Tests
                 new PaperDollAnimationMotion { Type = "pulse", ScaleAmount = 0.1, Speed = 1.0 },
                 0.5);
             Assert.True(pulseScale > 1.05);
+
+            // Verify all 14 motion presets evaluate cleanly without NaN/Infinity
+            string[] allTypes = ["none", "bob", "float", "sway", "toss", "tilt", "pulse", "orbit", "spin", "shake", "bounce", "slide", "wave", "nod"];
+            foreach (string type in allTypes)
+            {
+                var (mx, my, mAngle, mScale) = PaperDollResolver.EvaluateMotion(
+                    new PaperDollAnimationMotion { Type = type, AmplitudeX = 10, AmplitudeY = 16, RotationDeg = 15, ScaleAmount = 0.08, Speed = 1.5 },
+                    0.35);
+                Assert.False(double.IsNaN(mx) || double.IsInfinity(mx), type);
+                Assert.False(double.IsNaN(my) || double.IsInfinity(my), type);
+                Assert.False(double.IsNaN(mAngle) || double.IsInfinity(mAngle), type);
+                Assert.True(mScale > 0.5 && mScale < 1.5, type);
+            }
         }
 
         [Fact]

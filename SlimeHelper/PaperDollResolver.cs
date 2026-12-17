@@ -292,6 +292,7 @@ namespace SlimeHelper
 
         /// <summary>
         /// Evaluates a safe declarative animation motion preset at elapsedSec, returning (tx, ty, angleDeg, scale).
+        /// Supported types (14): none, bob, float, sway, toss, tilt, pulse, orbit, spin, shake, bounce, slide, wave, nod.
         /// </summary>
         public static (double Tx, double Ty, double AngleDeg, double Scale) EvaluateMotion(
             PaperDollAnimationMotion? motion,
@@ -302,6 +303,7 @@ namespace SlimeHelper
 
             double speed = Math.Clamp(motion.Speed <= 0 ? 1.5 : motion.Speed, 0.1, 10.0);
             double phase = elapsedSec * speed * Math.PI * 2.0;
+            double scaleAmt = Math.Clamp(motion.ScaleAmount, 0.0, 0.25);
 
             return motion.Type.Trim().ToLowerInvariant() switch
             {
@@ -309,6 +311,11 @@ namespace SlimeHelper
                     Math.Sin(phase * 0.5) * motion.AmplitudeX,
                     -Math.Abs(Math.Sin(phase * 0.5)) * motion.AmplitudeY,
                     0,
+                    1.0),
+                "float" => (
+                    Math.Sin(phase * 0.5) * (motion.AmplitudeX != 0 ? motion.AmplitudeX : 6.0),
+                    Math.Sin(phase) * motion.AmplitudeY * 0.5,
+                    Math.Sin(phase * 0.5) * motion.RotationDeg * 0.4,
                     1.0),
                 "sway" => (
                     Math.Sin(phase * 0.5) * motion.AmplitudeX,
@@ -325,9 +332,74 @@ namespace SlimeHelper
                     0,
                     0,
                     0,
-                    1.0 + Math.Sin(phase * 0.5) * Math.Clamp(motion.ScaleAmount, 0.0, 0.25)),
+                    1.0 + Math.Sin(phase * 0.5) * scaleAmt),
+                "orbit" => (
+                    Math.Cos(phase * 0.5) * (motion.AmplitudeX != 0 ? motion.AmplitudeX : motion.AmplitudeY),
+                    Math.Sin(phase * 0.5) * motion.AmplitudeY,
+                    Math.Sin(phase * 0.5) * motion.RotationDeg,
+                    1.0),
+                "spin" => (
+                    0,
+                    0,
+                    ((elapsedSec * speed * (motion.RotationDeg < 0 ? -180.0 : 180.0)) % 360.0),
+                    1.0),
+                "shake" => (
+                    Math.Sin(phase * 4.0) * (motion.AmplitudeX != 0 ? motion.AmplitudeX : 3.5),
+                    Math.Cos(phase * 5.0) * Math.Min(3.0, motion.AmplitudeY * 0.25),
+                    Math.Sin(phase * 4.5) * Math.Min(6.0, motion.RotationDeg * 0.5),
+                    1.0),
+                "bounce" => EvaluateBounce(motion, elapsedSec, speed, scaleAmt),
+                "slide" => (
+                    Math.Sin(phase * 0.5) * (motion.AmplitudeX != 0 ? motion.AmplitudeX : 14.0),
+                    0,
+                    0,
+                    1.0),
+                "wave" => EvaluateWave(motion, elapsedSec, speed),
+                "nod" => EvaluateNod(motion, elapsedSec, speed),
                 _ => (0, 0, 0, 1.0)
             };
+        }
+
+        private static (double Tx, double Ty, double AngleDeg, double Scale) EvaluateBounce(
+            PaperDollAnimationMotion motion,
+            double elapsedSec,
+            double speed,
+            double scaleAmt)
+        {
+            double cyclePeriod = Math.Max(0.4, 1.2 / speed);
+            double u = (elapsedSec % cyclePeriod) / cyclePeriod;
+            double lift = Math.Sin(u * Math.PI);
+            double ty = -lift * lift * motion.AmplitudeY;
+            double squash = u < 0.15 || u > 0.85 ? 1.0 - scaleAmt : 1.0 + scaleAmt * 0.5 * lift;
+            return (0, ty, 0, squash);
+        }
+
+        private static (double Tx, double Ty, double AngleDeg, double Scale) EvaluateWave(
+            PaperDollAnimationMotion motion,
+            double elapsedSec,
+            double speed)
+        {
+            // Friendly double-wave with a brief resting beat
+            double cyclePeriod = Math.Max(1.0, 2.4 / speed);
+            double u = (elapsedSec % cyclePeriod) / cyclePeriod;
+            double envelope = u < 0.72 ? Math.Sin((u / 0.72) * Math.PI) : 0.0;
+            double angle = Math.Sin(u * Math.PI * 6.0) * motion.RotationDeg * envelope;
+            double tx = Math.Sin(u * Math.PI * 6.0) * motion.AmplitudeX * envelope;
+            return (tx, 0, angle, 1.0);
+        }
+
+        private static (double Tx, double Ty, double AngleDeg, double Scale) EvaluateNod(
+            PaperDollAnimationMotion motion,
+            double elapsedSec,
+            double speed)
+        {
+            // Rhythmic beat-nod (quick dip down, smooth return)
+            double cyclePeriod = Math.Max(0.35, 0.9 / speed);
+            double u = (elapsedSec % cyclePeriod) / cyclePeriod;
+            double dip = Math.Pow(Math.Sin(u * Math.PI), 3.0);
+            double ty = dip * Math.Min(10.0, Math.Max(3.0, motion.AmplitudeY * 0.5));
+            double angle = dip * motion.RotationDeg;
+            return (0, ty, angle, 1.0);
         }
 
         private static (double Tx, double Ty, double AngleDeg, double Scale) EvaluateToss(
