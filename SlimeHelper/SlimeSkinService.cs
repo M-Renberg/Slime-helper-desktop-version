@@ -39,8 +39,8 @@ namespace SlimeHelper
     public static class SlimeSkinService
     {
         public const string PackageExtension = ".slimeskin";
-        private const long MaxPackageBytes = 50L * 1024 * 1024; // 50 MB
-        private const int MaxPackageEntries = 400;
+        private const long MaxPackageBytes = 300L * 1024 * 1024; // 300 MB (supports full high-res 18-state Paper-Doll skins)
+        private const int MaxPackageEntries = 1000;
 
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
@@ -197,7 +197,7 @@ namespace SlimeHelper
             var fileInfo = new FileInfo(packagePath);
             if (fileInfo.Length > MaxPackageBytes)
             {
-                return (false, "Skin package exceeds the 50 MB safety limit.", null);
+                return (false, "Skin package exceeds the 300 MB safety limit.", null);
             }
 
             string customRoot = userSkinsRoot ?? GetUserSkinsRoot();
@@ -264,7 +264,7 @@ namespace SlimeHelper
                         totalExtractedBytes += entry.Length;
                         if (totalExtractedBytes > MaxPackageBytes)
                         {
-                            return (false, "Skin package uncompressed size exceeds the 50 MB safety limit.", null);
+                            return (false, "Skin package uncompressed size exceeds the 300 MB safety limit.", null);
                         }
 
                         Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);

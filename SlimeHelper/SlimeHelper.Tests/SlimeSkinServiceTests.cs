@@ -222,5 +222,74 @@ namespace SlimeHelper.Tests
             Assert.Single(anim.Frames);
             Assert.EndsWith("slime-right-throw.png", anim.Frames[0], StringComparison.OrdinalIgnoreCase);
         }
+
+        [Fact]
+        public void BuiltInSkins_AllFourFollowNewFormatAndRoundTripCleanly()
+        {
+            string appBase = AppContext.BaseDirectory;
+            string emptyUserSkins = Path.Combine(_tempRoot, "EmptyUserSkins");
+            Directory.CreateDirectory(emptyUserSkins);
+
+            var skins = SlimeSkinService.DiscoverSkins(appBase, emptyUserSkins);
+            string[] expectedIds = ["Default", "Green", "Pink", "Girl"];
+
+            foreach (string id in expectedIds)
+            {
+                var skin = Assert.Single(skins, s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+                Assert.True(skin.IsBuiltIn);
+                Assert.Equal("SlimeHelper", skin.Manifest.Author);
+                Assert.False(string.IsNullOrWhiteSpace(skin.Manifest.Greeting));
+                Assert.False(string.IsNullOrWhiteSpace(skin.Manifest.Description));
+
+                // Every built-in skin must resolve IDLE Paper-Doll layers cleanly
+                string idleDir = Path.Combine(skin.DirectoryPath, "IDLE");
+                var idleLayers = PaperDollResolver.ResolveLayers(idleDir);
+                Assert.NotNull(idleLayers);
+                Assert.True(File.Exists(idleLayers!.Base));
+
+                // Sound fallback must resolve Idle.wav
+                string? idleSound = SlimeSkinService.ResolveSoundPath(skin, "Idle.wav", appBase);
+                Assert.NotNull(idleSound);
+                Assert.True(File.Exists(idleSound!));
+
+                // Girl must expose both migrated Animations (phone + slime-throw)
+                if (id == "Girl")
+                {
+                    Assert.Equal(2, idleLayers.CustomAnimations.Count);
+
+                    var phone = Assert.Single(idleLayers.CustomAnimations, a => a.Name == "phone");
+                    Assert.Contains("arm-left", phone.HideLayers);
+                    Assert.Single(phone.Frames);
+                    Assert.Equal("tilt", phone.Motion.Type);
+
+                    var toss = Assert.Single(idleLayers.CustomAnimations, a => a.Name == "slime-throw");
+                    Assert.Contains("arm-right", toss.HideLayers);
+                    Assert.Equal(3, toss.StaticLayers.Count);
+                    Assert.Single(toss.Frames);
+                    Assert.Equal("toss", toss.Motion.Type);
+                }
+
+                // Full .slimeskin Export -> Import round-trip for every single built-in skin
+                string exportedPkg = Path.Combine(_tempRoot, $"{id}.slimeskin");
+                var (expOk, expMsg) = SlimeSkinService.ExportPackage(skin, exportedPkg);
+                Assert.True(expOk, $"{id} export failed: {expMsg}");
+
+                string reimportRoot = Path.Combine(_tempRoot, $"Reimport_{id}");
+                var (impOk, impMsg, reimported) = SlimeSkinService.ImportPackage(exportedPkg, reimportRoot);
+                Assert.True(impOk, $"{id} re-import failed: {impMsg}");
+                Assert.NotNull(reimported);
+                Assert.Equal(skin.DisplayName, reimported!.DisplayName);
+
+                // Verify zero *.PNG~ backup files leaked into re-imported skin
+                Assert.Empty(Directory.GetFiles(reimported.DirectoryPath, "*.png~", SearchOption.AllDirectories));
+
+                if (id == "Girl")
+                {
+                    var reimportedIdle = PaperDollResolver.ResolveLayers(Path.Combine(reimported.DirectoryPath, "IDLE"));
+                    Assert.NotNull(reimportedIdle);
+                    Assert.Equal(2, reimportedIdle!.CustomAnimations.Count);
+                }
+            }
+        }
     }
 }

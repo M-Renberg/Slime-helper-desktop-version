@@ -256,7 +256,7 @@ Want to start from a built-in skin (`Default`, `Green`, `Pink`, or `Girl`) as a 
 ## 7. Security Rules & Troubleshooting
 
 To keep downloading community skins safe, the importer enforces strict checks:
-- **Size limits:** Max 50 MB (compressed and uncompressed) and max 400 files per archive.
+- **Size limits:** Max 300 MB (compressed and uncompressed) and max 1,000 files per archive (enough for full high-res multi-state Paper-Doll skins).
 - **Allowed file types:** Only `.png`, `.jpg`, `.jpeg`, `.wav`, `.json`, `.txt`, `.md`. Executable or script files (`.exe`, `.dll`, `.ps1`, `.bat`, etc.) are silently ignored.
 - **Zip-Slip protection:** Archives attempting path traversal outside the skin folder (`../`) are rejected immediately.
 
