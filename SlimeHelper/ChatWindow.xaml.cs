@@ -1776,7 +1776,7 @@ namespace SlimeHelper
                         $"⚠️ GitHub Connection Failed:\n\n" +
                         $"• Status: {user}\n" +
                         $"• Active Repository: {repoText}\n\n" +
-                        $"💡 Please configure your token via right-click Settings -> GitHub Assistant -> Set GitHub Token, or login via `gh auth login`.");
+                        $"💡 Please configure your token via right-click Settings -> Setup Wizard & All Settings... -> Integrations, or login via `gh auth login`.");
                 }
                 return;
             }
@@ -2672,6 +2672,12 @@ namespace SlimeHelper
         {
             Messages.Clear();
             AddSystemMessage("Chat view cleared. (History is preserved in brain)");
+        }
+
+        private void ProgressionBadge_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            _mainWindow.OpenAvatarWindow();
+            e.Handled = true;
         }
 
         private void PinButton_Click(object sender, RoutedEventArgs e)

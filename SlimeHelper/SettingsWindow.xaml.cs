@@ -109,8 +109,7 @@ namespace SlimeHelper
             AgentHookPrefixesBox.Text = string.IsNullOrWhiteSpace(s.AgentHookSafeCommandPrefixes)
                 ? AgentHookPolicy.DefaultSafeCommandPrefixes
                 : s.AgentHookSafeCommandPrefixes;
-            RefreshSkinsList(s.CurrentSkin);
-            LoadProgressionStyleControls();
+            ApplyActiveTheme();
 
             _mcpServers.Clear();
             if (s.McpServers != null)
@@ -446,7 +445,6 @@ namespace SlimeHelper
             if (s.AgentHookHubEnabled) _mainWindow.StartAgentHookHub();
             else _mainWindow.StopAgentHookHub();
 
-            SaveProgressionStyleControls();
             _mainWindow.ApplyActiveProgressionVisuals();
 
             _mainWindow.StartDiscordBridgeIfConfigured();
@@ -462,186 +460,19 @@ namespace SlimeHelper
             Close();
         }
 
-        private void RefreshSkinsList(string? selectId = null)
+        private void ApplyActiveTheme()
         {
-            var skins = SlimeSkinService.DiscoverSkins(AppDomain.CurrentDomain.BaseDirectory);
-            SkinsCombo.ItemsSource = skins;
-            string targetId = !string.IsNullOrWhiteSpace(selectId) ? selectId : _mainWindow.LoadFullSettings().CurrentSkin;
-            var match = skins.FirstOrDefault(sk => sk.Id.Equals(targetId, StringComparison.OrdinalIgnoreCase)) ?? skins.FirstOrDefault();
-            if (match != null) SkinsCombo.SelectedItem = match;
-        }
-
-        private void ApplySelectedSkin_Click(object sender, RoutedEventArgs e)
-        {
-            if (SkinsCombo.SelectedItem is SlimeSkinDescriptor skin)
-            {
-                _mainWindow.ApplySkin(skin.Id);
-                SkinStatusText.Text = $"Active skin: {skin.DisplayName} (v{skin.Manifest.Version} by {skin.Manifest.Author}).";
-            }
-        }
-
-        private void ImportSkin_Click(object sender, RoutedEventArgs e)
-        {
-            var dlg = new Microsoft.Win32.OpenFileDialog
-            {
-                Title = "Import Portable Slime Skin (.slimeskin)",
-                Filter = "Slime Skin Package (*.slimeskin;*.zip)|*.slimeskin;*.zip|All files (*.*)|*.*"
-            };
-            if (dlg.ShowDialog(this) != true) return;
-
-            var (ok, msg) = _mainWindow.ImportSkinPackageAndApply(dlg.FileName);
-            SkinStatusText.Text = msg;
-            if (ok)
-            {
-                RefreshSkinsList(_mainWindow.LoadFullSettings().CurrentSkin);
-            }
-        }
-
-        private void ExportSkin_Click(object sender, RoutedEventArgs e)
-        {
-            if (SkinsCombo.SelectedItem is not SlimeSkinDescriptor skin) return;
-            var dlg = new Microsoft.Win32.SaveFileDialog
-            {
-                Title = $"Export '{skin.DisplayName}' as .slimeskin",
-                FileName = $"{SlimeSkinService.SanitizeSkinId(skin.Id)}.slimeskin",
-                Filter = "Slime Skin Package (*.slimeskin)|*.slimeskin"
-            };
-            if (dlg.ShowDialog(this) != true) return;
-
-            var (ok, msg) = SlimeSkinService.ExportPackage(skin, dlg.FileName);
-            SkinStatusText.Text = ok ? $"✅ {msg}" : $"⚠️ {msg}";
-        }
-
-        private void DeleteCustomSkin_Click(object sender, RoutedEventArgs e)
-        {
-            if (SkinsCombo.SelectedItem is not SlimeSkinDescriptor skin) return;
-            if (skin.IsBuiltIn)
-            {
-                SkinStatusText.Text = "⚠️ Built-in skins cannot be deleted.";
-                return;
-            }
-
-            var confirm = MessageBox.Show(
-                this,
-                $"Delete custom skin '{skin.DisplayName}'?",
-                "Delete Skin",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-            if (confirm != MessageBoxResult.Yes) return;
-
-            var (ok, msg) = SlimeSkinService.DeleteUserSkin(skin.Id);
-            SkinStatusText.Text = ok ? $"✅ {msg}" : $"⚠️ {msg}";
-            if (ok)
-            {
-                if (string.Equals(_mainWindow.LoadFullSettings().CurrentSkin, skin.Id, StringComparison.OrdinalIgnoreCase))
-                {
-                    _mainWindow.ApplySkin("Default");
-                }
-                else
-                {
-                    _mainWindow.RefreshSkinsMenu();
-                }
-                RefreshSkinsList("Default");
-            }
-        }
-
-        private void OpenSkinsFolder_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                string folder = SlimeSkinService.GetUserSkinsRoot();
-                Directory.CreateDirectory(folder);
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = folder,
-                    UseShellExecute = true
-                });
-            }
-            catch (Exception ex)
-            {
-                SkinStatusText.Text = $"⚠️ Could not open skins folder: {ex.Message}";
-            }
-        }
-
-        private sealed record UnlockComboItem(string Id, string Label, bool IsUnlocked)
-        {
-            public override string ToString() => Label;
-        }
-
-        private void LoadProgressionStyleControls()
-        {
-            var prog = _mainWindow.LoadProgression();
-            var (lvl, xpIn, xpNeed) = SlimeProgressionService.ComputeLevelState(prog.TotalXp);
-            string title = SlimeProgressionService.GetTitleForLevel(lvl);
-            var activeTheme = SlimeProgressionService.GetActiveTheme(prog);
-
-            // Apply unified theme to SettingsWindow
+            var activeTheme = _mainWindow.GetActiveThemePalette();
             Background = MainWindow.BrushFromHex(activeTheme.WindowBgHex, System.Windows.Media.Brushes.Black);
             Foreground = MainWindow.BrushFromHex(activeTheme.TextPrimaryHex, System.Windows.Media.Brushes.White);
-
-            ProgressionSummaryText.Text =
-                $"Lvl {lvl} · {title} · {xpIn}/{xpNeed} XP · Streak: {prog.DailyStreak}d (Freezes: {prog.StreakFreezes}/{SlimeProgressionService.MaxStreakFreezes})";
-
-            PopulateUnlockCombo(
-                ThemeCombo,
-                SlimeProgressionService.Themes.Select(t => (t.Id, t.DisplayName, t.RequiredLevel)),
-                lvl,
-                prog.SelectedThemeId);
-            PopulateUnlockCombo(
-                BurstCombo,
-                SlimeProgressionService.Bursts.Select(b => (b.Id, b.DisplayName, b.RequiredLevel)),
-                lvl,
-                prog.SelectedBurstId);
-            PopulateUnlockCombo(
-                AuraCombo,
-                SlimeProgressionService.Auras.Select(a => (a.Id, a.DisplayName, a.RequiredLevel)),
-                lvl,
-                prog.SelectedAuraId);
-            PopulateUnlockCombo(
-                ToneCombo,
-                SlimeProgressionService.Tones.Select(t => (t.Id, t.DisplayName, t.RequiredLevel)),
-                lvl,
-                prog.SelectedToneId);
         }
 
-        private static void PopulateUnlockCombo(
-            ComboBox combo,
-            IEnumerable<(string Id, string Name, int ReqLevel)> items,
-            int currentLevel,
-            string selectedId)
+        private void OpenAvatarSettings_Click(object sender, RoutedEventArgs e)
         {
-            var list = items.Select(x =>
-            {
-                bool unlocked = currentLevel >= x.ReqLevel;
-                string label = unlocked ? x.Name : $"{x.Name} [Locked · Lvl {x.ReqLevel}]";
-                return new UnlockComboItem(x.Id, label, unlocked);
-            }).ToList();
-
-            combo.ItemsSource = list;
-            combo.SelectedItem = list.FirstOrDefault(x => x.Id.Equals(selectedId, StringComparison.OrdinalIgnoreCase) && x.IsUnlocked)
-                                 ?? list.FirstOrDefault(x => x.IsUnlocked)
-                                 ?? list.FirstOrDefault();
-        }
-
-        private void SaveProgressionStyleControls()
-        {
-            try
-            {
-                var mem = _brainManager.LoadMemory();
-                mem.Progression ??= new SlimeProgression();
-
-                if (ThemeCombo.SelectedItem is UnlockComboItem themeItem && themeItem.IsUnlocked)
-                    mem.Progression.SelectedThemeId = themeItem.Id;
-                if (BurstCombo.SelectedItem is UnlockComboItem burstItem && burstItem.IsUnlocked)
-                    mem.Progression.SelectedBurstId = burstItem.Id;
-                if (AuraCombo.SelectedItem is UnlockComboItem auraItem && auraItem.IsUnlocked)
-                    mem.Progression.SelectedAuraId = auraItem.Id;
-                if (ToneCombo.SelectedItem is UnlockComboItem toneItem && toneItem.IsUnlocked)
-                    mem.Progression.SelectedToneId = toneItem.Id;
-
-                _brainManager.SaveMemory(mem);
-            }
-            catch { }
+            // SettingsWindow is shown modally, so open AvatarWindow modally from here to avoid input lock and preserve unsaved edits.
+            var dlg = new AvatarWindow(_mainWindow, _brainManager) { Owner = this };
+            dlg.ShowDialog();
+            ApplyActiveTheme();
         }
     }
 }

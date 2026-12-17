@@ -172,7 +172,10 @@
                                 Padding="8,2"
                                 Margin="6,0,0,0"
                                 VerticalAlignment="Center"
-                                ToolTip="Type /stats for full progression details">
+                                Cursor="Hand"
+                                WindowChrome.IsHitTestVisibleInChrome="True"
+                                MouseLeftButtonUp="ProgressionBadge_MouseLeftButtonUp"
+                                ToolTip="Open Avatar Settings (or type /stats)">
                             <TextBlock x:Name="ProgressionBadgeText"
                                        Text="Lvl 1 · Pocket Slime"
                                        FontSize="10.5"

@@ -159,6 +159,7 @@ namespace SlimeHelper
 
         // Chat Window & Events
         private ChatWindow? _chatWindow;
+        private AvatarWindow? _avatarWindow;
         private bool IsChatOpen => _chatWindow != null && _chatWindow.IsLoaded && _chatWindow.IsVisible;
         public event Action<string>? AiStatusChanged;
         public event Action<string, string>? AiStreamChunkReceived;
@@ -318,7 +319,6 @@ namespace SlimeHelper
 
             LoadSettings();
             LoadAnimations();
-            RefreshSkinsMenu();
             ApplyActiveProgressionVisuals();
             StartMotionLoop();
             UpdateCliMenuItem();
@@ -784,6 +784,8 @@ namespace SlimeHelper
             UnregisterQuickBarHotkey();
             try { _quickBarWindow?.Close(); } catch { }
             _quickBarWindow = null;
+            try { _avatarWindow?.Close(); } catch { }
+            _avatarWindow = null;
             try { _agentHookHub?.Dispose(); } catch { }
             _agentHookHub = null;
             if (_hotkeyHwndSource != null)
@@ -1386,6 +1388,51 @@ namespace SlimeHelper
 
         private readonly object _progressionLock = new();
 
+        public void UpdateProgressionSelection(Action<SlimeProgression> mutate)
+        {
+            try
+            {
+                lock (_progressionLock)
+                {
+                    var mem = _brainManager.LoadMemory();
+                    mem.Progression ??= new SlimeProgression();
+                    mutate(mem.Progression);
+                    _brainManager.SaveMemory(mem);
+                }
+
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (!_servicesDisposed) ApplyActiveProgressionVisuals();
+                });
+            }
+            catch { }
+        }
+
+        public void OpenAvatarWindow()
+        {
+            if (_avatarWindow == null || !_avatarWindow.IsLoaded)
+            {
+                _avatarWindow = new AvatarWindow(this, _brainManager);
+                _avatarWindow.Closed += (_, _) => _avatarWindow = null;
+            }
+            else
+            {
+                _avatarWindow.RefreshAll();
+            }
+
+            _avatarWindow.Show();
+            if (_avatarWindow.WindowState == WindowState.Minimized)
+            {
+                _avatarWindow.WindowState = WindowState.Normal;
+            }
+            _avatarWindow.Activate();
+        }
+
+        private void OnOpenAvatarWindowClick(object sender, RoutedEventArgs e)
+        {
+            OpenAvatarWindow();
+        }
+
         public void GrantProgressionXp(string eventType, int sessionMinutes = 0, bool celebrateBurst = false)
         {
             try
@@ -1406,6 +1453,7 @@ namespace SlimeHelper
                     if (_servicesDisposed) return;
                     RefreshHoverXpBar(snapshot);
                     _chatWindow?.RefreshProgressionBadge(snapshot);
+                    _avatarWindow?.RefreshProgression(snapshot);
                     if (celebrateBurst) SpawnThemedBurst(4);
                     if (res.HasCelebration) CelebrateProgressionResult(res);
                 });
@@ -1503,9 +1551,45 @@ namespace SlimeHelper
 
             RefreshHoverXpBar(prog);
 
-            // 4. Sync Unified Theme to open child windows
+            // 4. Context Menu Theme
+            ApplyContextMenuTheme(theme);
+
+            // 5. Sync Unified Theme to open child windows
             _chatWindow?.ApplyTheme(theme, prog);
             _quickBarWindow?.ApplyTheme(theme);
+            _avatarWindow?.ApplyTheme(theme);
+        }
+
+        private void ApplyContextMenuTheme(SlimeThemePalette theme)
+        {
+            if (SlimeContextMenu == null) return;
+
+            var res = SlimeContextMenu.Resources;
+            res["SlimeMenuBg"] = BrushWithAlpha(theme.WindowBgHex, 0xF4, Color.FromArgb(0xF4, 0x15, 0x18, 0x24));
+            res["SlimeMenuBorder"] = BrushFromHex(theme.BorderHex, Brushes.Gray);
+            res["SlimeMenuHover"] = BrushWithAlpha(theme.BorderHex, 0x66, Color.FromArgb(0x66, 0x35, 0x3D, 0x5C));
+            res["SlimeMenuAccent"] = BrushFromHex(theme.AccentHex, Brushes.MediumSeaGreen);
+            res["SlimeMenuSeparator"] = BrushWithAlpha(theme.BorderHex, 0x45, Color.FromArgb(0x45, 0x35, 0x3D, 0x5C));
+            res["SlimeMenuText"] = BrushFromHex(theme.TextPrimaryHex, Brushes.White);
+            res["SlimeMenuTextMuted"] = BrushFromHex(theme.TextMutedHex, Brushes.LightGray);
+        }
+
+        private static SolidColorBrush BrushWithAlpha(string? hex, byte alpha, Color fallback)
+        {
+            Color color = fallback;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(hex))
+                {
+                    var parsed = (Color)ColorConverter.ConvertFromString(hex);
+                    color = Color.FromArgb(alpha, parsed.R, parsed.G, parsed.B);
+                }
+            }
+            catch { }
+
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
         }
 
         private void RefreshHoverXpBar(SlimeProgression? prog = null)
@@ -2211,14 +2295,6 @@ namespace SlimeHelper
             catch { }
         }
 
-        private void ChangeSkin(object sender, RoutedEventArgs e)
-        {
-            if (sender is MenuItem item)
-            {
-                ApplySkin(item.Tag?.ToString() ?? "Default");
-            }
-        }
-
         public void ApplySkin(string newSkin)
         {
             if (string.IsNullOrWhiteSpace(newSkin)) return;
@@ -2243,50 +2319,9 @@ namespace SlimeHelper
                 };
 
             LoadAnimations();
-            RefreshSkinsMenu();
+            _avatarWindow?.RefreshSkins();
             StartMotionLoop();
             ShowTempMessage(greeting, "IDLE", 3);
-        }
-
-        public void RefreshSkinsMenu()
-        {
-            if (SkinsMenuItem == null) return;
-            try
-            {
-                SkinsMenuItem.Items.Clear();
-                var skins = SlimeSkinService.DiscoverSkins(AppDomain.CurrentDomain.BaseDirectory);
-                foreach (var skin in skins)
-                {
-                    var item = new MenuItem
-                    {
-                        Header = skin.IsBuiltIn ? skin.DisplayName : $"{skin.DisplayName} (Custom)",
-                        Tag = skin.Id,
-                        IsCheckable = true,
-                        IsChecked = string.Equals(skin.Id, currentSkin, StringComparison.OrdinalIgnoreCase)
-                    };
-                    item.Click += ChangeSkin;
-                    SkinsMenuItem.Items.Add(item);
-                }
-
-                SkinsMenuItem.Items.Add(new Separator());
-                var importItem = new MenuItem { Header = "📦 Import .slimeskin..." };
-                importItem.Click += (_, _) => PromptImportSkinPackage();
-                SkinsMenuItem.Items.Add(importItem);
-            }
-            catch { }
-        }
-
-        public void PromptImportSkinPackage()
-        {
-            var dlg = new Microsoft.Win32.OpenFileDialog
-            {
-                Title = "Import Portable Slime Skin (.slimeskin)",
-                Filter = "Slime Skin Package (*.slimeskin;*.zip)|*.slimeskin;*.zip|All files (*.*)|*.*"
-            };
-            if (dlg.ShowDialog() == true)
-            {
-                ImportSkinPackageAndApply(dlg.FileName);
-            }
         }
 
         public (bool Success, string Message) ImportSkinPackageAndApply(string packagePath)
@@ -2294,7 +2329,6 @@ namespace SlimeHelper
             var (ok, msg, skin) = SlimeSkinService.ImportPackage(packagePath);
             if (ok && skin != null)
             {
-                RefreshSkinsMenu();
                 ApplySkin(skin.Id);
                 ShowTempMessage($"Ooh, new skin: {skin.DisplayName}!", "HURRAY", 4);
                 return (true, msg);
@@ -2473,28 +2507,6 @@ namespace SlimeHelper
             {
                 ShowTempMessage($"Oops! Couldn't open notes: {ex.Message}", "ERROR", 3);
             }
-        }
-
-        private void OnSetGeminiKeyClick(object sender, RoutedEventArgs e)
-        {
-            var currentSettings = LoadFullSettings();
-            string key = SlimeInputDialog.Show("Slime Brain Configuration", "Enter your Gemini API Key:", currentSettings.GeminiKey);
-
-            if (!string.IsNullOrWhiteSpace(key) && key != "Enter your Key here!")
-            {
-                SaveGeminiKey_Click(key);
-            }
-        }
-
-        private void SaveGeminiKey_Click(string newKey)
-        {
-            var settings = LoadFullSettings();
-            settings.GeminiKey = newKey;
-            string json = JsonSerializer.Serialize(settings, JsonOptions);
-            File.WriteAllText(settingsPath, json);
-
-            ShowTempMessage("Gemini key saved to my settings!", "IDLE", 3);
-            PlaySounds("Idle.wav");
         }
 
         private void InstallCliToPath_Click(object sender, RoutedEventArgs e)
@@ -2962,7 +2974,6 @@ namespace SlimeHelper
                 if (GeminiCheck != null) GeminiCheck.IsChecked = string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase);
                 if (ClaudeCheck != null) ClaudeCheck.IsChecked = string.Equals(settings.SelectedProvider, "Claude", StringComparison.OrdinalIgnoreCase);
                 if (OpenAiCheck != null) OpenAiCheck.IsChecked = string.Equals(settings.SelectedProvider, "OpenAI", StringComparison.OrdinalIgnoreCase);
-                if (DiscordBridgeMenuItem != null) DiscordBridgeMenuItem.IsChecked = settings.DiscordBridgeEnabled;
                 if (VoiceTtsMenuItem != null) VoiceTtsMenuItem.IsChecked = settings.VoiceTtsEnabled;
                 if (ApprovalGateMenuItem != null) ApprovalGateMenuItem.IsChecked = settings.RequireApprovalForSensitiveActions;
 
@@ -2973,40 +2984,6 @@ namespace SlimeHelper
                 SlimeToolManager.CurrentWslReposRootPath = settings.WslReposRootPath ?? "";
             }
             catch { }
-        }
-
-        private void OnToggleDiscordBridgeClick(object sender, RoutedEventArgs e)
-        {
-            var settings = LoadFullSettings();
-            settings.DiscordBridgeEnabled = DiscordBridgeMenuItem.IsChecked;
-            SaveFullSettings(settings);
-            StartDiscordBridgeIfConfigured();
-            ShowTempMessage(
-                settings.DiscordBridgeEnabled ? "Discord bridge enabled!" : "Discord bridge disabled.",
-                "NOTES",
-                4);
-        }
-
-        private void OnSetDiscordTokenClick(object sender, RoutedEventArgs e)
-        {
-            var settings = LoadFullSettings();
-            string input = SlimeInputDialog.Show("Discord Bridge Token", "Enter your Discord Bot Token:", settings.DiscordBotToken);
-            if (string.IsNullOrWhiteSpace(input)) return;
-            settings.DiscordBotToken = input.Trim();
-            SaveFullSettings(settings);
-            StartDiscordBridgeIfConfigured();
-            ShowTempMessage("Discord bot token saved!", "CUTE", 4);
-        }
-
-        private void OnSetDiscordUserIdClick(object sender, RoutedEventArgs e)
-        {
-            var settings = LoadFullSettings();
-            string input = SlimeInputDialog.Show("Discord Allowed User ID", "Enter your numeric Discord User ID (allowlist):", settings.DiscordAllowedUserId);
-            if (string.IsNullOrWhiteSpace(input)) return;
-            settings.DiscordAllowedUserId = input.Trim();
-            SaveFullSettings(settings);
-            StartDiscordBridgeIfConfigured();
-            ShowTempMessage($"Discord allowlist set to {settings.DiscordAllowedUserId}!", "CUTE", 4);
         }
 
         private void OnToggleVoiceTtsClick(object sender, RoutedEventArgs e)
@@ -4339,50 +4316,6 @@ namespace SlimeHelper
             }
         }
 
-        private void OnSetClaudeKeyClick(object sender, RoutedEventArgs e)
-        {
-            var currentSettings = LoadFullSettings();
-            string key = SlimeInputDialog.Show("Slime Brain Configuration", "Enter your Claude API Key:", currentSettings.ClaudeKey);
-            if (!string.IsNullOrEmpty(key) && key != "Enter your Key here!")
-            {
-                SaveClaudeKey(key);
-            }
-        }
-
-        private void SaveClaudeKey(string key)
-        {
-            var config = LoadFullSettings();
-            config.ClaudeKey = key;
-            string json = JsonSerializer.Serialize(config, JsonOptions);
-            File.WriteAllText(settingsPath, json);
-
-            ShowTempMessage("Claude is ready to think!", "HURRAY", 3);
-        }
-
-        private void OnSetObsidianVaultClick(object sender, RoutedEventArgs e)
-        {
-            var currentSettings = LoadFullSettings();
-            var dialog = new Microsoft.Win32.OpenFolderDialog
-            {
-                Title = "Select your Obsidian Vault folder",
-                InitialDirectory = Directory.Exists(currentSettings.ObsidianVaultPath)
-                    ? currentSettings.ObsidianVaultPath
-                    : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
-            };
-
-            if (dialog.ShowDialog() == true)
-            {
-                currentSettings.ObsidianVaultPath = dialog.FolderName;
-                SaveFullSettings(currentSettings);
-
-                // NYTT: Tvinga SlimeBrain att flytta och bygga upp sig i Obsidian-valvet!
-                _brainManager.RelocateToObsidian(dialog.FolderName);
-
-                ShowTempMessage("Obsidian Vault connected & Brain Created!", "NOTES", 3);
-                PlaySounds("Idle.wav");
-            }
-        }
-
         private void ShowSlimeReaction(string status, string message)
         {
             Dispatcher.Invoke(() =>
@@ -4921,7 +4854,7 @@ namespace SlimeHelper
             string? token = SlackService.ResolveToken(settings.SlackToken);
             if (string.IsNullOrWhiteSpace(token))
             {
-                return "⚠️ Ingen Slack-token är inlagd ännu. Kör `/slack token` (eller högerklicka på Slime -> Settings -> Slack Assistant -> Set Slack Token) och klistra in din `xoxp-...` (User Token) eller `xoxb-...` (Bot Token).";
+                return "⚠️ Ingen Slack-token är inlagd ännu. Kör `/slack token` (eller högerklicka på Slime -> Settings -> Setup Wizard & All Settings... -> Integrations) och klistra in din `xoxp-...` (User Token) eller `xoxb-...` (Bot Token).";
             }
 
             _slackWatcher.SlackToken = settings.SlackToken;
@@ -4950,37 +4883,6 @@ namespace SlimeHelper
                 _slackWatcher.Start(currentSettings.SlackToken);
                 ShowTempMessage("Slack token saved! Watching @mentions & DMs 💬", "IDLE", 4);
                 PlaySounds("Idle.wav");
-            }
-        }
-
-        private void OnSetSlackTokenClick(object sender, RoutedEventArgs e)
-        {
-            PromptAndSaveSlackToken();
-        }
-
-        private async void OnCheckSlackUnansweredClick(object sender, RoutedEventArgs e)
-        {
-            ShowTempMessage("Checking Slack for unanswered @mentions & DMs...", "THINKING", 3, speakIfTtsEnabled: false);
-            string summary = await GetFormattedSlackUnansweredAsync();
-            ShowTempMessage(summary, "NOTES", 10);
-            _chatWindow?.AddSystemMessage(summary);
-        }
-
-        private async void OnTestSlackConnectionClick(object sender, RoutedEventArgs e)
-        {
-            ShowTempMessage("Testing Slack connection...", "THINKING", 3, speakIfTtsEnabled: false);
-            var currentSettings = LoadFullSettings();
-            var auth = await _slackWatcher.Service.TestConnectionAsync(currentSettings.SlackToken);
-            if (auth.Ok)
-            {
-                string tokenKind = auth.IsBotToken ? "Bot Token" : "User Token";
-                ShowTempMessage($"Connected to Slack workspace '{auth.TeamName}' as @{auth.UserName} ({tokenKind})! 💬", "HURRAY", 5);
-                PlaySounds("Idle.wav");
-            }
-            else
-            {
-                ShowTempMessage($"Slack connection failed: {auth.Error}", "ERROR", 5);
-                PlaySounds("Warning.wav");
             }
         }
 
@@ -5024,31 +4926,6 @@ namespace SlimeHelper
             }
         }
 
-        private void OnSetReposPathClick(object sender, RoutedEventArgs e)
-        {
-            var currentSettings = LoadFullSettings();
-            var dialog = new Microsoft.Win32.OpenFolderDialog
-            {
-                Title = "Select your Git Repositories root folder",
-                InitialDirectory = Directory.Exists(currentSettings.ReposRootPath)
-                    ? currentSettings.ReposRootPath
-                    : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
-            };
-
-            if (dialog.ShowDialog() == true)
-            {
-                currentSettings.ReposRootPath = dialog.FolderName;
-                SaveFullSettings(currentSettings);
-
-                _codeWatcher.Start(currentSettings.ReposRootPath);
-                _activityWatcher.ActiveRepoPath = currentSettings.ReposRootPath;
-                RefreshGitHubWatchedRepos(currentSettings.ReposRootPath);
-
-                ShowTempMessage("Git Repositories folder linked!", "NOTES", 3);
-                PlaySounds("Idle.wav");
-            }
-        }
-
         private void RefreshGitHubWatchedRepos(string? extraPath = null)
         {
             var paths = new List<string>();
@@ -5060,58 +4937,6 @@ namespace SlimeHelper
                 paths.Add(extraPath);
 
             _gitHubWatcher.SetWatchedPaths(paths);
-        }
-
-        private void OnSetGitHubTokenClick(object sender, RoutedEventArgs e)
-        {
-            var currentSettings = LoadFullSettings();
-            string token = SlimeInputDialog.Show("GitHub Configuration", "Enter your GitHub Personal Access Token (PAT):", currentSettings.GitHubToken);
-
-            if (!string.IsNullOrWhiteSpace(token) && token != "Enter your Key here!")
-            {
-                currentSettings.GitHubToken = token.Trim();
-                SaveFullSettings(currentSettings);
-                _gitHubWatcher.GitHubToken = currentSettings.GitHubToken;
-                ShowTempMessage("GitHub token saved!", "IDLE", 3);
-                PlaySounds("Idle.wav");
-            }
-        }
-
-        private async void OnAutoDetectGitHubTokenClick(object sender, RoutedEventArgs e)
-        {
-            string? ghToken = GitHubService.TryGetGhCliToken();
-            if (!string.IsNullOrWhiteSpace(ghToken))
-            {
-                var currentSettings = LoadFullSettings();
-                currentSettings.GitHubToken = ghToken;
-                SaveFullSettings(currentSettings);
-                _gitHubWatcher.GitHubToken = ghToken;
-                ShowTempMessage("Auto-detected token from GitHub CLI!", "HURRAY", 4);
-                PlaySounds("Idle.wav");
-            }
-            else
-            {
-                ShowTempMessage("Could not detect token from `gh auth token`. Make sure gh is logged in!", "WARNING", 5);
-                PlaySounds("Warning.wav");
-            }
-        }
-
-        private async void OnTestGitHubConnectionClick(object sender, RoutedEventArgs e)
-        {
-            ShowTempMessage("Testing GitHub connection...", "THINKING", 3, speakIfTtsEnabled: false);
-            var currentSettings = LoadFullSettings();
-            string? token = !string.IsNullOrWhiteSpace(currentSettings.GitHubToken) ? currentSettings.GitHubToken : null;
-            var (ok, user, rate) = await _gitHubWatcher.Service.TestConnectionAsync(token);
-            if (ok)
-            {
-                ShowTempMessage($"Connected as @{user}! (Rate remaining: {rate})", "HURRAY", 5);
-                PlaySounds("Idle.wav");
-            }
-            else
-            {
-                ShowTempMessage($"GitHub connection failed: {user}", "ERROR", 5);
-                PlaySounds("Warning.wav");
-            }
         }
 
         private void OnOpenBrowserClick(object sender, RoutedEventArgs e)
@@ -5266,11 +5091,13 @@ namespace SlimeHelper
             if (_isAsleep)
             {
                 SleepMenuItem.Header = "Wake Up";
+                if (SleepMenuItem.Icon is TextBlock sleepIcon) sleepIcon.Text = "☀️";
                 ShowSlimeReaction("SLEEP", "Zzz... Goodnight...");
             }
             else
             {
                 SleepMenuItem.Header = "Put to Sleep";
+                if (SleepMenuItem.Icon is TextBlock sleepIcon) sleepIcon.Text = "🌙";
                 ShowSlimeReaction("IDLE", "I'm awake again!");
             }
         }

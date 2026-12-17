@@ -102,5 +102,33 @@ namespace SlimeHelper.Tests
             Assert.Contains("Pocket Slime", report); // TotalXp=0 computes level 1 in report
             Assert.Contains("Weekend Grace ON", report);
         }
+
+        [Fact]
+        public void AchievementProgressAndNextUnlockHint_ReflectCurrentState()
+        {
+            var prog = new SlimeProgression
+            {
+                DailyStreak = 3,
+                MaxContinuousSessionMinutes = 45,
+                TotalNotesOrTodos = 8,
+                UnlockedAchievements = ["week_warrior", "night_owl"]
+            };
+
+            Assert.Equal((5, 5, "d"), SlimeProgressionService.GetAchievementProgress(prog, "week_warrior"));
+            Assert.Equal((3, 14, "d"), SlimeProgressionService.GetAchievementProgress(prog, "unstoppable"));
+            Assert.Equal((45, 60, "m"), SlimeProgressionService.GetAchievementProgress(prog, "in_the_zone"));
+            Assert.Equal((5, 5, ""), SlimeProgressionService.GetAchievementProgress(prog, "organized_mind"));
+            Assert.Equal((1, 1, ""), SlimeProgressionService.GetAchievementProgress(prog, "night_owl"));
+
+            Assert.True(SlimeProgressionService.IsDevBonusAchievement("all_green"));
+            Assert.False(SlimeProgressionService.IsDevBonusAchievement("first_hello"));
+
+            string? hintLvl1 = SlimeProgressionService.GetNextUnlockHint(1);
+            Assert.NotNull(hintLvl1);
+            Assert.Contains("Lvl 2", hintLvl1);
+            Assert.Contains("Cozy Sakura", hintLvl1);
+
+            Assert.Null(SlimeProgressionService.GetNextUnlockHint(12));
+        }
     }
 }

@@ -1,0 +1,564 @@
+<Window x:Class="SlimeHelper.AvatarWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Avatar Settings"
+        Width="800"
+        Height="680"
+        MinWidth="680"
+        MinHeight="560"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="Window_PreviewKeyDown">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="44"
+                      ResizeBorderThickness="6"
+                      CornerRadius="12"
+                      GlassFrameThickness="0"/>
+    </WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <!-- Theme-synced brush tokens (updated in AvatarWindow.ApplyTheme) -->
+        <SolidColorBrush x:Key="AvatarBg" Color="#151824"/>
+        <SolidColorBrush x:Key="AvatarPanel" Color="#1E2235"/>
+        <SolidColorBrush x:Key="AvatarCard" Color="#191D2D"/>
+        <SolidColorBrush x:Key="AvatarBorder" Color="#353D5C"/>
+        <SolidColorBrush x:Key="AvatarAccent" Color="#2E7D5B"/>
+        <SolidColorBrush x:Key="AvatarAccentSoft" Color="#2B2E7D5B"/>
+        <SolidColorBrush x:Key="AvatarText" Color="#F2F4FF"/>
+        <SolidColorBrush x:Key="AvatarTextMuted" Color="#9AA3C2"/>
+        <SolidColorBrush x:Key="AvatarTrack" Color="#262C42"/>
+        <SolidColorBrush x:Key="AvatarHover" Color="#44353D5C"/>
+
+        <Style TargetType="{x:Type TextBlock}">
+            <Setter Property="Foreground" Value="{DynamicResource AvatarText}"/>
+            <Setter Property="FontFamily" Value="Segoe UI"/>
+            <Setter Property="FontSize" Value="12.5"/>
+        </Style>
+
+        <!-- Thin rounded scrollbar -->
+        <Style x:Key="AvatarScrollBarThumb" TargetType="{x:Type Thumb}">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="IsTabStop" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Thumb}">
+                        <Rectangle Fill="{DynamicResource AvatarBorder}" RadiusX="3" RadiusY="3" Width="6"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="{x:Type ScrollBar}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Width" Value="8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ScrollBar}">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track.Thumb>
+                                <Thumb Style="{StaticResource AvatarScrollBarThumb}"/>
+                            </Track.Thumb>
+                        </Track>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Rounded ProgressBar -->
+        <Style x:Key="RoundedProgressBar" TargetType="{x:Type ProgressBar}">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="Background" Value="{DynamicResource AvatarTrack}"/>
+            <Setter Property="Foreground" Value="{DynamicResource AvatarAccent}"/>
+            <Setter Property="Height" Value="8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ProgressBar}">
+                        <Border x:Name="PART_Track"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4"
+                                ClipToBounds="True">
+                            <Border x:Name="PART_Indicator"
+                                    Background="{TemplateBinding Foreground}"
+                                    CornerRadius="4"
+                                    HorizontalAlignment="Left"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Action pill button -->
+        <Style x:Key="AvatarButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="Background" Value="{DynamicResource AvatarPanel}"/>
+            <Setter Property="Foreground" Value="{DynamicResource AvatarText}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AvatarBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="11,6"/>
+            <Setter Property="FontFamily" Value="Segoe UI"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="BtnBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{DynamicResource AvatarHover}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Close button -->
+        <Style x:Key="WindowCloseBtnStyle" TargetType="{x:Type Button}">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="Width" Value="30"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource AvatarTextMuted}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#33EF4444"/>
+                                <Setter Property="Foreground" Value="#F87171"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Clean pill TabControl -->
+        <Style TargetType="{x:Type TabControl}">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type TabControl}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Border Grid.Row="0"
+                                    Background="{DynamicResource AvatarPanel}"
+                                    BorderBrush="{DynamicResource AvatarBorder}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="4"
+                                    Margin="0,0,0,12"
+                                    HorizontalAlignment="Left">
+                                <StackPanel IsItemsHost="True" Orientation="Horizontal"/>
+                            </Border>
+                            <ContentPresenter Grid.Row="1"
+                                              x:Name="PART_SelectedContentHost"
+                                              ContentSource="SelectedContent"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="{x:Type TabItem}">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="Foreground" Value="{DynamicResource AvatarTextMuted}"/>
+            <Setter Property="FontFamily" Value="Segoe UI"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,2,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type TabItem}">
+                        <Border x:Name="TabBorder"
+                                Background="Transparent"
+                                CornerRadius="7"
+                                Padding="14,7">
+                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AvatarHover}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource AvatarText}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource AvatarAccent}"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border Background="{DynamicResource AvatarBg}"
+            BorderBrush="{DynamicResource AvatarBorder}"
+            BorderThickness="1"
+            CornerRadius="12"
+            SnapsToDevicePixels="True"
+            UseLayoutRounding="True">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="44"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Custom Title Bar -->
+            <Border Grid.Row="0"
+                    BorderBrush="{DynamicResource AvatarBorder}"
+                    BorderThickness="0,0,0,1"
+                    Padding="16,0,10,0">
+                <Grid>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="✨" Foreground="{DynamicResource AvatarAccent}" FontSize="15" Margin="0,0,8,0"/>
+                        <TextBlock Text="Avatar Settings" FontSize="14" FontWeight="SemiBold"/>
+                        <TextBlock Text="· Progression, Style &amp; Skins"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource AvatarTextMuted}"
+                                   VerticalAlignment="Center"
+                                   Margin="6,1,0,0"/>
+                    </StackPanel>
+                    <Button Content="✕"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource WindowCloseBtnStyle}"
+                            WindowChrome.IsHitTestVisibleInChrome="True"
+                            ToolTip="Close (Esc)"
+                            Click="CloseButton_Click"/>
+                </Grid>
+            </Border>
+
+            <!-- Main Body -->
+            <Grid Grid.Row="1" Margin="18,14,18,16">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Hero Progression Card -->
+                <Border Grid.Row="0"
+                        Background="{DynamicResource AvatarPanel}"
+                        BorderBrush="{DynamicResource AvatarBorder}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="16,14"
+                        Margin="0,0,0,14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Active Skin Portrait -->
+                        <Border x:Name="HeroPortraitBorder"
+                                Grid.Column="0"
+                                Width="84"
+                                Height="84"
+                                CornerRadius="12"
+                                Background="{DynamicResource AvatarCard}"
+                                BorderBrush="{DynamicResource AvatarBorder}"
+                                BorderThickness="1"
+                                Padding="6"
+                                Margin="0,0,16,0"
+                                VerticalAlignment="Center">
+                            <Image x:Name="HeroPortraitImage"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Border>
+
+                        <!-- Level, XP & Mood/Energy -->
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Background="{DynamicResource AvatarAccent}"
+                                        CornerRadius="6"
+                                        Padding="8,2"
+                                        VerticalAlignment="Center"
+                                        Margin="0,0,8,0">
+                                    <TextBlock x:Name="HeroLevelText"
+                                               Text="LVL 1"
+                                               FontSize="11"
+                                               FontWeight="Bold"
+                                               Foreground="#FFFFFF"/>
+                                </Border>
+                                <TextBlock x:Name="HeroTitleText"
+                                           Text="Pocket Slime"
+                                           FontSize="17"
+                                           FontWeight="Bold"
+                                           VerticalAlignment="Center"/>
+                                <TextBlock x:Name="HeroTotalXpText"
+                                           Text="0 XP total"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource AvatarTextMuted}"
+                                           VerticalAlignment="Bottom"
+                                           Margin="8,0,0,2"/>
+                            </StackPanel>
+
+                            <ProgressBar x:Name="HeroXpBar"
+                                         Style="{StaticResource RoundedProgressBar}"
+                                         Height="9"
+                                         Margin="0,8,0,4"
+                                         Minimum="0"
+                                         Maximum="100"
+                                         Value="0"/>
+
+                            <Grid>
+                                <TextBlock x:Name="HeroXpDetailText"
+                                           Text="0 / 100 XP to Lvl 2"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource AvatarTextMuted}"
+                                           HorizontalAlignment="Left"/>
+                                <TextBlock x:Name="HeroNextUnlockText"
+                                           Text="Next at Lvl 2: Cozy Sakura theme"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource AvatarTextMuted}"
+                                           HorizontalAlignment="Right"
+                                           TextTrimming="CharacterEllipsis"
+                                           MaxWidth="280"/>
+                            </Grid>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <TextBlock x:Name="HeroMoodText"
+                                           Text="😊 Mood 80%"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource AvatarTextMuted}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0"/>
+                                <ProgressBar x:Name="HeroMoodBar"
+                                             Style="{StaticResource RoundedProgressBar}"
+                                             Width="78"
+                                             Height="5"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Value="80"
+                                             Foreground="#7CE8A6"
+                                             VerticalAlignment="Center"
+                                             Margin="0,0,16,0"/>
+                                <TextBlock x:Name="HeroEnergyText"
+                                           Text="⚡ Energy 85%"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource AvatarTextMuted}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0"/>
+                                <ProgressBar x:Name="HeroEnergyBar"
+                                             Style="{StaticResource RoundedProgressBar}"
+                                             Width="78"
+                                             Height="5"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Value="85"
+                                             Foreground="#60A5FA"
+                                             VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Streak & Freeze Tiles -->
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Background="{DynamicResource AvatarCard}"
+                                    BorderBrush="{DynamicResource AvatarBorder}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="12,9"
+                                    Width="112"
+                                    Margin="0,0,8,0">
+                                <StackPanel>
+                                    <TextBlock Text="🔥 STREAK" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AvatarTextMuted}"/>
+                                    <TextBlock x:Name="HeroStreakText" Text="0d" FontSize="20" FontWeight="Bold" Margin="0,1,0,0"/>
+                                    <TextBlock x:Name="HeroStreakSubText" Text="Best 0d · Grace ON" FontSize="10" Foreground="{DynamicResource AvatarTextMuted}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Background="{DynamicResource AvatarCard}"
+                                    BorderBrush="{DynamicResource AvatarBorder}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="12,9"
+                                    Width="106">
+                                <StackPanel>
+                                    <TextBlock Text="❄️ FREEZES" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AvatarTextMuted}"/>
+                                    <TextBlock x:Name="HeroFreezesText" Text="1 / 3" FontSize="20" FontWeight="Bold" Margin="0,1,0,0"/>
+                                    <TextBlock Text="+1 every 7d streak" FontSize="10" Foreground="{DynamicResource AvatarTextMuted}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Tabs -->
+                <TabControl x:Name="MainTabControl" Grid.Row="1">
+                    <!-- Tab 1: Style & Effects -->
+                    <TabItem Header="🎨 Style &amp; Effects">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
+                            <StackPanel>
+                                <!-- App Theme -->
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="Unified App Theme" FontSize="13.5" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="ThemeCountText" Text="1/5 unlocked" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" VerticalAlignment="Bottom" Margin="8,0,0,1"/>
+                                </StackPanel>
+                                <WrapPanel x:Name="ThemesPanel" Margin="0,0,0,16"/>
+
+                                <!-- Poke & Milestone Burst -->
+                                <Grid Margin="0,0,0,8">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Poke &amp; Milestone Burst" FontSize="13.5" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="BurstCountText" Text="1/5 unlocked" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" VerticalAlignment="Bottom" Margin="8,0,0,1"/>
+                                    </StackPanel>
+                                    <Button Content="✨ Test Burst"
+                                            Style="{StaticResource AvatarButtonStyle}"
+                                            Padding="10,4"
+                                            FontSize="11.5"
+                                            HorizontalAlignment="Right"
+                                            Click="TestBurst_Click"/>
+                                </Grid>
+                                <WrapPanel x:Name="BurstsPanel" Margin="0,0,0,16"/>
+
+                                <!-- Subtle Static Aura -->
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="Subtle Static Aura" FontSize="13.5" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="AuraCountText" Text="1/5 unlocked" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" VerticalAlignment="Bottom" Margin="8,0,0,1"/>
+                                </StackPanel>
+                                <WrapPanel x:Name="AurasPanel" Margin="0,0,0,16"/>
+
+                                <!-- Tone Pack -->
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="Personality Tone Pack" FontSize="13.5" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="ToneCountText" Text="1/5 unlocked" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" VerticalAlignment="Bottom" Margin="8,0,0,1"/>
+                                </StackPanel>
+                                <UniformGrid x:Name="TonesPanel" Columns="2" Margin="0,0,0,8"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+
+                    <!-- Tab 2: Skins -->
+                    <TabItem Header="🐾 Skins">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="True">
+                                <WrapPanel DockPanel.Dock="Left">
+                                    <Button Content="📦 Import .slimeskin" Style="{StaticResource AvatarButtonStyle}" Margin="0,0,6,4" Click="ImportSkin_Click"/>
+                                    <Button x:Name="ExportSkinButton" Content="📤 Export Active" Style="{StaticResource AvatarButtonStyle}" Margin="0,0,6,4" Click="ExportSkin_Click"/>
+                                    <Button x:Name="DeleteSkinButton" Content="🗑️ Delete Custom" Style="{StaticResource AvatarButtonStyle}" Margin="0,0,6,4" Click="DeleteCustomSkin_Click"/>
+                                    <Button Content="📁 Open Folder" Style="{StaticResource AvatarButtonStyle}" Margin="0,0,8,4" Click="OpenSkinsFolder_Click"/>
+                                </WrapPanel>
+                            </DockPanel>
+
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
+                                <WrapPanel x:Name="SkinsPanel"/>
+                            </ScrollViewer>
+
+                            <TextBlock x:Name="SkinStatusText"
+                                       Grid.Row="2"
+                                       Text="Click any skin to equip it. You can also drag-and-drop a .slimeskin file directly onto Slime."
+                                       FontSize="11.5"
+                                       Foreground="{DynamicResource AvatarTextMuted}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,10,0,0"/>
+                        </Grid>
+                    </TabItem>
+
+                    <!-- Tab 3: Achievements & Stats -->
+                    <TabItem Header="🏆 Achievements &amp; Stats">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
+                            <StackPanel>
+                                <!-- Achievement Progress Header -->
+                                <Border Background="{DynamicResource AvatarPanel}"
+                                        BorderBrush="{DynamicResource AvatarBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="14,10"
+                                        Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,6">
+                                            <TextBlock Text="Milestone Progress" FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="AchievementCountText"
+                                                       Text="0 / 11 unlocked"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource AvatarTextMuted}"
+                                                       HorizontalAlignment="Right"/>
+                                        </Grid>
+                                        <ProgressBar x:Name="AchievementProgressBar"
+                                                     Style="{StaticResource RoundedProgressBar}"
+                                                     Minimum="0"
+                                                     Maximum="11"
+                                                     Value="0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Lifetime Activity Stats -->
+                                <UniformGrid x:Name="StatsGrid" Columns="6" Margin="0,0,0,16"/>
+
+                                <!-- Universal Achievements -->
+                                <TextBlock Text="Universal Milestones" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <UniformGrid x:Name="UniversalAchievementsPanel" Columns="2" Margin="0,0,0,16"/>
+
+                                <!-- Dev Bonus Achievements -->
+                                <TextBlock Text="Dev Bonus Milestones" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <UniformGrid x:Name="DevAchievementsPanel" Columns="2" Margin="0,0,0,16"/>
+
+                                <!-- Title Ladder -->
+                                <TextBlock Text="Title Ladder" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <WrapPanel x:Name="TitlesPanel" Margin="0,0,0,16"/>
+
+                                <!-- XP Sources Reference -->
+                                <Border Background="{DynamicResource AvatarCard}"
+                                        BorderBrush="{DynamicResource AvatarBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="14,12"
+                                        Margin="0,0,0,6">
+                                    <StackPanel>
+                                        <TextBlock Text="How to Earn XP" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <UniformGrid Columns="2">
+                                            <StackPanel Margin="0,0,12,0">
+                                                <TextBlock Text="• Daily check-in — +20 XP (1/day)" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" Margin="0,1"/>
+                                                <TextBlock Text="• Active focus session — +15 XP / 15 min" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" Margin="0,1"/>
+                                                <TextBlock Text="• Note, todo, or reminder — +10 XP" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" Margin="0,1"/>
+                                                <TextBlock Text="• Hourly break — +10 XP (1/hr)" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" Margin="0,1"/>
+                                                <TextBlock Text="• Chat / daily poke — +5 XP" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" Margin="0,1"/>
+                                            </StackPanel>
+                                            <StackPanel>
+                                                <TextBlock Text="• Passing CI build — +25 XP" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" Margin="0,1"/>
+                                                <TextBlock Text="• Git commit / test file — +15 XP (max 3/hr)" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" Margin="0,1"/>
+                                                <TextBlock Text="• External AI agent run — +10 XP" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" Margin="0,1"/>
+                                                <TextBlock Text="• Calendar / email draft — +10 XP" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" Margin="0,1"/>
+                                                <TextBlock Text="• Weekend Grace keeps streaks safe Sat–Sun" FontSize="11.5" Foreground="{DynamicResource AvatarTextMuted}" Margin="0,1"/>
+                                            </StackPanel>
+                                        </UniformGrid>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                </TabControl>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

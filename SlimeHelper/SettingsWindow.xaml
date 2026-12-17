@@ -316,51 +316,20 @@
                         <TextBlock Text="Safe command prefixes (comma-separated):" FontSize="12" Foreground="#9AA3C2" Margin="22,2,0,2"/>
                         <TextBox x:Name="AgentHookPrefixesBox" Margin="22,0,0,4" ToolTip="Example: git status, git diff, dotnet test, npm test"/>
 
-                        <TextBlock Text="Skin Manager (Portable .slimeskin Packages)" FontWeight="SemiBold" Margin="0,14,0,6"/>
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <ComboBox x:Name="SkinsCombo" Grid.Column="0" DisplayMemberPath="DisplayName"/>
-                            <Button Grid.Column="1" Content="Apply Skin" Margin="8,0,0,0" Padding="10,4" Click="ApplySelectedSkin_Click"/>
-                        </Grid>
-                        <WrapPanel Margin="0,0,0,4">
-                            <Button Content="📦 Import .slimeskin" Padding="10,4" Margin="0,0,6,4" Click="ImportSkin_Click"/>
-                            <Button Content="📤 Export Selected" Padding="10,4" Margin="0,0,6,4" Click="ExportSkin_Click"/>
-                            <Button Content="🗑️ Delete Custom" Padding="10,4" Margin="0,0,6,4" Click="DeleteCustomSkin_Click"/>
-                            <Button Content="📁 Open Skins Folder" Padding="10,4" Margin="0,0,0,4" Click="OpenSkinsFolder_Click"/>
-                        </WrapPanel>
-                        <TextBlock x:Name="SkinStatusText" FontSize="12" Foreground="#9AA3C2" TextWrapping="Wrap" Margin="0,0,0,6"
-                                   Text="Tip: You can also drag-and-drop any .slimeskin file directly onto Slime on your desktop."/>
-
-                        <TextBlock Text="Progression &amp; Style (Dev-Tamagotchi)" FontWeight="SemiBold" Margin="0,14,0,4"/>
-                        <TextBlock x:Name="ProgressionSummaryText" FontSize="12" Foreground="#9AA3C2" Margin="0,0,0,8"
-                                   Text="Lvl 1 · Pocket Slime · 0 / 100 XP · Streak: 0d"/>
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="150"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Unified App Theme:" VerticalAlignment="Center" Margin="0,0,8,6"/>
-                            <ComboBox x:Name="ThemeCombo" Grid.Row="0" Grid.Column="1" Margin="0,0,0,6"/>
-
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Poke &amp; Milestone Burst:" VerticalAlignment="Center" Margin="0,0,8,6"/>
-                            <ComboBox x:Name="BurstCombo" Grid.Row="1" Grid.Column="1" Margin="0,0,0,6"/>
-
-                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Subtle Static Aura:" VerticalAlignment="Center" Margin="0,0,8,6"/>
-                            <ComboBox x:Name="AuraCombo" Grid.Row="2" Grid.Column="1" Margin="0,0,0,6"/>
-
-                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Tone Pack:" VerticalAlignment="Center" Margin="0,0,8,6"/>
-                            <ComboBox x:Name="ToneCombo" Grid.Row="3" Grid.Column="1" Margin="0,0,0,6"/>
-                        </Grid>
+                        <Border Background="#141724" BorderBrush="#2C314A" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,14,0,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="Avatar, Skins &amp; Progression" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Manage skins, unlocked themes, burst effects, auras, tone packs, and achievements."
+                                               FontSize="12" Foreground="#9AA3C2" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="✨ Open Avatar Settings..." VerticalAlignment="Center" Click="OpenAvatarSettings_Click"/>
+                            </Grid>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

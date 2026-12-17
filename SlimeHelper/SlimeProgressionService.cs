@@ -176,6 +176,57 @@ namespace SlimeHelper
             new("agent_commander", "Agent Commander", "Completed 10 external agent runs via /hooks", 75)
         ];
 
+        public static bool IsDevBonusAchievement(string? achievementId) => achievementId is
+            "all_green" or "test_believer" or "agent_commander";
+
+        /// <summary>
+        /// Returns (Current, Target, Unit) progress toward a given achievement.
+        /// Already-unlocked achievements always report Current == Target.
+        /// </summary>
+        public static (int Current, int Target, string Unit) GetAchievementProgress(SlimeProgression prog, string achievementId)
+        {
+            bool unlocked = prog.UnlockedAchievements.Contains(achievementId, StringComparer.OrdinalIgnoreCase);
+            var (raw, target, unit) = achievementId switch
+            {
+                "first_hello" => (prog.TotalChats, 1, ""),
+                "week_warrior" => (prog.DailyStreak, 5, "d"),
+                "unstoppable" => (prog.DailyStreak, 14, "d"),
+                "in_the_zone" => (prog.MaxContinuousSessionMinutes, 60, "m"),
+                "hydration_hero" => (prog.TotalBreaksTaken, 5, ""),
+                "night_owl" => (unlocked ? 1 : 0, 1, ""),
+                "best_friend" => (prog.TotalDailyPokes, 10, ""),
+                "organized_mind" => (prog.TotalNotesOrTodos, 5, ""),
+                "all_green" => (prog.TotalGreenBuilds, 1, ""),
+                "test_believer" => (prog.TotalTestFilesCreated, 5, ""),
+                "agent_commander" => (prog.TotalExternalAgentStops, 10, ""),
+                _ => (0, 1, "")
+            };
+
+            return (unlocked ? target : Math.Clamp(raw, 0, target), target, unit);
+        }
+
+        /// <summary>
+        /// Returns a short description of the next cosmetic/tone unlock above <paramref name="currentLevel"/>,
+        /// or null if all rewards are unlocked.
+        /// </summary>
+        public static string? GetNextUnlockHint(int currentLevel)
+        {
+            var upcoming = new List<(int Level, string Label)>();
+            foreach (var t in Themes.Where(x => x.RequiredLevel > currentLevel))
+                upcoming.Add((t.RequiredLevel, $"{t.DisplayName} theme"));
+            foreach (var b in Bursts.Where(x => x.RequiredLevel > currentLevel))
+                upcoming.Add((b.RequiredLevel, $"{b.DisplayName} burst"));
+            foreach (var a in Auras.Where(x => x.RequiredLevel > currentLevel))
+                upcoming.Add((a.RequiredLevel, $"{a.DisplayName} aura"));
+            foreach (var tn in Tones.Where(x => x.RequiredLevel > currentLevel))
+                upcoming.Add((tn.RequiredLevel, $"{tn.DisplayName} tone"));
+
+            if (upcoming.Count == 0) return null;
+            int nextLvl = upcoming.Min(x => x.Level);
+            var names = upcoming.Where(x => x.Level == nextLvl).Select(x => x.Label).ToList();
+            return $"Next at Lvl {nextLvl}: {string.Join(", ", names)}";
+        }
+
         /// <summary>
         /// XP required to advance from <paramref name="level"/> to <paramref name="level"/> + 1.
         /// Lvl 1->2 = 100 XP, Lvl 2->3 = 150 XP, +50 XP per level.
@@ -505,7 +556,7 @@ namespace SlimeHelper
             sb.AppendLine($"XP: `{BuildProgressBar(xpIn, xpNeed)}` {xpIn}/{xpNeed} XP (Total: {prog.TotalXp} XP)");
             sb.AppendLine($"Streak: **{prog.DailyStreak} day(s)** (Best: {prog.LongestStreak}d · Freezes: {prog.StreakFreezes}/{MaxStreakFreezes} · Weekend Grace ON)");
             sb.AppendLine();
-            sb.AppendLine("**Active Style (change in Settings → Progression & Style):**");
+            sb.AppendLine("**Active Style (change in right-click → Avatar Settings):**");
             sb.AppendLine($"• Theme: **{theme.DisplayName}** ({Themes.Count(t => lvl >= t.RequiredLevel)}/{Themes.Count} unlocked)");
             sb.AppendLine($"• Burst: **{burst.DisplayName}** ({Bursts.Count(b => lvl >= b.RequiredLevel)}/{Bursts.Count} unlocked)");
             sb.AppendLine($"• Aura: **{aura.DisplayName}** ({Auras.Count(a => lvl >= a.RequiredLevel)}/{Auras.Count} unlocked)");
