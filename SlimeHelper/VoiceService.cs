@@ -250,11 +250,10 @@ namespace SlimeHelper
             // Tier 1: Kitten TTS 2 Tiny (local ~17 MB int8 ONNX, Serena)
             if (engine is "auto" or "kittentts" or "kitten")
             {
-                string sysLang = (cfg.ResponseLanguage ?? "Auto").Trim().ToLowerInvariant();
-                bool treatAsSwedish = sysLang is "swedish" or "svenska" or "sv"
-                    || (sysLang is "" or "auto" && TtsSentenceChunker.LooksLikeSwedish(sentence));
+                // Only skip English-only nano model when the actual sentence being spoken is Swedish,
+                // so English startup greetings and UI messages still use Kitten TTS even when ResponseLanguage is Swedish.
                 bool skipKittenForSwedish = engine == "auto" &&
-                    treatAsSwedish &&
+                    TtsSentenceChunker.LooksLikeSwedish(sentence) &&
                     (cfg.KittenTtsModel ?? "").Contains("nano", StringComparison.OrdinalIgnoreCase);
 
                 if (!skipKittenForSwedish)

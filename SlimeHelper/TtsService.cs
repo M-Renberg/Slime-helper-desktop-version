@@ -263,6 +263,7 @@ namespace SlimeHelper
 
             try
             {
+                var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
                 var psi = new ProcessStartInfo
                 {
                     FileName = pythonExe,
@@ -272,8 +273,8 @@ namespace SlimeHelper
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    StandardInputEncoding = Encoding.UTF8,
-                    StandardOutputEncoding = Encoding.UTF8
+                    StandardInputEncoding = utf8NoBom,
+                    StandardOutputEncoding = utf8NoBom
                 };
 
                 _process = Process.Start(psi);

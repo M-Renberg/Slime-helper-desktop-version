@@ -90,6 +90,8 @@ def float_to_pcm16_wav_bytes(audio_array, sample_rate: int = 24000) -> bytes:
 
 def main():
     # Keep protocol JSON strictly on original stdout; redirect any library logs/progress bars to stderr
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8-sig", errors="replace")
     proto_out = sys.stdout
     sys.stdout = sys.stderr
     os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
@@ -118,7 +120,7 @@ def main():
         return
 
     for raw_line in sys.stdin:
-        line = raw_line.strip()
+        line = raw_line.lstrip("\ufeff").strip()
         if not line:
             continue
         try:
