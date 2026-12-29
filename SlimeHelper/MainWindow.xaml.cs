@@ -746,6 +746,10 @@ namespace SlimeHelper
                     {
                         StartAgentHookHub();
                     }
+                    if (settings.VoiceHandsFreeCallModeEnabled)
+                    {
+                        SetHandsFreeCallMode(true);
+                    }
                     if (checkInResult != null && checkInResult.HasCelebration)
                     {
                         CelebrateProgressionResult(checkInResult);
@@ -781,6 +785,7 @@ namespace SlimeHelper
             }
             catch { }
 
+            _handsFreeCallActive = false;
             VoiceService.RecordingAutoStoppedBySilence -= OnVoiceAutoStoppedBySilence;
             _mousePttWatcher.OnPushToTalkPressed -= OnMousePushToTalkPressed;
             _mousePttWatcher.OnPushToTalkReleased -= OnMousePushToTalkReleased;
@@ -3440,6 +3445,52 @@ namespace SlimeHelper
         }
 
         private AiImageAttachment? _pendingVoiceScreenCapture;
+        private bool _handsFreeCallActive;
+        public bool IsHandsFreeCallActive => _handsFreeCallActive;
+
+        public void SetHandsFreeCallMode(bool enabled)
+        {
+            if (_servicesDisposed) return;
+            _handsFreeCallActive = enabled;
+            if (enabled)
+            {
+                ArmHandsFreeListening();
+            }
+            else if (VoiceService.IsRecording)
+            {
+                VoiceService.StopRecordingAndGetWavBytes(trimSilence: false);
+                _chatWindow?.ResetPushToTalkButtonUi();
+            }
+        }
+
+        private void ArmHandsFreeListening()
+        {
+            if (_servicesDisposed || !_handsFreeCallActive || VoiceService.IsRecording || _isTranscribingVoice || _isAiBusy)
+                return;
+
+            var settings = LoadFullSettings();
+            var stt = SttProviderFactory.Resolve(settings);
+            bool canFallbackGemini = string.Equals(settings.SelectedProvider, "Gemini", StringComparison.OrdinalIgnoreCase);
+            if (stt == null && !canFallbackGemini)
+            {
+                _handsFreeCallActive = false;
+                ShowTempMessage("Configure an STT provider in /settings before starting Voice Call Mode.", "UNSURE", 4, speakIfTtsEnabled: false);
+                return;
+            }
+
+            // Do not silence active TTS when re-arming — BargeInDetector will interrupt TTS only when the user actually speaks
+            var (ok, _) = VoiceService.StartRecording(
+                enableVadAutoStop: true,
+                autoStopSilenceMs: 1300,
+                maxNoSpeechMs: 45000,
+                maxRecordingMs: 60000,
+                silenceActiveTts: false);
+
+            if (ok)
+            {
+                _chatWindow?.SetPushToTalkRecordingUi();
+            }
+        }
 
         private bool TryStartPushToTalkRecording(SlimeSettings settings, bool enableVadAutoStop, bool fromChatButton, bool isMouseHold)
         {
@@ -3533,6 +3584,16 @@ namespace SlimeHelper
             if (wavBytes == null || wavBytes.Length == 0)
             {
                 _pendingVoiceScreenCapture = null;
+                if (_handsFreeCallActive && VoiceService.LastAutoStopReason == VadAutoStopReason.NoSpeechTimeout)
+                {
+                    // Silent re-arm in continuous Hands-Free Voice Call Mode
+                    _ = Dispatcher.InvokeAsync(async () =>
+                    {
+                        await Task.Delay(250);
+                        ArmHandsFreeListening();
+                    });
+                    return;
+                }
                 ShowTempMessage($"Voice cancelled: {err}", "UNSURE", 3, speakIfTtsEnabled: false);
                 if (fromChatButton || VoiceService.LastAutoStopReason == VadAutoStopReason.NoSpeechTimeout)
                 {
@@ -3544,6 +3605,33 @@ namespace SlimeHelper
             string activeThread = !string.IsNullOrWhiteSpace(requestedThread)
                 ? requestedThread
                 : (_chatWindow?.CurrentThread ?? "General");
+
+            // #23 + #25: When Hands-Free Call Mode and Game & Focus Mode are both enabled, capture active screen now
+            if (_handsFreeCallActive && _pendingVoiceScreenCapture == null)
+            {
+                var s = LoadFullSettings();
+                if (s.VoiceScreenAwareModeEnabled)
+                {
+                    try
+                    {
+                        var capture = CaptureScreenPng(fullScreen: false);
+                        bool blocked = ActivityTimelineService.IsBlocked(
+                            _activityWatcher.LastExternalProcessName,
+                            capture.WindowLabel,
+                            s.ActivityTimelineExcludedPatterns);
+                        if (!blocked && capture.PngBytes is { Length: > 0 })
+                        {
+                            string safeLabel = ActivityTimelineService.RedactSecrets(capture.WindowLabel).Trim();
+                            _pendingVoiceScreenCapture = new AiImageAttachment(
+                                "image/png",
+                                Convert.ToBase64String(capture.PngBytes),
+                                safeLabel);
+                        }
+                    }
+                    catch { }
+                }
+            }
+
             _ = ProcessRecordedVoiceAsync(wavBytes, activeThread);
         }
 
@@ -3708,6 +3796,22 @@ namespace SlimeHelper
             {
                 _pendingVoiceScreenCapture = null;
                 _isTranscribingVoice = false;
+                if (_handsFreeCallActive && !_servicesDisposed)
+                {
+                    _ = Dispatcher.InvokeAsync(async () =>
+                    {
+                        // Wait briefly so the new AI turn starts (or re-arm immediately if cancelled/empty)
+                        await Task.Delay(450);
+                        while (!_servicesDisposed && _handsFreeCallActive && _isAiBusy)
+                        {
+                            await Task.Delay(300);
+                        }
+                        if (!_servicesDisposed && _handsFreeCallActive)
+                        {
+                            ArmHandsFreeListening();
+                        }
+                    });
+                }
                 if (ReferenceEquals(_voiceSttCts, sttCts))
                 {
                     _voiceSttCts = null;

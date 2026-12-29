@@ -872,6 +872,25 @@ namespace SlimeHelper
                 return;
             }
 
+            if (lower == "/call" || lower.StartsWith("/call "))
+            {
+                string arg = cmd.Length > 5 ? cmd[5..].Trim().ToLowerInvariant() : "";
+                var s = _mainWindow.LoadFullSettings();
+                bool next = arg switch
+                {
+                    "on" or "start" or "true" => true,
+                    "off" or "stop" or "false" => false,
+                    _ => !_mainWindow.IsHandsFreeCallActive
+                };
+                s.VoiceHandsFreeCallModeEnabled = next;
+                _mainWindow.SaveFullSettings(s);
+                _mainWindow.SetHandsFreeCallMode(next);
+                AddSystemMessage(next
+                    ? "📞 **Hands-Free Voice Call Mode ON** — just speak naturally! You can interrupt Slime mid-sentence (live barge-in). Headphones recommended. Type `/call off` to stop."
+                    : "📞 **Hands-Free Voice Call Mode OFF** — switched back to Push-to-Talk.");
+                return;
+            }
+
             if (lower == "/memory" || lower.StartsWith("/memory "))
             {
                 string arg = cmd.Length > 7 ? cmd[7..].Trim() : "";

@@ -301,5 +301,25 @@ namespace SlimeHelper.Tests
 
             Assert.Equal("", VoiceService.BuildGameModeVoicePrompt("   ", "Elden Ring"));
         }
+
+        [Fact]
+        public void BargeInDetector_IgnoresBriefTapsAndTriggersOnSustainedSpeech()
+        {
+            var detector = new BargeInDetector(rmsThreshold: 0.045, requiredConsecutiveFrames: 3);
+
+            // Quiet room tone -> never triggers
+            Assert.False(detector.ProcessChunk(0.01));
+            Assert.False(detector.ProcessChunk(0.02));
+
+            // Single brief click/tap (2 frames) followed by silence -> resets, does not trigger
+            Assert.False(detector.ProcessChunk(0.08));
+            Assert.False(detector.ProcessChunk(0.07));
+            Assert.False(detector.ProcessChunk(0.01));
+
+            // Sustained intentional speech (3 consecutive frames) -> triggers live barge-in!
+            Assert.False(detector.ProcessChunk(0.06));
+            Assert.False(detector.ProcessChunk(0.09));
+            Assert.True(detector.ProcessChunk(0.08));
+        }
     }
 }

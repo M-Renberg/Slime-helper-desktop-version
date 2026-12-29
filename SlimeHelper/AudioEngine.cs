@@ -375,6 +375,7 @@ namespace SlimeHelper
         public bool IsRecording => _isRecording;
         public VadAutoStopReason LastAutoStopReason => _lastAutoStopReason;
         public event Action? AutoStopSilenceDetected;
+        public event Action<double>? AudioChunkRmsMeasured;
 
         public (bool Ok, string Error) Start(
             bool enableVadAutoStop = false,
@@ -521,10 +522,12 @@ namespace SlimeHelper
                 var hdr = Marshal.PtrToStructure<WaveHdr>(dwParam1);
                 int recorded = (int)hdr.dwBytesRecorded;
                 bool shouldAutoStop = false;
+                double chunkRms = 0;
                 if (recorded > 0 && hdr.lpData != IntPtr.Zero)
                 {
                     var chunk = new byte[recorded];
                     Marshal.Copy(hdr.lpData, chunk, 0, recorded);
+                    chunkRms = AdaptiveVoiceActivityDetector.ComputeRms(chunk);
 
                     lock (_lock)
                     {
@@ -551,6 +554,8 @@ namespace SlimeHelper
                             }
                         }
                     }
+
+                    try { AudioChunkRmsMeasured?.Invoke(chunkRms); } catch { }
 
                     if (shouldAutoStop)
                     {
@@ -800,5 +805,42 @@ namespace SlimeHelper
         }
 
         public void Dispose() => StopImmediate();
+    }
+
+    /// <summary>
+    /// Detects intentional user speech during TTS playback (Live Barge-In, #25)
+    /// by requiring multiple consecutive above-threshold audio chunks so brief clicks or keyboard taps are ignored.
+    /// </summary>
+    public sealed class BargeInDetector
+    {
+        private readonly double _rmsThreshold;
+        private readonly int _requiredConsecutiveFrames;
+        private int _consecutiveSpeechFrames;
+
+        public BargeInDetector(double rmsThreshold = 0.045, int requiredConsecutiveFrames = 3)
+        {
+            _rmsThreshold = Math.Clamp(rmsThreshold, 0.01, 0.5);
+            _requiredConsecutiveFrames = Math.Max(1, requiredConsecutiveFrames);
+        }
+
+        public bool ProcessChunk(double rms)
+        {
+            if (rms >= _rmsThreshold)
+            {
+                _consecutiveSpeechFrames++;
+                if (_consecutiveSpeechFrames >= _requiredConsecutiveFrames)
+                {
+                    _consecutiveSpeechFrames = 0;
+                    return true;
+                }
+            }
+            else
+            {
+                _consecutiveSpeechFrames = 0;
+            }
+            return false;
+        }
+
+        public void Reset() => _consecutiveSpeechFrames = 0;
     }
 }

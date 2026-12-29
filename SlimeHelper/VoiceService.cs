@@ -30,6 +30,7 @@ namespace SlimeHelper
         private volatile bool _hasLiveAmplitude;
         private float _currentAmplitude;
         private double _volume = 0.5;
+        private readonly BargeInDetector _bargeIn = new();
 
         public bool IsRecording => _recorder.IsRecording;
         public VadAutoStopReason LastAutoStopReason => _recorder.LastAutoStopReason;
@@ -89,22 +90,48 @@ namespace SlimeHelper
         }
 
         public event Action? RecordingAutoStoppedBySilence;
+        public event Action? LiveBargeInTriggered;
 
         public VoiceService()
         {
             _recorder.AutoStopSilenceDetected += () => RecordingAutoStoppedBySilence?.Invoke();
+            _recorder.AudioChunkRmsMeasured += OnRecorderChunkRms;
+        }
+
+        private void OnRecorderChunkRms(double rms)
+        {
+            if (!_isSpeaking)
+            {
+                _bargeIn.Reset();
+                return;
+            }
+
+            if (_bargeIn.ProcessChunk(rms))
+            {
+                // Never call StopSpeaking() / Dispatcher.Invoke synchronously inside the Win32 waveIn driver callback
+                _ = Task.Run(() =>
+                {
+                    StopSpeaking();
+                    LiveBargeInTriggered?.Invoke();
+                });
+            }
         }
 
         public (bool Ok, string Error) StartRecording(
             bool enableVadAutoStop = false,
             int autoStopSilenceMs = 1400,
             int maxNoSpeechMs = 12000,
-            int maxRecordingMs = 60000)
+            int maxRecordingMs = 60000,
+            bool silenceActiveTts = true)
         {
-            // Barge-in: immediately silence Slime when the user starts speaking
-            StopSpeaking();
+            _bargeIn.Reset();
+            if (silenceActiveTts)
+            {
+                // Barge-in: immediately silence Slime when the user presses Push-to-Talk
+                StopSpeaking();
+            }
             var result = _recorder.Start(enableVadAutoStop, autoStopSilenceMs, maxNoSpeechMs, maxRecordingMs);
-            if (result.Ok)
+            if (result.Ok && silenceActiveTts)
             {
                 // Close any tiny window where SpeakAsync started between the first StopSpeaking() and _recorder.Start().
                 StopSpeaking();

@@ -1,7 +1,7 @@
 # SlimeHelper – Utvecklingsroadmap (Aktiva & Kvarvarande Mål)
 
 Den här filen fokuserar på **nästa steg** för SlimeHelper.  
-Allt som redan är byggt och levererat (Fas 1–14, **22 av 25 punkter**) finns arkiverat i [COMPLETED_ROADMAP.md](COMPLETED_ROADMAP.md).
+Allt som redan är byggt och levererat (Fas 1–14, **23 av 25 punkter**) finns arkiverat i [COMPLETED_ROADMAP.md](COMPLETED_ROADMAP.md).
 
 ---
 
@@ -12,11 +12,10 @@ Allt som redan är byggt och levererat (Fas 1–14, **22 av 25 punkter**) finns 
 
 ---
 
-## Kvarvarande Prioriteringslista (3 / 25 punkter – Fas 11 & Fas 14)
+## Kvarvarande Prioriteringslista (2 / 25 punkter – Fas 11 / P3)
 
 | Prio | # | Funktion | Kategori | Effekt / Insats | Beroenden | Fas |
 | :--- | :-: | :--- | :--- | :---: | :--- | :---: |
-| **P3** | **#25** | Valfritt Hands-Free Röstsamtalsläge (Continuous Voice + Barge-In) | Röst | Medel–Hög / Medel | #1, #2 ✅ | Fas 14 |
 | **P3** | **#19** | 1-klicks-installer & auto-updater via Velopack + GitHub Releases | Distribution | Medel–Hög / Medel | #18, #20 ✅ | Fas 11 |
 | **P3** | **#4** | Valfritt Live2D / VRM-stöd via transparent click-through WebView2 | Avatar | Medel / Hög | #3 ✅ | Fas 11 |
 
@@ -43,18 +42,6 @@ Allt som redan är byggt och levererat (Fas 1–14, **22 av 25 punkter**) finns 
     - **Dynamisk click-through:** JS kör pixel-alpha / hit-test vid musrörelse och skickar `postMessage({ clickThrough })` till C#, som dynamiskt växlar Win32 `WS_EX_TRANSPARENT` så klick går rakt igenom transparenta ytor.
     - Synka känslotillstånd (`IDLE`, `THINKING`, `HURRAY` m.fl.) och RMS-läppsynk (#1) via `PostWebMessageAsJson`.
 - **Varför detta är bäst:** Ger full VRM/Live2D-kompatibilitet utan att tynga ner användare som föredrar den snabba inbyggda Paper-Dollen.
-
----
-
-## Fas 14 – Gaming, Living Memory & Hands-Free Voice (Konkurrenslyft mot Altless & Kyndred)
-
-### #25 Valfritt Hands-Free Röstsamtalsläge (Continuous Voice + Barge-In) `[P3]`
-- **Nuläge / Problem:** Push-to-Talk (`Mouse 5` / `Win+Alt+V`) är tryggt på kontor och i möten, men när man sitter ensam och kodar eller spelar vill vissa användare kunna prata helt hands-free och avbryta Slime mitt i en mening (som i Kyndred och Project AIRI).
-- **Rekommenderad teknisk lösning (.NET 10 / WPF):**
-  - Bygg ett valfritt **Voice Call Mode** ovanpå befintlig Win32 `waveIn` + adaptiv C# VAD + STT + Kitten TTS:
-    - Lyssnar kontinuerligt på tal-start via VAD utan knapptryck (med eko-/TTS-dämpning eller hörlurs-rekommendation).
-    - **Live Barge-In:** Om användaren börjar prata medan `VoiceService.IsSpeaking == true` avbryts uppläsningen direkt (`StopSpeaking()`) och Slime lyssnar in den nya frågan.
-- **Varför detta är bäst:** Sluter det sista röstgapet mot Kyndred och Open-LLM-VTuber med 0 kr i löpande kostnad.
 
 ---
 
