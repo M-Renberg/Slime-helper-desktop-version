@@ -19,6 +19,8 @@ namespace SlimeHelper
         private readonly MainWindow _mainWindow;
         private readonly SlimeBrainManager _brainManager;
         private SlimeSkinDescriptor? _activeSkin;
+        private ExternalAvatarDescriptor? _selectedExternalAvatar;
+        private bool _updatingExternalScaleSlider;
 
         private static readonly (int Level, string Title)[] TitleMilestones =
         [
@@ -47,6 +49,7 @@ namespace SlimeHelper
             ApplyTheme(theme);
             RefreshProgression(prog, mem);
             RefreshSkins();
+            RefreshExternalAvatars();
         }
 
         public void RefreshProgression(SlimeProgression? prog = null, SlimeMemory? memory = null)
@@ -757,6 +760,268 @@ namespace SlimeHelper
                 _mainWindow.ApplySkin("Default");
                 RefreshSkins();
             }
+        }
+
+        public void RefreshExternalAvatars()
+        {
+            var settings = _mainWindow.LoadFullSettings();
+            bool webView2Active = ExternalAvatarService.IsWebView2Mode(settings);
+            bool cubismInstalled = ExternalAvatarService.IsCubismCoreInstalled();
+            var models = ExternalAvatarService.DiscoverModels();
+
+            _selectedExternalAvatar = models.FirstOrDefault(m =>
+                string.Equals(m.Id, settings.ExternalAvatarModelId, StringComparison.OrdinalIgnoreCase))
+                ?? models.FirstOrDefault();
+
+            RendererModeBadgeText.Text = webView2Active
+                ? "· Live2D / 3D VRM (Active)"
+                : "· Paper-Doll (Default)";
+
+            ExternalAvatarRuntimeText.Text = _mainWindow.GetExternalAvatarStatus();
+            CubismCoreStatusText.Text = cubismInstalled
+                ? "Cubism Core: ✅ Installed locally"
+                : "Cubism Core: Not installed (optional — 3D VRM works out of the box)";
+
+            _updatingExternalScaleSlider = true;
+            double scale = Math.Clamp(settings.ExternalAvatarScale, 0.5, 2.0);
+            ExternalAvatarScaleSlider.Value = scale;
+            ExternalAvatarScaleText.Text = $"{scale:0.00}x";
+            _updatingExternalScaleSlider = false;
+
+            UsePaperDollButton.IsEnabled = webView2Active;
+            UseWebView2Button.IsEnabled = !webView2Active && models.Count > 0;
+            DeleteExternalAvatarButton.IsEnabled = _selectedExternalAvatar != null;
+
+            ExternalAvatarsPanel.Children.Clear();
+            if (models.Count == 0)
+            {
+                var emptyCard = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(16, 14, 16, 14),
+                    Width = 540
+                };
+                emptyCard.SetResourceReference(Border.BackgroundProperty, "AvatarCard");
+                emptyCard.SetResourceReference(Border.BorderBrushProperty, "AvatarBorder");
+                var stack = new StackPanel();
+                stack.Children.Add(new TextBlock
+                {
+                    Text = "No Live2D or 3D VRM avatars installed yet",
+                    FontWeight = FontWeights.SemiBold,
+                    FontSize = 13
+                });
+                var hint = new TextBlock
+                {
+                    Text = "Click 'Import .vrm / Live2D .zip' above — or drag-and-drop a .vrm file directly onto Slime. All models are stored locally under %LOCALAPPDATA%\\SlimeHelper\\Avatars.",
+                    FontSize = 11.5,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 4, 0, 0)
+                };
+                hint.SetResourceReference(TextBlock.ForegroundProperty, "AvatarTextMuted");
+                stack.Children.Add(hint);
+                emptyCard.Child = stack;
+                ExternalAvatarsPanel.Children.Add(emptyCard);
+                return;
+            }
+
+            foreach (var model in models)
+            {
+                bool isActive = webView2Active &&
+                    string.Equals(model.Id, settings.ExternalAvatarModelId, StringComparison.OrdinalIgnoreCase);
+                bool isSelected = _selectedExternalAvatar != null &&
+                    string.Equals(model.Id, _selectedExternalAvatar.Id, StringComparison.OrdinalIgnoreCase);
+                ExternalAvatarsPanel.Children.Add(CreateExternalAvatarCard(model, isActive, isSelected, cubismInstalled));
+            }
+        }
+
+        public void UpdateExternalAvatarStatus(string message)
+        {
+            ExternalAvatarRuntimeText.Text = message;
+            ExternalAvatarStatusText.Text = message;
+        }
+
+        private Border CreateExternalAvatarCard(
+            ExternalAvatarDescriptor model,
+            bool isActive,
+            bool isSelected,
+            bool cubismInstalled)
+        {
+            var content = new StackPanel();
+
+            var topRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            var icon = new TextBlock
+            {
+                Text = model.Kind == ExternalAvatarKind.Vrm ? "🧊" : "🎭",
+                FontSize = 18,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            topRow.Children.Add(icon);
+
+            var badge = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 2, 6, 2),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            badge.SetResourceReference(Border.BackgroundProperty, isActive ? "AvatarAccent" : "AvatarPanel");
+            var badgeText = new TextBlock
+            {
+                Text = model.KindLabel,
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold
+            };
+            if (isActive)
+                badgeText.Foreground = Brushes.White;
+            else
+                badgeText.SetResourceReference(TextBlock.ForegroundProperty, "AvatarTextMuted");
+            badge.Child = badgeText;
+            topRow.Children.Add(badge);
+            content.Children.Add(topRow);
+
+            content.Children.Add(new TextBlock
+            {
+                Text = model.DisplayName,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 13,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+
+            double sizeMb = model.SizeBytes / (1024.0 * 1024.0);
+            string meta = $"{sizeMb:0.0} MB";
+            if (model.RequiresCubismCore && !cubismInstalled)
+            {
+                meta += " · Needs Cubism Core";
+            }
+            var metaText = new TextBlock
+            {
+                Text = meta,
+                FontSize = 10.5,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            metaText.SetResourceReference(TextBlock.ForegroundProperty, "AvatarTextMuted");
+            content.Children.Add(metaText);
+
+            var status = new TextBlock
+            {
+                Text = isActive ? "✓ Active" : (isSelected ? "Click to activate" : "Click to equip"),
+                FontSize = 10.5,
+                FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal,
+                Margin = new Thickness(0, 6, 0, 0)
+            };
+            status.SetResourceReference(TextBlock.ForegroundProperty, isActive ? "AvatarAccent" : "AvatarTextMuted");
+            content.Children.Add(status);
+
+            return CreateSelectableCard(content, width: 174, unlocked: true, selected: isActive, async () =>
+            {
+                _selectedExternalAvatar = model;
+                var (_, msg) = await _mainWindow.ApplyExternalAvatarModeAsync(true, model.Id);
+                ExternalAvatarStatusText.Text = msg;
+                RefreshExternalAvatars();
+            });
+        }
+
+        private async void UsePaperDoll_Click(object sender, RoutedEventArgs e)
+        {
+            var (_, msg) = await _mainWindow.ApplyExternalAvatarModeAsync(false);
+            ExternalAvatarStatusText.Text = msg;
+            RefreshExternalAvatars();
+        }
+
+        private async void UseWebView2_Click(object sender, RoutedEventArgs e)
+        {
+            var (_, msg) = await _mainWindow.ApplyExternalAvatarModeAsync(true, _selectedExternalAvatar?.Id);
+            ExternalAvatarStatusText.Text = msg;
+            RefreshExternalAvatars();
+        }
+
+        private async void ImportExternalAvatar_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Import 3D VRM or Live2D Avatar",
+                Filter = "Supported Avatars (*.vrm;*.zip;*.model3.json;*.model.json)|*.vrm;*.zip;*.model3.json;*.model.json|3D VRM (*.vrm)|*.vrm|Live2D Archive (*.zip)|*.zip|All files (*.*)|*.*"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+
+            var (_, msg) = await _mainWindow.ImportExternalAvatarAndApplyAsync(dlg.FileName);
+            ExternalAvatarStatusText.Text = msg;
+            RefreshExternalAvatars();
+        }
+
+        private void LocateCubismCore_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Locate live2dcubismcore.min.js (from Live2D Cubism SDK for Web)",
+                Filter = "Live2D Cubism Core (live2dcubismcore*.js)|live2dcubismcore*.js|JavaScript (*.js)|*.js"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+
+            var (ok, msg) = ExternalAvatarService.InstallCubismCore(dlg.FileName);
+            ExternalAvatarStatusText.Text = ok ? $"✅ {msg}" : $"⚠️ {msg}";
+            RefreshExternalAvatars();
+        }
+
+        private async void DeleteExternalAvatar_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedExternalAvatar == null) return;
+            var confirm = MessageBox.Show(
+                this,
+                $"Delete avatar '{_selectedExternalAvatar.DisplayName}'?",
+                "Delete Avatar",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            string deletedId = _selectedExternalAvatar.Id;
+            var settings = _mainWindow.LoadFullSettings();
+            bool wasActive = ExternalAvatarService.IsWebView2Mode(settings) &&
+                             string.Equals(settings.ExternalAvatarModelId, deletedId, StringComparison.OrdinalIgnoreCase);
+
+            var (ok, msg) = ExternalAvatarService.DeleteModel(deletedId);
+            ExternalAvatarStatusText.Text = ok ? $"✅ {msg}" : $"⚠️ {msg}";
+            if (ok && wasActive)
+            {
+                await _mainWindow.ApplyExternalAvatarModeAsync(false);
+            }
+            RefreshExternalAvatars();
+        }
+
+        private void OpenAvatarsFolder_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string folder = ExternalAvatarService.GetAvatarsRoot();
+                Directory.CreateDirectory(folder);
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = folder,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                ExternalAvatarStatusText.Text = $"⚠️ Could not open avatars folder: {ex.Message}";
+            }
+        }
+
+        private void ExternalAvatarScaleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_updatingExternalScaleSlider || ExternalAvatarScaleText == null) return;
+            double scale = Math.Round(e.NewValue, 2);
+            ExternalAvatarScaleText.Text = $"{scale:0.00}x";
+            _mainWindow.UpdateExternalAvatarScale(scale, persist: false);
+        }
+
+        private void ExternalAvatarScaleSlider_Commit(object sender, EventArgs e)
+        {
+            if (_updatingExternalScaleSlider || ExternalAvatarScaleSlider == null) return;
+            double scale = Math.Round(ExternalAvatarScaleSlider.Value, 2);
+            _mainWindow.UpdateExternalAvatarScale(scale, persist: true);
         }
 
         private void OpenSkinsFolder_Click(object sender, RoutedEventArgs e)

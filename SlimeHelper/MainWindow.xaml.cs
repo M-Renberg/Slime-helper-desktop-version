@@ -652,6 +652,11 @@ namespace SlimeHelper
                 if (_servicesDisposed) return;
 
                 // 1. Start Kitten TTS pre-warm and background GitHub repo discovery immediately
+                if (ExternalAvatarService.IsWebView2Mode(settings))
+                {
+                    _ = ApplyExternalAvatarModeAsync(true, settings.ExternalAvatarModelId, settings.ExternalAvatarScale);
+                }
+
                 Task<bool>? ttsPrewarmTask = settings.VoiceTtsEnabled
                     ? Task.Run(async () =>
                     {
@@ -771,6 +776,7 @@ namespace SlimeHelper
             catch { }
         }
 
+        private WebView2AvatarController? _externalAvatarController;
         private bool _servicesDisposed;
         private void DisposeAllServices()
         {
@@ -798,6 +804,8 @@ namespace SlimeHelper
             _quickBarWindow = null;
             try { _avatarWindow?.Close(); } catch { }
             _avatarWindow = null;
+            try { _externalAvatarController?.Dispose(); } catch { }
+            _externalAvatarController = null;
             try { _agentHookHub?.Dispose(); } catch { }
             _agentHookHub = null;
             if (_hotkeyHwndSource != null)
@@ -1136,6 +1144,13 @@ namespace SlimeHelper
         private async Task PlayAnimationLoop(string stateKey)
         {
             stateKey = stateKey.ToUpperInvariant();
+
+            if (_externalAvatarController != null && _externalAvatarController.IsActive)
+            {
+                _currentPlayingState = stateKey;
+                _externalAvatarController.SendEmotion(stateKey);
+                return;
+            }
 
             if (!_animationProfiles.ContainsKey(stateKey))
             {
@@ -1551,6 +1566,7 @@ namespace SlimeHelper
             }
             if (PaperDollHost != null) PaperDollHost.Effect = auraEffect;
             if (SlimeImage != null) SlimeImage.Effect = auraEffect;
+            if (ExternalAvatarHost != null) ExternalAvatarHost.Effect = auraEffect;
 
             // 3. Hover XP Pill Theme + live values
             if (HoverXpPill != null)
@@ -2322,6 +2338,15 @@ namespace SlimeHelper
 
             var settings = LoadFullSettings();
             settings.CurrentSkin = currentSkin;
+            bool wasExternal = ExternalAvatarService.IsWebView2Mode(settings) || (_externalAvatarController?.IsActive ?? false);
+            if (wasExternal)
+            {
+                settings.AvatarRendererMode = ExternalAvatarService.RendererPaperDoll;
+                _externalAvatarController?.Deactivate();
+                if (SlimeImage != null) SlimeImage.Visibility = Visibility.Visible;
+                if (SlimeImageBack != null) SlimeImageBack.Visibility = Visibility.Visible;
+                _currentPlayingState = "";
+            }
             SaveFullSettings(settings);
 
             string greeting = !string.IsNullOrWhiteSpace(resolved?.Manifest.Greeting)
@@ -2361,7 +2386,8 @@ namespace SlimeHelper
             {
                 var files = e.Data.GetData(DataFormats.FileDrop) as string[];
                 if (files != null && files.Any(f =>
-                    f.EndsWith(SlimeSkinService.PackageExtension, StringComparison.OrdinalIgnoreCase)))
+                    f.EndsWith(SlimeSkinService.PackageExtension, StringComparison.OrdinalIgnoreCase) ||
+                    f.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase)))
                 {
                     e.Effects = DragDropEffects.Copy;
                     e.Handled = true;
@@ -2381,6 +2407,195 @@ namespace SlimeHelper
             if (!string.IsNullOrEmpty(pkg))
             {
                 ImportSkinPackageAndApply(pkg);
+                return;
+            }
+
+            string? vrm = files?.FirstOrDefault(f =>
+                f.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(vrm))
+            {
+                _ = ImportExternalAvatarAndApplyAsync(vrm);
+            }
+        }
+
+        public string GetExternalAvatarStatus()
+        {
+            if (_externalAvatarController != null && _externalAvatarController.IsActive)
+            {
+                return _externalAvatarController.LastStatusMessage;
+            }
+
+            return "Paper-Doll active (0 MB WebView2 RAM)";
+        }
+
+        public async Task<(bool Success, string Message)> ImportExternalAvatarAndApplyAsync(string sourcePath)
+        {
+            var (ok, msg, model) = ExternalAvatarService.ImportModel(sourcePath);
+            if (!ok || model == null)
+            {
+                ShowTempMessage($"Avatar import failed: {msg}", "ERROR", 5);
+                return (false, msg);
+            }
+
+            var apply = await ApplyExternalAvatarModeAsync(true, model.Id);
+            _avatarWindow?.RefreshExternalAvatars();
+            if (apply.Success)
+            {
+                ShowTempMessage($"Loaded {model.KindLabel} avatar: {model.DisplayName}!", "HURRAY", 4);
+                return (true, msg);
+            }
+
+            return apply;
+        }
+
+        public async Task<(bool Success, string Message)> ApplyExternalAvatarModeAsync(
+            bool useWebView2,
+            string? modelId = null,
+            double? scale = null)
+        {
+            var settings = LoadFullSettings();
+            double effectiveScale = Math.Clamp(scale ?? settings.ExternalAvatarScale, 0.5, 2.0);
+
+            if (!useWebView2)
+            {
+                settings.AvatarRendererMode = ExternalAvatarService.RendererPaperDoll;
+                settings.ExternalAvatarScale = effectiveScale;
+                SaveFullSettings(settings);
+
+                _externalAvatarController?.Deactivate();
+                if (SlimeImage != null) SlimeImage.Visibility = Visibility.Visible;
+                if (SlimeImageBack != null) SlimeImageBack.Visibility = Visibility.Visible;
+                _currentPlayingState = "";
+                LoadAnimations();
+                ShowSlimeReaction("IDLE", "");
+                _avatarWindow?.RefreshExternalAvatars();
+                return (true, "Switched back to built-in Paper-Doll (WebView2 unloaded, 0 MB RAM).");
+            }
+
+            string targetId = !string.IsNullOrWhiteSpace(modelId)
+                ? modelId.Trim()
+                : settings.ExternalAvatarModelId;
+
+            var model = ExternalAvatarService.FindModel(targetId)
+                        ?? ExternalAvatarService.DiscoverModels().FirstOrDefault();
+
+            if (model == null)
+            {
+                settings.AvatarRendererMode = ExternalAvatarService.RendererPaperDoll;
+                SaveFullSettings(settings);
+                return (false, "No Live2D or 3D VRM model found yet. Import a .vrm file or Live2D .zip first.");
+            }
+
+            settings.AvatarRendererMode = ExternalAvatarService.RendererWebView2;
+            settings.ExternalAvatarModelId = model.Id;
+            settings.ExternalAvatarScale = effectiveScale;
+            SaveFullSettings(settings);
+
+            EnsureExternalAvatarController();
+
+            // Stop 2D/Paper-Doll animation loop and hide 2D layers while WebView2 renders
+            _animationCts?.Cancel();
+            DeactivatePaperDoll();
+            if (SlimeImage != null) SlimeImage.Visibility = Visibility.Collapsed;
+            if (SlimeImageBack != null) SlimeImageBack.Visibility = Visibility.Collapsed;
+
+            bool activated = await _externalAvatarController!.ActivateAsync(model, effectiveScale);
+            if (!activated)
+            {
+                // Roll back cleanly to built-in Paper-Doll so Slime never becomes invisible
+                string errMsg = _externalAvatarController.LastStatusMessage;
+                settings.AvatarRendererMode = ExternalAvatarService.RendererPaperDoll;
+                SaveFullSettings(settings);
+                if (SlimeImage != null) SlimeImage.Visibility = Visibility.Visible;
+                if (SlimeImageBack != null) SlimeImageBack.Visibility = Visibility.Visible;
+                _currentPlayingState = "";
+                LoadAnimations();
+                ShowSlimeReaction("IDLE", "");
+                _avatarWindow?.RefreshExternalAvatars();
+                return (false, errMsg);
+            }
+
+            _externalAvatarController.SendEmotion(string.IsNullOrWhiteSpace(_currentPlayingState) ? "IDLE" : _currentPlayingState);
+            _avatarWindow?.RefreshExternalAvatars();
+            return (true, $"Activated {model.KindLabel} avatar '{model.DisplayName}'.");
+        }
+
+        public void UpdateExternalAvatarScale(double scale, bool persist = true)
+        {
+            double clamped = Math.Clamp(scale, 0.5, 2.0);
+            _externalAvatarController?.SendScale(clamped);
+            if (persist)
+            {
+                var settings = LoadFullSettings();
+                settings.ExternalAvatarScale = clamped;
+                SaveFullSettings(settings);
+            }
+        }
+
+        private void EnsureExternalAvatarController()
+        {
+            if (_externalAvatarController != null) return;
+
+            _externalAvatarController = new WebView2AvatarController(ExternalAvatarHost);
+            _externalAvatarController.ModelStatusChanged += (_, msg) =>
+            {
+                Dispatcher.BeginInvoke(() => _avatarWindow?.UpdateExternalAvatarStatus(msg));
+            };
+            _externalAvatarController.PointerDragRequested += () =>
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (Mouse.LeftButton != MouseButtonState.Pressed) return;
+                    try { DragMove(); } catch { }
+                });
+            };
+            _externalAvatarController.PokeRequested += () =>
+            {
+                Dispatcher.BeginInvoke(() => PokeSlime());
+            };
+            _externalAvatarController.OpenChatRequested += () =>
+            {
+                Dispatcher.BeginInvoke(() => OpenChatWindow());
+            };
+            _externalAvatarController.ContextMenuRequested += () =>
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (ContextMenu != null) ContextMenu.IsOpen = true;
+                });
+            };
+        }
+
+        private void UpdateExternalAvatarMotion(double t)
+        {
+            if (_externalAvatarController == null || !_externalAvatarController.IsActive) return;
+
+            bool voiceSpeaking = VoiceService.IsSpeaking;
+            bool isTalking = voiceSpeaking || DateTime.Now < _talkingUntil;
+            double amplitude = 0.0;
+            if (isTalking)
+            {
+                if (voiceSpeaking && VoiceService.HasLiveAmplitude)
+                {
+                    amplitude = VoiceService.CurrentSpeechAmplitude;
+                }
+                else
+                {
+                    amplitude = Math.Clamp(0.45 + 0.45 * Math.Sin(t * 15.0) + 0.15 * Math.Sin(t * 25.0), 0.0, 1.0);
+                }
+            }
+            _externalAvatarController.SendLipSync(amplitude);
+
+            if (GetCursorPos(out var cursor))
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                double cursorDipX = cursor.X / Math.Max(0.5, dpi.DpiScaleX);
+                double cursorDipY = cursor.Y / Math.Max(0.5, dpi.DpiScaleY);
+                double centerX = Left + Width * 0.5;
+                double centerY = Top + Height * 0.65;
+                double nx = Math.Clamp((cursorDipX - centerX) / 420.0, -1.0, 1.0);
+                double ny = Math.Clamp((cursorDipY - centerY) / 360.0, -1.0, 1.0);
+                _externalAvatarController.SendLookAt(nx, ny);
             }
         }
 
@@ -4516,6 +4731,7 @@ namespace SlimeHelper
                     SpawnEmoteBurst("💫", 3, spin: true);
                 }
 
+                _externalAvatarController?.SendEmotion(upper);
                 _ = PlayAnimationLoop(upper);
             });
         }
@@ -5403,6 +5619,7 @@ namespace SlimeHelper
             }
 
             UpdatePaperDollMotion(t, dt);
+            UpdateExternalAvatarMotion(t);
             UpdateEmoteParticles(dt);
         }
 

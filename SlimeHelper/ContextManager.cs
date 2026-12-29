@@ -39,6 +39,18 @@ namespace SlimeHelper
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         public string CurrentSkin { get; set; } = "Default";
+        /// <summary>
+        /// Avatar renderer engine: "PaperDoll" (default, 0 MB WebView2 overhead) or "WebView2" (Live2D / 3D VRM).
+        /// </summary>
+        public string AvatarRendererMode { get; set; } = "PaperDoll";
+        /// <summary>
+        /// Selected external Live2D or 3D VRM model ID under %LOCALAPPDATA%\SlimeHelper\Avatars\.
+        /// </summary>
+        public string ExternalAvatarModelId { get; set; } = "";
+        /// <summary>
+        /// Display scale multiplier for Live2D / 3D VRM models (0.5 - 2.0).
+        /// </summary>
+        public double ExternalAvatarScale { get; set; } = 1.0;
         public string SelectedProvider { get; set; } = "Gemini";
         public string GeminiKey { get; set; } = "";
         public string ClaudeKey { get; set; } = "";

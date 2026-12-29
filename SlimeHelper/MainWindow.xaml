@@ -637,6 +637,17 @@
                 </Image.RenderTransform>
             </Image>
         </Grid>
+
+        <!-- Optional Lazy-Loaded Live2D / 3D VRM WebView2 Host (#4 - 0 MB RAM when inactive) -->
+        <Grid x:Name="ExternalAvatarHost"
+              Grid.Row="1"
+              Width="220"
+              Height="260"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Bottom"
+              Visibility="Collapsed"
+              IsHitTestVisible="True"/>
+
         <Canvas x:Name="EmoteCanvas"
                 Grid.Row="1"
                 Width="220"

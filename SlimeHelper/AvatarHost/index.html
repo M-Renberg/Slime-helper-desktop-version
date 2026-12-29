@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SlimeHelper Avatar Host</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent !important;
+      user-select: none;
+      -webkit-user-select: none;
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }
+
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      cursor: grab;
+    }
+
+    #stage:active {
+      cursor: grabbing;
+    }
+
+    #stage canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+      background: transparent !important;
+    }
+
+    #status-card {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(21, 24, 36, 0.9);
+      border: 1px solid rgba(53, 61, 92, 0.95);
+      color: #f2f4ff;
+      font-size: 11.5px;
+      line-height: 1.4;
+      text-align: center;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+      display: none;
+      pointer-events: none;
+    }
+
+    #status-card.visible {
+      display: block;
+    }
+
+    #status-card .title {
+      font-weight: 600;
+      margin-bottom: 3px;
+      color: #7ce8a6;
+    }
+
+    #status-card.error .title {
+      color: #f87171;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.3.2/lib/three-vrm.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="stage"></div>
+  <div id="status-card">
+    <div class="title" id="status-title">Avatar Host</div>
+    <div id="status-body">Loading...</div>
+  </div>
+  <script type="module" src="./avatar-host.js"></script>
+</body>
+</html>

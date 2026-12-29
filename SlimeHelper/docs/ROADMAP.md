@@ -1,27 +1,26 @@
 # SlimeHelper – Utvecklingsroadmap (Aktiva & Kvarvarande Mål)
 
 Den här filen fokuserar på **nästa steg** för SlimeHelper.  
-Allt som redan är byggt och levererat (Fas 1–14, **23 av 25 punkter**) finns arkiverat i [COMPLETED_ROADMAP.md](COMPLETED_ROADMAP.md).
+Allt som redan är byggt och levererat (Fas 1–14, **24 av 25 punkter**) finns arkiverat i [COMPLETED_ROADMAP.md](COMPLETED_ROADMAP.md).
 
 ---
 
 ## Nuläge i korthet
-- **Plattform & Data:** `.NET 10 / WPF`, single-instance `Mutex`, delad lokal SQLite (`slime.db` via Windows `winsqlite3.dll` i WAL-läge med `FTS5`), Windows DPAPI-krypterade nycklar och **119 automatiska xUnit-tester**.
+- **Plattform & Data:** `.NET 10 / WPF`, single-instance `Mutex`, delad lokal SQLite (`slime.db` via Windows `winsqlite3.dll` i WAL-läge med `FTS5`), Windows DPAPI-krypterade nycklar och **139 automatiska xUnit-tester**.
 - **Agent & Integrationer:** Parallell agentloop (`SlimeAgentRunner`, `ParallelToolExecutor`, `BackgroundAgentQueue`), Hybrid modell-routing (`Fast`/`Smart`), Hybrid RAG (`FTS5` + binära SIMD-vektorer), MCP 2.0 (`stdio` + Streamable HTTP), Skills, Event-regler (`/rules`), Aktivitetstidslinje + opt-in lokal OCR (`/timeline`), **full WSL + WSL-GitHub**, **Agent Control Tower (`/hooks` + `slime hook`)**, Google Calendar (samma-dag spontan koll), Gmail (sök/läs/utkast), GitHub, Slack och Discord-brygga med fjärrgodkännande-knappar.
 - **Röst & UX:** 100 % gratis röststack (Kitten TTS 2 Tiny `Serena` med bakgrunds-pre-warm → Edge Neural `Ava` → SAPI) med realtids-läppsynk, adaptiv VAD + universell STT, Mouse 5 + `Win+Alt+V` Push-to-Talk, **Global Quick Command Bar (`Alt+Space`) + Context-on-Cursor**, dynamiska AI-reaktioner med Privacy Guard samt visuella verktygskort och färgkodad kod-diff.
 
 ---
 
-## Kvarvarande Prioriteringslista (2 / 25 punkter – Fas 11 / P3)
+## Kvarvarande Prioriteringslista (1 / 25 punkter – Fas 11 / P3)
 
 | Prio | # | Funktion | Kategori | Effekt / Insats | Beroenden | Fas |
 | :--- | :-: | :--- | :--- | :---: | :--- | :---: |
 | **P3** | **#19** | 1-klicks-installer & auto-updater via Velopack + GitHub Releases | Distribution | Medel–Hög / Medel | #18, #20 ✅ | Fas 11 |
-| **P3** | **#4** | Valfritt Live2D / VRM-stöd via transparent click-through WebView2 | Avatar | Medel / Hög | #3 ✅ | Fas 11 |
 
 ---
 
-## Fas 11 – Distribution & Valfri 3D/Live2D-renderer (P3)
+## Fas 11 – Distribution (P3)
 
 ### #19 1-klicks-installer & auto-updater (Velopack + GitHub Releases) `[P3]`
 - **Nuläge / Problem:** Kräver manuell byggning/kopiering; ingen automatisk uppdatering.
@@ -32,16 +31,6 @@ Allt som redan är byggt och levererat (Fas 1–14, **23 av 25 punkter**) finns 
     - Velopack ger delta-uppdateringar, användarnivå-installation utan admin-UAC och full kompatibilitet med DPAPI-krypterade inställningar (#18).
   - Komplettera med ett GitHub Actions-workflow som vid `v*`-taggar kör `dotnet test`, `dotnet publish`, `vpk pack` och laddar upp till GitHub Releases.
 - **Varför detta är bäst:** Velopack är branschstandard för moderna .NET/WPF-appar – snabbare, enklare och mindre strul än MSIX/ClickOnce.
-
-### #4 Valfritt Live2D / VRM-stöd via transparent WebView2-renderer `[P3]`
-- **Nuläge / Problem:** Paper-Doll-systemet är extremt lättviktigt men stöder inte färdiga Live2D- eller 3D VRM-modeller.
-- **Rekommenderad teknisk lösning (.NET 10 / WPF):**
-  - Introducera ett `IAvatarRenderer`-gränssnitt där nuvarande `PaperDollRenderer` är default (0 MB extra RAM).
-  - Skapa en valfri `WebView2AvatarRenderer` med `Microsoft.Web.WebView2.Wpf`:
-    - Sätt `DefaultBackgroundColor = Color.Transparent` och hosta en lokal minimal HTML/JS-canvas (via `SetVirtualHostNameToFolderMapping`) med `three-vrm` (`.vrm`) och `@pixi/live2d-display` (Cubism).
-    - **Dynamisk click-through:** JS kör pixel-alpha / hit-test vid musrörelse och skickar `postMessage({ clickThrough })` till C#, som dynamiskt växlar Win32 `WS_EX_TRANSPARENT` så klick går rakt igenom transparenta ytor.
-    - Synka känslotillstånd (`IDLE`, `THINKING`, `HURRAY` m.fl.) och RMS-läppsynk (#1) via `PostWebMessageAsJson`.
-- **Varför detta är bäst:** Ger full VRM/Live2D-kompatibilitet utan att tynga ner användare som föredrar den snabba inbyggda Paper-Dollen.
 
 ---
 
