@@ -12,17 +12,33 @@ Allt som redan är byggt och levererat (Fas 1–14, **24 av 25 punkter**) finns 
 
 ---
 
-## Kvarvarande Prioriteringslista (1 / 25 punkter – Fas 11 / P3)
+## Kvarvarande Aktiva Mål
 
-| Prio | # | Funktion | Kategori | Effekt / Insats | Beroenden | Fas |
-| :--- | :-: | :--- | :--- | :---: | :--- | :---: |
-| **P3** | **#19** | 1-klicks-installer & auto-updater via Velopack + GitHub Releases | Distribution | Medel–Hög / Medel | #18, #20 ✅ | Fas 11 |
+Alla **24 aktiva roadmap-punkter** (Fas 1–14) är klara och levererade!  
+Se [COMPLETED_ROADMAP.md](COMPLETED_ROADMAP.md) för full historik.
 
 ---
 
-## Fas 11 – Distribution (P3)
+## Nästa Fas – Kommande Idéer & Förbättringar (Planerade)
+
+### #26 Media- & Spotify-medvetenhet (Windows SMTC) `[P3]`
+- **Nuläge / Problem:** Slime känner till fönsterbyten, kod, CI och skärmdumpar men vet inte vilken musik eller media som spelas.
+- **Teknisk lösning (.NET 10 / WPF):**
+  - Läs Windows inbyggda `GlobalSystemMediaTransportControlsSessionManager` (SMTC) utan externa API-nycklar eller NuGet-paket — fungerar med Spotify, YouTube Music, webbläsare m.fl.
+  - Valfritt opt-in: låt Slime kommentera musiksmaken ibland, visa subtil "vibing"-rörelse eller svara på frågor som *"vad är det här för låt?"*.
+
+### #27 Offline-bundlade VRM/Live2D-bibliotek + `.vrma`-animationer `[P3]`
+- **Nuläge / Problem:** `AvatarHost` hämtar idag `three`, `@pixiv/three-vrm`, `pixi.js` och `pixi-live2d-display` via CDN vid första laddningen, och VRM-modeller har bara procedurbaserad idle/blick/läppsynk.
+- **Teknisk lösning:**
+  - Bundla MIT-biblioteken lokalt under `AvatarHost/vendor/` så att även 3D VRM fungerar 100 % offline från första starten.
+  - Lägg till stöd för `@pixiv/three-vrm-animation` och `.vrma`-klipp så VRM-avatarer kan spela upp hela gester/danser på t.ex. `HURRAY`, `STREAK` och `POKE`.
+
+---
+
+## Parkerade idéer (Backlog)
 
 ### #19 1-klicks-installer & auto-updater (Velopack + GitHub Releases) `[P3]`
+- **Status:** Parkerad tills vidare inför framtida publik release.
 - **Nuläge / Problem:** Kräver manuell byggning/kopiering; ingen automatisk uppdatering.
 - **Rekommenderad teknisk lösning (.NET 10 / WPF):**
   - Integrera **Velopack** (`Velopack` NuGet + `vpk` CLI i GitHub Actions):
@@ -31,10 +47,6 @@ Allt som redan är byggt och levererat (Fas 1–14, **24 av 25 punkter**) finns 
     - Velopack ger delta-uppdateringar, användarnivå-installation utan admin-UAC och full kompatibilitet med DPAPI-krypterade inställningar (#18).
   - Komplettera med ett GitHub Actions-workflow som vid `v*`-taggar kör `dotnet test`, `dotnet publish`, `vpk pack` och laddar upp till GitHub Releases.
 - **Varför detta är bäst:** Velopack är branschstandard för moderna .NET/WPF-appar – snabbare, enklare och mindre strul än MSIX/ClickOnce.
-
----
-
-## Parkerade idéer (Backlog)
 
 ### TTS-inställningar & röstmotor-diagnostik
 - **Status:** Parkerad tills vidare (Kitten TTS 2 Tiny `Serena` fungerar nu direkt med bakgrunds-pre-warm).

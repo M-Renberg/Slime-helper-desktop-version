@@ -37,6 +37,10 @@ namespace SlimeHelper
     public class SlimeSettings
     {
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+        private static readonly object SettingsCacheLock = new();
+        private static string? _cachedSettingsPath;
+        private static DateTime _cachedSettingsWriteUtc;
+        private static string? _cachedUnprotectedJson;
 
         public string CurrentSkin { get; set; } = "Default";
         /// <summary>
@@ -160,11 +164,26 @@ namespace SlimeHelper
         {
             try
             {
+                bool useCache = primaryOverride == null && legacyOverride == null;
                 string primary = primaryOverride ?? GetPrimarySettingsPath();
                 string legacy = legacyOverride ?? GetLegacyTempSettingsPath();
                 string path = ResolveSettingsPath(primary, legacy);
                 if (File.Exists(path))
                 {
+                    DateTime writeUtc = File.GetLastWriteTimeUtc(path);
+                    if (useCache)
+                    {
+                        lock (SettingsCacheLock)
+                        {
+                            if (_cachedUnprotectedJson != null &&
+                                string.Equals(_cachedSettingsPath, path, StringComparison.OrdinalIgnoreCase) &&
+                                _cachedSettingsWriteUtc == writeUtc)
+                            {
+                                return JsonSerializer.Deserialize<SlimeSettings>(_cachedUnprotectedJson) ?? new SlimeSettings();
+                            }
+                        }
+                    }
+
                     string json = File.ReadAllText(path);
                     var settings = JsonSerializer.Deserialize<SlimeSettings>(json) ?? new SlimeSettings();
                     SecureSettingsCrypto.UnprotectInPlace(settings, out bool hadPlaintextSecrets);
@@ -175,8 +194,26 @@ namespace SlimeHelper
                         // Auto-migrate plaintext secrets to DPAPI and remove legacy %TEMP% copy
                         Save(settings, primary, legacy);
                     }
+                    else if (useCache)
+                    {
+                        string unprotectedJson = JsonSerializer.Serialize(settings);
+                        lock (SettingsCacheLock)
+                        {
+                            _cachedSettingsPath = path;
+                            _cachedSettingsWriteUtc = writeUtc;
+                            _cachedUnprotectedJson = unprotectedJson;
+                        }
+                    }
 
                     return settings;
+                }
+                else if (useCache)
+                {
+                    lock (SettingsCacheLock)
+                    {
+                        _cachedUnprotectedJson = null;
+                        _cachedSettingsPath = null;
+                    }
                 }
             }
             catch { }
@@ -185,6 +222,7 @@ namespace SlimeHelper
 
         public static void Save(SlimeSettings settings, string? primaryOverride = null, string? legacyOverride = null)
         {
+            bool useCache = primaryOverride == null && legacyOverride == null;
             string primary = primaryOverride ?? GetPrimarySettingsPath();
             string legacy = legacyOverride ?? GetLegacyTempSettingsPath();
 
@@ -195,9 +233,32 @@ namespace SlimeHelper
             {
                 string? dir = Path.GetDirectoryName(primary);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                File.WriteAllText(primary, json);
+                string tempPath = primary + ".tmp";
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, primary, overwrite: true);
+
+                if (useCache)
+                {
+                    DateTime writeUtc = File.GetLastWriteTimeUtc(primary);
+                    string unprotectedJson = JsonSerializer.Serialize(settings);
+                    lock (SettingsCacheLock)
+                    {
+                        _cachedSettingsPath = primary;
+                        _cachedSettingsWriteUtc = writeUtc;
+                        _cachedUnprotectedJson = unprotectedJson;
+                    }
+                }
             }
-            catch { }
+            catch
+            {
+                if (useCache)
+                {
+                    lock (SettingsCacheLock)
+                    {
+                        _cachedUnprotectedJson = null;
+                    }
+                }
+            }
 
             // Security: Never mirror secrets to %TEMP%; delete any leftover legacy temp file
             try
