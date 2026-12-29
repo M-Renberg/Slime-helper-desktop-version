@@ -61,7 +61,20 @@ namespace SlimeHelper
                 });
         }
 
-        public async void ProcessAiRequest(
+        public void ProcessAiRequest(
+            string prompt,
+            string? cliRequestId = null,
+            string? workingDir = null,
+            string? requestedThread = null,
+            string source = "App",
+            IReadOnlyList<AiImageAttachment>? images = null,
+            Action<string>? onCompleted = null,
+            ModelTier tierOverride = ModelTier.Auto)
+        {
+            _ = ProcessAiRequestAsync(prompt, cliRequestId, workingDir, requestedThread, source, images, onCompleted, tierOverride);
+        }
+
+        public async Task ProcessAiRequestAsync(
             string prompt,
             string? cliRequestId = null,
             string? workingDir = null,
@@ -93,18 +106,18 @@ namespace SlimeHelper
             RecordMoodEvent("CHAT");
             string response = "";
 
-            var initialSettings = LoadFullSettings();
-            SpeechText.Text = "Hmm... let me think...";
-            SpeechText.Foreground = Brushes.Black;
-            SpeechBubble.Visibility = VoiceService.ShouldShowChatReplyBubble(initialSettings.VoiceTtsEnabled)
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-            ShowSlimeReaction("THINKING", "");
-            AiStatusChanged?.Invoke(SpeechText.Text);
-
             try
             {
-                var settings = LoadFullSettings();
+                var initialSettings = LoadFullSettings();
+                SpeechText.Text = "Hmm... let me think...";
+                SpeechText.Foreground = Brushes.Black;
+                SpeechBubble.Visibility = VoiceService.ShouldShowChatReplyBubble(initialSettings.VoiceTtsEnabled)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+                ShowSlimeReaction("THINKING", "");
+                AiStatusChanged?.Invoke(SpeechText.Text);
+
+                var settings = initialSettings;
                 bool hasImages = images != null && images.Count > 0;
                 bool hasExplicitBoundRepo = _brainManager.GetBoundReposFromPrompt(prompt).Count > 0 ||
                     (!string.IsNullOrEmpty(requestedThread) && requestedThread != "General" && _brainManager.GetBoundRepos().ContainsKey(requestedThread));

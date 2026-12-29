@@ -795,6 +795,8 @@ namespace SlimeHelper
             VoiceService.RecordingAutoStoppedBySilence -= OnVoiceAutoStoppedBySilence;
             _mousePttWatcher.OnPushToTalkPressed -= OnMousePushToTalkPressed;
             _mousePttWatcher.OnPushToTalkReleased -= OnMousePushToTalkReleased;
+            try { _hideBubbleCts?.Cancel(); _hideBubbleCts?.Dispose(); } catch { }
+            _hideBubbleCts = null;
             try { _voiceSttCts?.Cancel(); } catch { }
             try { _activeRequestCts?.Cancel(); } catch { }
             try { _mousePttWatcher.Dispose(); } catch { }
@@ -1073,11 +1075,38 @@ namespace SlimeHelper
             });
         }
 
-        // Dölj "Zzz..."-bubblan efter en stund, men behåll sömn-animationen
-        private async void HideBubbleAfterDelay(int seconds)
+        private CancellationTokenSource? _hideBubbleCts;
+
+        // Hide the "Zzz..." bubble after a delay while keeping the sleep animation active
+        private void HideBubbleAfterDelay(int seconds)
         {
-            await Task.Delay(TimeSpan.FromSeconds(seconds));
-            if (_isAfkSleeping) SpeechBubble.Visibility = Visibility.Collapsed;
+            _ = HideBubbleAfterDelayAsync(seconds);
+        }
+
+        private async Task HideBubbleAfterDelayAsync(int seconds)
+        {
+            _hideBubbleCts?.Cancel();
+            _hideBubbleCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _hideBubbleCts = cts;
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(seconds), cts.Token);
+                if (!_servicesDisposed && !cts.IsCancellationRequested && _isAfkSleeping)
+                {
+                    SpeechBubble.Visibility = Visibility.Collapsed;
+                }
+            }
+            catch (TaskCanceledException) { }
+            catch { }
+            finally
+            {
+                if (ReferenceEquals(_hideBubbleCts, cts))
+                {
+                    _hideBubbleCts = null;
+                }
+                cts.Dispose();
+            }
         }
 
         // --- SLIME ANIMATIONS LOGIC ---
