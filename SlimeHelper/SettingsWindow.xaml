@@ -388,6 +388,82 @@
                     </StackPanel>
                 </Grid>
             </TabItem>
+
+            <!-- Tab 5: Living Memory Inspector (#24) -->
+            <TabItem Header="🧠 Memory">
+                <Grid Margin="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Text="Living Memory Inspector — browse, edit, add, or delete what Slime remembers about you and your projects:"
+                               FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                    <Grid Grid.Row="1" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="MemorySearchBox" Grid.Column="0" TextChanged="MemorySearchBox_TextChanged"
+                                 ToolTip="Filter memories by key, content, category, or tag"/>
+                        <Button Grid.Column="1" Content="Clear" Margin="6,0,0,0" Click="ClearMemorySearch_Click"/>
+                    </Grid>
+
+                    <ListBox x:Name="MemoryListBox" Grid.Row="2"
+                             Background="#1E2233" Foreground="#E6E9F5" BorderBrush="#353B55"
+                             Margin="0,0,0,10" SelectionChanged="MemoryListBox_SelectionChanged"/>
+
+                    <StackPanel Grid.Row="3">
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="150"/>
+                                <ColumnDefinition Width="70"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                <TextBlock Text="Key (optional — auto-generated if blank)" FontSize="11" Foreground="#9AA3C2"/>
+                                <TextBox x:Name="MemoryKeyBox"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="0,0,6,0">
+                                <TextBlock Text="Category" FontSize="11" Foreground="#9AA3C2"/>
+                                <ComboBox x:Name="MemoryCategoryCombo"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Priority" FontSize="11" Foreground="#9AA3C2"/>
+                                <ComboBox x:Name="MemoryImportanceCombo">
+                                    <ComboBoxItem Content="1"/>
+                                    <ComboBoxItem Content="2"/>
+                                    <ComboBoxItem Content="3" IsSelected="True"/>
+                                    <ComboBoxItem Content="4"/>
+                                    <ComboBoxItem Content="5"/>
+                                </ComboBox>
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="Memory Content" FontSize="11" Foreground="#9AA3C2"/>
+                        <TextBox x:Name="MemoryContentBox" Margin="0,0,0,6" TextWrapping="Wrap" AcceptsReturn="False"/>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="MemoryTagsBox" Grid.Column="0" Margin="0,0,6,0" ToolTip="Optional tags (comma-separated, e.g. #work, #prefs)"/>
+                            <Button Grid.Column="1" Content="Save / Add" Margin="0,0,6,0" Click="SaveMemoryEntry_Click"/>
+                            <Button Grid.Column="2" Content="New" Margin="0,0,6,0" Click="NewMemoryEntry_Click"/>
+                            <Button Grid.Column="3" Content="Delete" Click="DeleteMemoryEntry_Click"/>
+                        </Grid>
+
+                        <TextBlock x:Name="MemoryStatusText" FontSize="11.5" Foreground="#9AA3C2" Margin="0,4,0,0"
+                                   Text="Changes save immediately to SlimeMemory and refresh Hybrid RAG."/>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
         </TabControl>
 
         <!-- Footer -->

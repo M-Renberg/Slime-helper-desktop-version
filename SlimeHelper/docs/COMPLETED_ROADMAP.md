@@ -1,11 +1,11 @@
 # SlimeHelper – Genomförda Faser & Historik (Fas 1–14)
 
-Den här filen arkiverar allt som redan är byggt, verifierat och levererat i SlimeHelper (Fas 1–14, motsvarande **21 av 25** roadmap-punkter samt **120 automatiska xUnit-tester**).  
+Den här filen arkiverar allt som redan är byggt, verifierat och levererat i SlimeHelper (Fas 1–14, motsvarande **22 av 25** roadmap-punkter samt **131 automatiska xUnit-tester**).  
 För aktuella kvarvarande mål och planer, se [ROADMAP.md](ROADMAP.md).
 
 ---
 
-## Översikt av avklarade roadmap-punkter (21 / 25)
+## Översikt av avklarade roadmap-punkter (22 / 25)
 
 | Prio | # | Funktion | Kategori | Fas | Nyckelklasser / Filer |
 | :--- | :-: | :--- | :--- | :-: | :--- |
@@ -30,6 +30,7 @@ För aktuella kvarvarande mål och planer, se [ROADMAP.md](ROADMAP.md).
 | **P2** | **#21** | ✅ Full WSL-integration (`\\wsl.localhost\` + `wsl.exe`) & GitHub i WSL | Utveckling / WSL | Fas 12 | `WslBridgeService.cs`, `GitHubService.cs`, `/wsl` |
 | **P2** | **#22** | ✅ Agent Control Tower: övervaka & godkänna Claude Code / Antigravity via officiella Hooks | Agent-orkestrering | Fas 13 | `AgentHookHubService.cs`, `SlimeCli/Program.cs`, `/hooks` |
 | **P2** | **#23** | ✅ 1-knapps Voice + Screen ("Game & Focus Mode") utan Alt-Tab | Gaming & UX | Fas 14 | `MainWindow.xaml.cs`, `VoiceService.cs`, `/gamemode`, `SettingsWindow.xaml` |
+| **P2** | **#24** | ✅ Visuell "Living Memory Inspector" i Settings & `/memory` | Minne & Tillit | Fas 14 | `SlimeMemory.cs`, `SettingsWindow.xaml`, `ChatWindow.xaml.cs` |
 
 ---
 
@@ -102,5 +103,6 @@ För aktuella kvarvarande mål och planer, se [ROADMAP.md](ROADMAP.md).
 ## Fas 13 – Agent Control Tower (Externa AI-agenter via Hooks) ✅
 - **#22 Agent Control Tower (`AgentHookHubService.cs` + `SlimeCli`):** Lokal Windows Named Pipe-server (`SlimeHelper_AgentHookHub`, 0 portar) + `slime hook --agent <claude|antigravity> --event <stop|notification|permission>` som läser Claude Codes native stdin-JSON och svarar i `PermissionRequest`-format. Proaktiva bubbel-/röstnotiser när externa agenter blir klara eller väntar, säker `AgentHookPolicy`-gatekeeper (spärrar alltid kedjade/destruktiva/nästlade kommandon, valfri opt-in whitelist för ofarliga dev-kommandon, HITL-dialog för allt annat), `/hooks`-kommando med färdig `~/.claude/settings.json`-snippet och inställningar i `SettingsWindow`.
 
-## Fas 14 (delvis) – Gaming & Screen-Aware Voice ✅
+## Fas 14 (delvis) – Gaming, Living Memory & Screen-Aware Voice ✅
 - **#23 1-knapps Voice + Screen ("Game & Focus Mode"):** Opt-in-läge (`VoiceScreenAwareModeEnabled`, toggle via `/gamemode` eller *Settings → Voice & Safety*) som vid Push-to-Talk (`Mouse 5` / `Win+Alt+V`) automatiskt tar en Privacy Guard-skyddad skärmdump av aktivt fönster, skickar bild + röstfråga (stöder både STT-pipelinen och Gemini rå-ljud-fallback) och ger korta, raka röstsvar direkt i hörlurarna utan Alt-Tab.
+- **#24 Visuell "Living Memory Inspector" (`LivingMemoryInspector` + `🧠 Memory`-flik i `SettingsWindow` + `/memory`):** Sök, bläddra, lägg till, redigera och radera både `Facts` och strukturerade `MemoryNodes` (kategori, taggar, viktighet) direkt i UI:t eller chatten, med automatisk bakgrunds-omindexering av lokal SQLite Hybrid RAG.

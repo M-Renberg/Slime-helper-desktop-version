@@ -1362,6 +1362,11 @@ namespace SlimeHelper
             catch { }
         }
 
+        public void RequestHybridRagReindex()
+        {
+            _ = Task.Run(() => ReindexHybridRagAsync());
+        }
+
         public SlimeProgression LoadProgression()
         {
             try

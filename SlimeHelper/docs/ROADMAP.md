@@ -1,7 +1,7 @@
 # SlimeHelper – Utvecklingsroadmap (Aktiva & Kvarvarande Mål)
 
 Den här filen fokuserar på **nästa steg** för SlimeHelper.  
-Allt som redan är byggt och levererat (Fas 1–14, **21 av 25 punkter**) finns arkiverat i [COMPLETED_ROADMAP.md](COMPLETED_ROADMAP.md).
+Allt som redan är byggt och levererat (Fas 1–14, **22 av 25 punkter**) finns arkiverat i [COMPLETED_ROADMAP.md](COMPLETED_ROADMAP.md).
 
 ---
 
@@ -12,11 +12,10 @@ Allt som redan är byggt och levererat (Fas 1–14, **21 av 25 punkter**) finns 
 
 ---
 
-## Kvarvarande Prioriteringslista (4 / 25 punkter – Fas 11 & Fas 14)
+## Kvarvarande Prioriteringslista (3 / 25 punkter – Fas 11 & Fas 14)
 
 | Prio | # | Funktion | Kategori | Effekt / Insats | Beroenden | Fas |
 | :--- | :-: | :--- | :--- | :---: | :--- | :---: |
-| **P2** | **#24** | Visuell "Living Memory Inspector" i Settings & `/memory` *(Kyndred-effekten)* | Minne & Tillit | Hög / Låg–Medel | #10, #12 ✅ | Fas 14 |
 | **P3** | **#25** | Valfritt Hands-Free Röstsamtalsläge (Continuous Voice + Barge-In) | Röst | Medel–Hög / Medel | #1, #2 ✅ | Fas 14 |
 | **P3** | **#19** | 1-klicks-installer & auto-updater via Velopack + GitHub Releases | Distribution | Medel–Hög / Medel | #18, #20 ✅ | Fas 11 |
 | **P3** | **#4** | Valfritt Live2D / VRM-stöd via transparent click-through WebView2 | Avatar | Medel / Hög | #3 ✅ | Fas 11 |
@@ -48,13 +47,6 @@ Allt som redan är byggt och levererat (Fas 1–14, **21 av 25 punkter**) finns 
 ---
 
 ## Fas 14 – Gaming, Living Memory & Hands-Free Voice (Konkurrenslyft mot Altless & Kyndred)
-
-### #24 Visuell "Living Memory Inspector" i Settings & `/memory` `[P2]`
-- **Nuläge / Problem:** Slime har redan ett avancerat lokalt minnesnätverk (`SlimeMemory` + SQLite Hybrid RAG), men användaren kan idag inte enkelt bläddra, redigera eller rensa minnen visuellt i UI:t (en av `getkyndred.com`:s mest uppskattade funktioner).
-- **Rekommenderad teknisk lösning (.NET 10 / WPF):**
-  - Lägg till en ren **Memory Inspector**-vy i `SettingsWindow` (samt `/memory`-kommando i `ChatWindow`) som visar sparade `Facts` och `MemoryNodes` med sökfilter, kategori, taggar och viktighetsgrad.
-  - Stöd 1-klicks **Lägg till**, **Redigera** och **Radera** (som automatiskt uppdaterar `SlimeMemory` och triggar inkrementell omindexering i `HybridRagIndexService`).
-- **Varför detta är bäst:** Ger full transparens och kontroll över vad Slime kommer ihåg, helt lokalt utan molnkonton eller \$19.99/mån-prenumeration.
 
 ### #25 Valfritt Hands-Free Röstsamtalsläge (Continuous Voice + Barge-In) `[P3]`
 - **Nuläge / Problem:** Push-to-Talk (`Mouse 5` / `Win+Alt+V`) är tryggt på kontor och i möten, men när man sitter ensam och kodar eller spelar vill vissa användare kunna prata helt hands-free och avbryta Slime mitt i en mening (som i Kyndred och Project AIRI).

@@ -545,5 +545,184 @@ namespace SlimeHelper
             return tag;
         }
     }
+
+    public sealed record MemoryInspectorEntry(
+        bool IsFact,
+        string Key,
+        MemoryCategory Category,
+        string Content,
+        string TagsCsv,
+        int Importance)
+    {
+        public string DisplayLine => IsFact
+            ? $"[Fact] {Content}"
+            : $"[{Category} · ★{Importance}] {Key} — {Content}" + (string.IsNullOrWhiteSpace(TagsCsv) ? "" : $" ({TagsCsv})");
+
+        public override string ToString() => DisplayLine;
+    }
+
+    /// <summary>
+    /// Pure helper for the visual Living Memory Inspector (#24) and /memory chat command.
+    /// Lists, filters, edits, adds, and deletes both Facts and structured MemoryNodes.
+    /// </summary>
+    public static class LivingMemoryInspector
+    {
+        public static List<MemoryInspectorEntry> ListEntries(SlimeMemory? mem, string? searchQuery = null)
+        {
+            var entries = new List<MemoryInspectorEntry>();
+            if (mem == null) return entries;
+
+            string q = (searchQuery ?? "").Trim();
+
+            foreach (var node in (mem.Nodes ?? [])
+                .OrderByDescending(n => n.Importance)
+                .ThenByDescending(n => n.UpdatedAt))
+            {
+                string tagsCsv = node.Tags != null && node.Tags.Count > 0 ? string.Join(", ", node.Tags) : "";
+                if (!MatchesQuery(q, node.Key, node.Content, node.Category.ToString(), tagsCsv)) continue;
+                entries.Add(new MemoryInspectorEntry(false, node.Key, node.Category, node.Content, tagsCsv, node.Importance));
+            }
+
+            foreach (string fact in mem.Facts ?? [])
+            {
+                if (string.IsNullOrWhiteSpace(fact)) continue;
+                if (!MatchesQuery(q, "fact", fact, "Fact", "")) continue;
+                entries.Add(new MemoryInspectorEntry(true, fact, MemoryCategory.Fact, fact, "", 3));
+            }
+
+            return entries;
+        }
+
+        private static bool MatchesQuery(string q, string key, string content, string category, string tags)
+        {
+            if (string.IsNullOrWhiteSpace(q)) return true;
+            return key.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                   content.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                   category.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                   tags.Contains(q, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static (bool Success, string Message) UpsertEntry(
+            SlimeMemory mem,
+            string? key,
+            MemoryCategory category,
+            string? content,
+            string? tagsCsv,
+            int importance = 3,
+            string? previousFactText = null)
+        {
+            string trimmedContent = (content ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(trimmedContent))
+                return (false, "Memory content cannot be empty.");
+
+            string trimmedKey = (key ?? "").Trim();
+
+            // If editing an existing plain Fact and no structured key was provided
+            if (!string.IsNullOrWhiteSpace(previousFactText) && string.IsNullOrWhiteSpace(trimmedKey))
+            {
+                mem.Facts ??= new List<string>();
+                int idx = mem.Facts.FindIndex(f => string.Equals(f, previousFactText, StringComparison.Ordinal));
+                if (idx >= 0) mem.Facts[idx] = trimmedContent;
+                else mem.Facts.Add(trimmedContent);
+                return (true, "Updated saved fact.");
+            }
+
+            if (string.IsNullOrWhiteSpace(trimmedKey))
+            {
+                // Auto-generate a clean key from the first few words
+                var words = trimmedContent.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Take(4);
+                trimmedKey = SlimeMemory.NormalizeKey(string.Join("_", words));
+                if (string.IsNullOrWhiteSpace(trimmedKey)) trimmedKey = $"note_{DateTime.UtcNow:yyyyMMddHHmmss}";
+            }
+
+            var tags = (tagsCsv ?? "")
+                .Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(SlimeMemory.NormalizeTag)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            string normKey = SlimeMemory.NormalizeKey(trimmedKey);
+            mem.Nodes ??= new List<MemoryNode>();
+            var existing = mem.Nodes.FirstOrDefault(n => SlimeMemory.NormalizeKey(n.Key) == normKey);
+            if (existing != null)
+            {
+                existing.Category = category;
+                existing.Content = trimmedContent;
+                existing.Tags = tags;
+                existing.Importance = Math.Clamp(importance, 1, 5);
+                existing.UpdatedAt = DateTime.UtcNow;
+                return (true, $"Updated memory '{existing.Key}'.");
+            }
+
+            mem.Nodes.Add(new MemoryNode
+            {
+                Key = normKey,
+                Category = category,
+                Content = trimmedContent,
+                Tags = tags,
+                Importance = Math.Clamp(importance, 1, 5),
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            });
+            return (true, $"Saved new memory '{normKey}'.");
+        }
+
+        public static (bool Success, string Message) DeleteEntry(SlimeMemory mem, MemoryInspectorEntry entry)
+        {
+            if (entry.IsFact)
+            {
+                int removed = mem.Facts?.RemoveAll(f => string.Equals(f, entry.Content, StringComparison.Ordinal)) ?? 0;
+                return removed > 0 ? (true, "Deleted fact.") : (false, "Fact not found.");
+            }
+
+            string norm = SlimeMemory.NormalizeKey(entry.Key);
+            int removedNodes = mem.Nodes?.RemoveAll(n => SlimeMemory.NormalizeKey(n.Key) == norm) ?? 0;
+            return removedNodes > 0 ? (true, $"Deleted memory '{entry.Key}'.") : (false, $"Memory '{entry.Key}' not found.");
+        }
+
+        public static (bool Success, string Message) DeleteByKeyOrText(SlimeMemory mem, string keyOrQuery)
+        {
+            string needle = (keyOrQuery ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(needle)) return (false, "Specify a memory key or fact text to delete.");
+
+            string norm = SlimeMemory.NormalizeKey(needle);
+            int removedNodes = mem.Nodes?.RemoveAll(n => SlimeMemory.NormalizeKey(n.Key) == norm) ?? 0;
+            if (removedNodes > 0) return (true, $"Deleted memory node '{norm}'.");
+
+            int removedFacts = mem.Facts?.RemoveAll(f => string.Equals(f, needle, StringComparison.OrdinalIgnoreCase)) ?? 0;
+            if (removedFacts > 0) return (true, $"Deleted fact '{needle}'.");
+
+            return (false, $"No memory matching '{needle}' was found.");
+        }
+
+        public static string BuildChatSummary(SlimeMemory? mem, string? searchQuery = null, int maxItems = 20)
+        {
+            var entries = ListEntries(mem, searchQuery);
+            var sb = new System.Text.StringBuilder();
+            string header = string.IsNullOrWhiteSpace(searchQuery)
+                ? $"🧠 **Living Memory ({entries.Count} total):**"
+                : $"🧠 **Living Memory matching \"{searchQuery}\" ({entries.Count} found):**";
+            sb.AppendLine(header);
+
+            if (entries.Count == 0)
+            {
+                sb.AppendLine("• (No matching memories stored yet.)");
+            }
+            else
+            {
+                foreach (var e in entries.Take(maxItems))
+                {
+                    sb.AppendLine($"• {e.DisplayLine}");
+                }
+                if (entries.Count > maxItems)
+                {
+                    sb.AppendLine($"…and {entries.Count - maxItems} more (open `/settings` → **Memory** to browse & edit all).");
+                }
+            }
+
+            sb.AppendLine("\nCommands: `/memory`, `/memory search <query>`, `/memory delete <key>` — or edit visually in `/settings` → **Memory**.");
+            return sb.ToString().TrimEnd();
+        }
+    }
 }
 

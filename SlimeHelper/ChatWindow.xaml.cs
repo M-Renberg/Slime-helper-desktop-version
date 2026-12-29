@@ -872,6 +872,29 @@ namespace SlimeHelper
                 return;
             }
 
+            if (lower == "/memory" || lower.StartsWith("/memory "))
+            {
+                string arg = cmd.Length > 7 ? cmd[7..].Trim() : "";
+                string argLower = arg.ToLowerInvariant();
+                if (argLower.StartsWith("delete "))
+                {
+                    string target = arg[7..].Trim();
+                    var mem = _brainManager.LoadMemory();
+                    var (ok, msg) = LivingMemoryInspector.DeleteByKeyOrText(mem, target);
+                    if (ok)
+                    {
+                        _brainManager.SaveMemory(mem);
+                        _mainWindow.RequestHybridRagReindex();
+                    }
+                    AddSystemMessage(ok ? $"✅ {msg}" : $"⚠️ {msg}");
+                    return;
+                }
+
+                string? search = argLower.StartsWith("search ") ? arg[7..].Trim() : (string.IsNullOrWhiteSpace(arg) || argLower == "list" ? null : arg);
+                AddSystemMessage(LivingMemoryInspector.BuildChatSummary(_brainManager.LoadMemory(), search));
+                return;
+            }
+
             if (lower == "/gamemode" || lower.StartsWith("/gamemode "))
             {
                 string arg = cmd.Length > 9 ? cmd[9..].Trim().ToLowerInvariant() : "";

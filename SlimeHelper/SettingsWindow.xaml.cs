@@ -111,6 +111,7 @@ namespace SlimeHelper
                 ? AgentHookPolicy.DefaultSafeCommandPrefixes
                 : s.AgentHookSafeCommandPrefixes;
             ApplyActiveTheme();
+            InitMemoryInspector();
 
             _mcpServers.Clear();
             if (s.McpServers != null)
@@ -475,6 +476,99 @@ namespace SlimeHelper
             var dlg = new AvatarWindow(_mainWindow, _brainManager) { Owner = this };
             dlg.ShowDialog();
             ApplyActiveTheme();
+        }
+
+        private string? _editingFactText;
+
+        private void InitMemoryInspector()
+        {
+            MemoryCategoryCombo.ItemsSource = Enum.GetValues(typeof(MemoryCategory));
+            MemoryCategoryCombo.SelectedItem = MemoryCategory.Fact;
+            RefreshMemoryList();
+        }
+
+        private void RefreshMemoryList()
+        {
+            var mem = _brainManager.LoadMemory();
+            var entries = LivingMemoryInspector.ListEntries(mem, MemorySearchBox.Text);
+            MemoryListBox.ItemsSource = entries;
+            MemoryStatusText.Text = $"Showing {entries.Count} memory item(s). Changes sync to local Hybrid RAG.";
+        }
+
+        private void MemorySearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshMemoryList();
+
+        private void ClearMemorySearch_Click(object sender, RoutedEventArgs e)
+        {
+            MemorySearchBox.Text = "";
+            RefreshMemoryList();
+        }
+
+        private void MemoryListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (MemoryListBox.SelectedItem is not MemoryInspectorEntry entry) return;
+            _editingFactText = entry.IsFact ? entry.Content : null;
+            MemoryKeyBox.Text = entry.IsFact ? "" : entry.Key;
+            MemoryCategoryCombo.SelectedItem = entry.Category;
+            MemoryContentBox.Text = entry.Content;
+            MemoryTagsBox.Text = entry.TagsCsv;
+            MemoryImportanceCombo.SelectedIndex = Math.Clamp(entry.Importance - 1, 0, 4);
+        }
+
+        private void NewMemoryEntry_Click(object sender, RoutedEventArgs e)
+        {
+            _editingFactText = null;
+            MemoryListBox.SelectedItem = null;
+            MemoryKeyBox.Text = "";
+            MemoryCategoryCombo.SelectedItem = MemoryCategory.Fact;
+            MemoryContentBox.Text = "";
+            MemoryTagsBox.Text = "";
+            MemoryImportanceCombo.SelectedIndex = 2;
+            MemoryContentBox.Focus();
+        }
+
+        private void SaveMemoryEntry_Click(object sender, RoutedEventArgs e)
+        {
+            var mem = _brainManager.LoadMemory();
+            var cat = MemoryCategoryCombo.SelectedItem is MemoryCategory c ? c : MemoryCategory.Fact;
+            int imp = Math.Clamp(MemoryImportanceCombo.SelectedIndex + 1, 1, 5);
+
+            var (ok, msg) = LivingMemoryInspector.UpsertEntry(
+                mem,
+                MemoryKeyBox.Text,
+                cat,
+                MemoryContentBox.Text,
+                MemoryTagsBox.Text,
+                imp,
+                _editingFactText);
+
+            if (ok)
+            {
+                _brainManager.SaveMemory(mem);
+                _mainWindow.RequestHybridRagReindex();
+                _editingFactText = null;
+                RefreshMemoryList();
+            }
+            MemoryStatusText.Text = ok ? $"✅ {msg}" : $"⚠️ {msg}";
+        }
+
+        private void DeleteMemoryEntry_Click(object sender, RoutedEventArgs e)
+        {
+            if (MemoryListBox.SelectedItem is not MemoryInspectorEntry entry)
+            {
+                MemoryStatusText.Text = "Select a memory item from the list to delete.";
+                return;
+            }
+
+            var mem = _brainManager.LoadMemory();
+            var (ok, msg) = LivingMemoryInspector.DeleteEntry(mem, entry);
+            if (ok)
+            {
+                _brainManager.SaveMemory(mem);
+                _mainWindow.RequestHybridRagReindex();
+                NewMemoryEntry_Click(sender, e);
+                RefreshMemoryList();
+            }
+            MemoryStatusText.Text = ok ? $"✅ {msg}" : $"⚠️ {msg}";
         }
     }
 }
