@@ -88,6 +88,7 @@ namespace SlimeHelper
             EdgePitchBox.Text = string.IsNullOrWhiteSpace(s.EdgeTtsPitch) ? "+0Hz" : s.EdgeTtsPitch;
 
             VadAutoStopCheck.IsChecked = s.VoiceVadAutoStopEnabled;
+            VoiceScreenAwareCheck.IsChecked = s.VoiceScreenAwareModeEnabled;
             PttHotkeyCombo.Text = string.IsNullOrWhiteSpace(s.VoicePttHotkey) ? GlobalHotkeyHelper.DefaultPttHotkey : s.VoicePttHotkey;
             SelectComboByTag(PttMouseCombo, string.IsNullOrWhiteSpace(s.VoicePttMouseButton) ? "Mouse5" : s.VoicePttMouseButton);
             SelectComboByTag(SttProviderCombo, string.IsNullOrWhiteSpace(s.VoiceSttProvider) ? "Auto" : s.VoiceSttProvider);
@@ -337,6 +338,7 @@ namespace SlimeHelper
             s.EdgeTtsPitch = string.IsNullOrWhiteSpace(EdgePitchBox.Text) ? "+0Hz" : EdgePitchBox.Text.Trim();
 
             s.VoiceVadAutoStopEnabled = VadAutoStopCheck.IsChecked == true;
+            s.VoiceScreenAwareModeEnabled = VoiceScreenAwareCheck.IsChecked == true;
             s.VoicePttHotkey = string.IsNullOrWhiteSpace(PttHotkeyCombo.Text) ? GlobalHotkeyHelper.DefaultPttHotkey : PttHotkeyCombo.Text.Trim();
             s.VoicePttMouseButton = (PttMouseCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Mouse5";
             s.VoiceSttProvider = (SttProviderCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Auto";

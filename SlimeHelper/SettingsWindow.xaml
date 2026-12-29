@@ -269,6 +269,7 @@
                                     <ComboBoxItem Content="Disabled" Tag="None"/>
                                 </ComboBox>
                                 <CheckBox x:Name="VadAutoStopCheck" Content="Auto-stop recording when you pause speaking (Adaptive VAD)"/>
+                                <CheckBox x:Name="VoiceScreenAwareCheck" Content="Game &amp; Focus Mode: auto-attach active window screenshot on Push-to-Talk (zero Alt-Tab)"/>
                                 <TextBlock Text="STT Provider (works with any chat LLM)" FontSize="12" Foreground="#9AA3C2" Margin="0,4,0,2"/>
                                 <ComboBox x:Name="SttProviderCombo" Height="30" Margin="0,0,0,8">
                                     <ComboBoxItem Content="Auto (Whisper CLI → Groq → Gemini)" Tag="Auto"/>

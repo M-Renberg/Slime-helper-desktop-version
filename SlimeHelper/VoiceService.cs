@@ -74,6 +74,20 @@ namespace SlimeHelper
         public string GetTtsDiagnostics(SlimeSettings cfg) =>
             $"Enabled={cfg.VoiceTtsEnabled}, Engine={cfg.VoiceTtsEngine}, LastUsed={(string.IsNullOrWhiteSpace(LastTtsProviderUsed) ? "(none)" : LastTtsProviderUsed)}, KittenErr={(string.IsNullOrWhiteSpace(_kittenTts.LastError) ? "none" : _kittenTts.LastError)}, EdgeErr={(string.IsNullOrWhiteSpace(_edgeTts.LastError) ? "none" : _edgeTts.LastError)}, PipelineErr={(string.IsNullOrWhiteSpace(LastTtsError) ? "none" : LastTtsError)}";
 
+        /// <summary>
+        /// Builds a concise, spoken-friendly prompt for 1-click Voice + Screen ("Game & Focus Mode", #23)
+        /// so Slime answers directly about the attached screenshot without walls of text or Alt-Tabbing.
+        /// </summary>
+        public static string BuildGameModeVoicePrompt(string transcript, string? windowLabel)
+        {
+            string q = (transcript ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(q)) return "";
+            string appNote = string.IsNullOrWhiteSpace(windowLabel) ? "" : $" Active window: {windowLabel.Trim()}.";
+            return $"[Game & Focus Voice Mode — Screenshot Attached]{appNote} " +
+                   $"Answer the user's spoken question directly based on the attached screenshot in 1-3 short, clear sentences suitable for quick voice playback (no markdown tables or walls of text).\n\n" +
+                   $"User question: {q}";
+        }
+
         public event Action? RecordingAutoStoppedBySilence;
 
         public VoiceService()

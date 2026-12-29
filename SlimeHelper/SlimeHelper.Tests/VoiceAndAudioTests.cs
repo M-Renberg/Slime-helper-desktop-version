@@ -289,5 +289,17 @@ namespace SlimeHelper.Tests
             byte[] full = WavAudioHelper.ScalePcm16(pcm, 1.5);
             Assert.Equal(pcm, full);
         }
+
+        [Fact]
+        public void BuildGameModeVoicePrompt_IncludesWindowContextAndConciseInstruction()
+        {
+            string prompt = VoiceService.BuildGameModeVoicePrompt("How do I beat this boss?", "Elden Ring");
+            Assert.Contains("Game & Focus Voice Mode", prompt);
+            Assert.Contains("Elden Ring", prompt);
+            Assert.Contains("How do I beat this boss?", prompt);
+            Assert.Contains("1-3 short", prompt);
+
+            Assert.Equal("", VoiceService.BuildGameModeVoicePrompt("   ", "Elden Ring"));
+        }
     }
 }

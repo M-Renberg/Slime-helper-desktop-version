@@ -3434,6 +3434,8 @@ namespace SlimeHelper
             }
         }
 
+        private AiImageAttachment? _pendingVoiceScreenCapture;
+
         private bool TryStartPushToTalkRecording(SlimeSettings settings, bool enableVadAutoStop, bool fromChatButton, bool isMouseHold)
         {
             if (_isTranscribingVoice)
@@ -3464,9 +3466,33 @@ namespace SlimeHelper
             var (ok, err) = VoiceService.StartRecording(enableVadAutoStop: enableVadAutoStop);
             if (!ok)
             {
+                _pendingVoiceScreenCapture = null;
                 ShowTempMessage($"Mic error: {err}", "ERROR", 4, speakIfTtsEnabled: false);
                 _chatWindow?.AddSystemMessage($"⚠️ Could not start microphone recording: {err}");
                 return false;
+            }
+
+            // #23 Game & Focus Mode: silently capture active window screenshot at PTT press (respecting Privacy Guard)
+            _pendingVoiceScreenCapture = null;
+            if (settings.VoiceScreenAwareModeEnabled)
+            {
+                try
+                {
+                    var capture = CaptureScreenPng(fullScreen: false);
+                    bool blocked = ActivityTimelineService.IsBlocked(
+                        _activityWatcher.LastExternalProcessName,
+                        capture.WindowLabel,
+                        settings.ActivityTimelineExcludedPatterns);
+                    if (!blocked && capture.PngBytes is { Length: > 0 })
+                    {
+                        string safeLabel = ActivityTimelineService.RedactSecrets(capture.WindowLabel).Trim();
+                        _pendingVoiceScreenCapture = new AiImageAttachment(
+                            "image/png",
+                            Convert.ToBase64String(capture.PngBytes),
+                            safeLabel);
+                    }
+                }
+                catch { }
             }
 
             PlaySounds("Poke.wav");
@@ -3486,10 +3512,11 @@ namespace SlimeHelper
                 string hk = string.IsNullOrWhiteSpace(ActivePttHotkeyLabel) ? GlobalHotkeyHelper.DefaultPttHotkey : ActivePttHotkeyLabel;
                 stopHint = enableVadAutoStop ? $"pause speaking or press {hk} to send" : $"press {hk} again to send";
             }
-            ShowTempMessage($"🎙️ Listening... {stopHint}!", "THINKING", 15, speakIfTtsEnabled: false);
+            string modeTag = _pendingVoiceScreenCapture != null ? " (Game/Screen Mode)" : "";
+            ShowTempMessage($"🎙️ Listening{modeTag}... {stopHint}!", "THINKING", 15, speakIfTtsEnabled: false);
             if (!isMouseHold)
             {
-                _chatWindow?.AddSystemMessage($"🎙️ Listening... {stopHint}.");
+                _chatWindow?.AddSystemMessage($"🎙️ Listening{modeTag}... {stopHint}.");
             }
             return true;
         }
@@ -3500,6 +3527,7 @@ namespace SlimeHelper
             _chatWindow?.ResetPushToTalkButtonUi();
             if (wavBytes == null || wavBytes.Length == 0)
             {
+                _pendingVoiceScreenCapture = null;
                 ShowTempMessage($"Voice cancelled: {err}", "UNSURE", 3, speakIfTtsEnabled: false);
                 if (fromChatButton || VoiceService.LastAutoStopReason == VadAutoStopReason.NoSpeechTimeout)
                 {
@@ -3584,7 +3612,12 @@ namespace SlimeHelper
 
                     if (ok && !string.IsNullOrWhiteSpace(transcript))
                     {
-                        _chatWindow?.AddSystemMessage($"🗣️ *\"{transcript}\"*");
+                        var attachedScreen = _pendingVoiceScreenCapture;
+                        _pendingVoiceScreenCapture = null;
+
+                        _chatWindow?.AddSystemMessage(attachedScreen != null
+                            ? $"🗣️ *\"{transcript}\"* *(+ screen: {attachedScreen.Label})*"
+                            : $"🗣️ *\"{transcript}\"*");
                         if (_isAiBusy)
                         {
                             const string busyMsg = "Slime became busy with another request — voice transcript was not sent.";
@@ -3592,7 +3625,16 @@ namespace SlimeHelper
                             _chatWindow?.AddSystemMessage($"⏳ {busyMsg}");
                             return;
                         }
-                        ProcessAiRequest(transcript, requestedThread: activeThread, source: "Voice");
+
+                        if (attachedScreen != null)
+                        {
+                            string gamePrompt = VoiceService.BuildGameModeVoicePrompt(transcript, attachedScreen.Label);
+                            ProcessAiRequest(gamePrompt, requestedThread: activeThread, source: "Voice", images: [attachedScreen]);
+                        }
+                        else
+                        {
+                            ProcessAiRequest(transcript, requestedThread: activeThread, source: "Voice");
+                        }
                         return;
                     }
 
@@ -3629,12 +3671,23 @@ namespace SlimeHelper
                     Convert.ToBase64String(wavBytes),
                     $"Voice Message ({wavBytes.Length / 1024} KB)");
 
-                _chatWindow?.AddSystemMessage("🎙️ Sending voice message to Slime...");
+                var fallbackScreen = _pendingVoiceScreenCapture;
+                _pendingVoiceScreenCapture = null;
+                var attachments = fallbackScreen != null
+                    ? new List<AiImageAttachment> { audioAttachment, fallbackScreen }
+                    : new List<AiImageAttachment> { audioAttachment };
+                string fallbackPrompt = fallbackScreen != null
+                    ? "Listen to my attached voice message and answer concisely in 1-3 short spoken sentences based on the attached active-window screenshot."
+                    : "Listen to my attached voice message and respond to it naturally.";
+
+                _chatWindow?.AddSystemMessage(fallbackScreen != null
+                    ? $"🎙️ Sending voice message (+ screen: {fallbackScreen.Label}) to Slime..."
+                    : "🎙️ Sending voice message to Slime...");
                 ProcessAiRequest(
-                    "Listen to my attached voice message and respond to it naturally.",
+                    fallbackPrompt,
                     requestedThread: activeThread,
                     source: "Voice",
-                    images: [audioAttachment]);
+                    images: attachments);
             }
             catch (OperationCanceledException) when (sttCts.IsCancellationRequested)
             {
@@ -3648,6 +3701,7 @@ namespace SlimeHelper
             }
             finally
             {
+                _pendingVoiceScreenCapture = null;
                 _isTranscribingVoice = false;
                 if (ReferenceEquals(_voiceSttCts, sttCts))
                 {

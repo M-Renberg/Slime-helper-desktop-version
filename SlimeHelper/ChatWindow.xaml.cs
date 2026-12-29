@@ -872,6 +872,23 @@ namespace SlimeHelper
                 return;
             }
 
+            if (lower == "/gamemode" || lower.StartsWith("/gamemode "))
+            {
+                string arg = cmd.Length > 9 ? cmd[9..].Trim().ToLowerInvariant() : "";
+                var s = _mainWindow.LoadFullSettings();
+                s.VoiceScreenAwareModeEnabled = arg switch
+                {
+                    "on" or "true" or "1" => true,
+                    "off" or "false" or "0" => false,
+                    _ => !s.VoiceScreenAwareModeEnabled
+                };
+                _mainWindow.SaveFullSettings(s);
+                AddSystemMessage(s.VoiceScreenAwareModeEnabled
+                    ? "Game & Focus Mode **ON** — Push-to-Talk now auto-attaches a screenshot of your active window (Privacy Guard protected) for instant zero-Alt-Tab voice answers."
+                    : "Game & Focus Mode **OFF** — Push-to-Talk sends voice only.");
+                return;
+            }
+
             if (lower == "/stats" || lower == "/xp")
             {
                 AddSystemMessage(SlimeProgressionService.BuildStatsReport(_mainWindow.LoadProgression()));

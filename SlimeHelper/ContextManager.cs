@@ -88,6 +88,7 @@ namespace SlimeHelper
         public string WhisperCliPath { get; set; } = "";
         public string WhisperModelPath { get; set; } = "";
         public bool VoiceVadAutoStopEnabled { get; set; } = true;
+        public bool VoiceScreenAwareModeEnabled { get; set; } = false;
         public string VoicePttHotkey { get; set; } = GlobalHotkeyHelper.DefaultPttHotkey;
         public string VoicePttMouseButton { get; set; } = "Mouse5";
         public bool ActivityTimelineEnabled { get; set; } = true;
